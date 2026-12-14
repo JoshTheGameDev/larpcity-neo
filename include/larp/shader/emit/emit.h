@@ -243,6 +243,9 @@ inline constexpr u32 kOptScaled = 1u << 24;
 inline constexpr u32 kOptJoined = 1u << 25;
 inline constexpr u32 kOptSaturate = 1u << 26;
 inline constexpr u32 kOptReadSpans = 1u << 23;
+// LARP_SHADER_OPT=reads keeps the default address arithmetic. Its own
+// cache bit separates this experiment from the dense and spans profiles.
+inline constexpr u32 kOptRawReads = 1u << 29;
 inline constexpr u32 kOptLiveMesh = 1u << 22;
 inline constexpr u32 kOptDefer = 65536;
 inline constexpr u32 kOptPages = 131072;

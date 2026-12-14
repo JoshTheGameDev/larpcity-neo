@@ -20,6 +20,12 @@ Choose the edition for your adapter. Check the ZIP against its matching SHA-256 
 
 Thanks to [iceboerg00 and the larp-amd contributors](https://github.com/iceboerg00/larp-amd) for the [pixel shader investigation](https://github.com/iceboerg00/larp-amd/commit/9fc9808c00c3ed28ab7eeccb53e10101b77e18b3) and [RDNA 2, preparation and queue-ordering work](https://github.com/iceboerg00/larp-amd/commit/3b762b79156dc5cef91aef785ef18b902bef998b). Neo adapts those findings to its C++ implementation. Thanks to everyone who shared crash reports and comparison runs.
 
+## Fixed-offset shader reads preview
+
+Build this branch and set `LARP_SHADER_OPT=reads` before starting Neo to try this profile. It selects the default shader passes plus one experiment inspired by [Elliot Mason](https://github.com/popcoinm8-stack) in [#376](https://github.com/larpcity/larpcity-neo/pull/376). Leave the variable unset to use the default profile. Each profile has a separate cache key.
+
+The translator can group two to four consecutive reads from the same read-only buffer. It keeps the address checks and skips dynamic offsets, non-uniform descriptor selection and reads separated by writes. The effect on frame times still needs measurement. This preview is separate from the Test 12 downloads.
+
 ## Development after Test 12
 
 The changes below are on `main`. The Test 12 downloads above are unchanged.

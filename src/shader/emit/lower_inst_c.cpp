@@ -894,13 +894,16 @@ V Lower::shifted(V off, V shift) {
   // For unsigned addition without carry the sum is >= both operands.
   // With carry it is < both operands. Keep the original offset in that
   // case, including for offsets that name a word before the view.
-  if (emit::shader_opt() & kOptAddress) {
+  const u32 passes = emit::shader_opt();
+  if (passes & kOptAddress) {
     const V address = s_.op(c, "binary.i32", Attr::ReadNone, s_.t.i32, 39, {off, biased});
-    if (emit::shader_opt() & kOptReadSpans) s_.m.note_view_address(address, off, shift);
+    if (passes & kOptReadSpans) s_.m.note_view_address(address, off, shift);
     return address;
   }
   const V wrapped = s_.m.cmp(c, pred::kIult, biased, shift);
-  return s_.m.select(c, wrapped, off, biased);
+  const V address = s_.m.select(c, wrapped, off, biased);
+  if (passes & kOptRawReads) s_.m.note_view_address(address, off, shift);
+  return address;
 }
 
 // The heap index of a descriptor that may differ between lanes,

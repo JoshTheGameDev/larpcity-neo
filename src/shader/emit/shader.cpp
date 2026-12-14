@@ -547,7 +547,8 @@ std::vector<u8> Shader::finish() {
   // The clean-up, before anything is declared about the code: a feature whose
   // last use it removed must not be declared (the validator compares the
   // flags with what the code uses).
-  u32 passes = shader_opt() & (kOptModule | kOptFuse | kOptGuards | kOptZeroPair | kOptLoopTables | kOptDynamicSmem | kOptDefer | kOptReadSpans | kOptScaled);
+  u32 passes = shader_opt() & (kOptModule | kOptFuse | kOptGuards | kOptZeroPair | kOptLoopTables |
+                               kOptDynamicSmem | kOptDefer | kOptReadSpans | kOptRawReads | kOptScaled);
   if (host_nvidia()) passes |= shader_opt() & kOptSaturate;
   if (mesh && threads && product(*threads) == 128 && mesh->max_vertices == 128 &&
       mesh->max_primitives == 128 && prims.empty()) passes |= shader_opt() & kOptLiveMesh;

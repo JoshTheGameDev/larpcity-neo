@@ -220,6 +220,7 @@ u32 parse_shader_opt(std::optional<std::string_view> value) noexcept {
   if (value == "joined") return parse_shader_opt("scaled") | kOptJoined;
   if (value == "grouped") return kOptAll | kOptJoined;
   if (value == "scaled") return parse_shader_opt("spans") | kOptScaled;
+  if (value == "reads") return kOptAll | kOptRawReads;
   if (value == "spans") return parse_shader_opt("dense") | kOptReadSpans;
   if (value == "livemesh") return parse_shader_opt("dense") | kOptLiveMesh;
   if (value == "dense") return parse_shader_opt("packedbias") | kOptDense;

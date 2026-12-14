@@ -1843,7 +1843,7 @@ struct Optimiser {
   // Combine adjacent raw SRV reads after address CSE. An entire span
   // stays in one block and one memory epoch. A load keeps its original
   // first address, alignment and clamp. No speculative gap reads.
-  bool read_spans() {
+  bool read_spans(bool fixed_only) {
     if (m.views_.empty()) return false;
     constexpr u64 limit = 0x7fff'0000u;
 #ifdef LARP_OPT_HAS_SHADER_H
@@ -1861,7 +1861,7 @@ struct Optimiser {
     // A loop can carry separate trip and record counters. Both must
     // start at zero and advance by one on the same incoming edges.
     std::map<V, u64> counters;
-    for (usize h = 0; h < m.blocks_.size(); ++h) {
+    for (usize h = 0; !fixed_only && h < m.blocks_.size(); ++h) {
       std::map<std::pair<usize, usize>, std::vector<std::pair<V, V>>> groups;
       for (u32 i : m.blocks_[h].phis) {
         const auto& inputs = m.insts_[i].op.incoming;
@@ -1907,6 +1907,14 @@ struct Optimiser {
       // Bound the sum in 64 bits before narrowing. A high negative
       // displacement or a possible modulo wrap cannot participate.
       if (address.kind != V::Inst) continue;
+      if (fixed_only) {
+        // A literal displacement still has a dynamic view bias. Keep
+        // the same wrapped-add test and clamp on the first address.
+        const auto k = int_k(offset);
+        if (!k || k->first != 32 || (k->second & 3) || k->second > limit) continue;
+        sources.emplace(address, Source{m.i32_const(0), bias, static_cast<u32>(k->second)});
+        continue;
+      }
       V root = offset;
       u64 delta = 0;
       for (unsigned depth = 0; depth < 8; ++depth) {
@@ -1965,6 +1973,14 @@ struct Optimiser {
           continue;
         const auto& props = m.consts_[ann->args[2].index].second.fields;
         if (props.size() != 2 || !number(V::constant(props[0]), 11)) continue;
+        if (fixed_only) {
+          // A constant offset can still read scattered resources when
+          // different lanes select different descriptors.
+          const Op* made = op(ann->args[1]);
+          if (!made || (!named(*made, "dx.op.createHandleFromHeap") &&
+                        !named(*made, "dx.op.createHandleFromBinding")) ||
+              made->args.size() != 4 || !number(made->args[3], 0)) continue;
+        }
         const Op* clamp = op(read.args[2]);
         if (!clamp || !named(*clamp, "dx.op.binary.i32") || clamp->args.size() != 3 || !number(clamp->args[0], 40) ||
             !number(clamp->args[2], 0x7fff'ffc0u))
@@ -2529,7 +2545,9 @@ struct Optimiser {
       simplify_zero_pairs((passes & kOptScaled) != 0, (passes & kOptSaturate) != 0);
     }
     if ((passes & kDead) != 0) drop_dead();
-    if ((passes & kOptReadSpans) && (passes & kDead) && read_spans()) drop_dead();
+    if ((passes & (kOptReadSpans | kOptRawReads)) && (passes & kDead) &&
+        read_spans((passes & kOptRawReads) != 0))
+      drop_dead();
     if ((passes & kOptDynamicSmem) && (passes & kDead) && widen_smem()) drop_dead();
     if (passes & kOptDefer) defer_values();
     if ((passes & kOptLiveMesh) && (passes & kDead) && live_mesh()) {

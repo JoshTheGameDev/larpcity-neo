@@ -700,6 +700,75 @@ TEST(emit_raw_srv_spans) {
     if (mode != 9) CHECK(build(mode, true) == build(mode, false));
 }
 
+TEST(emit_raw_reads_keep_lane_order_and_address_guards) {
+  namespace em = larp::shader::emit;
+  CHECK(em::parse_shader_opt("reads") == (em::kOptAll | em::kOptRawReads));
+  CHECK((em::parse_shader_opt(std::nullopt) & em::kOptRawReads) == 0);
+  CHECK((em::parse_shader_opt("spans") & em::kOptRawReads) == 0);
+  enum class Mode { Scalar, Auto, Expected, Legacy };
+  enum class Case { Normal, Gap, Status, TwoBiases, NoSource, Unaligned, Overflow, Write, Uav, Limit, Dynamic, Divergent };
+  const auto build = [](Case test, Mode mode, u32 count) {
+    bc::Module m;
+    const auto w = m.int_ty(32), empty = m.void_ty();
+    const auto result = m.named_struct("words", {w, w, w, w, w});
+    const auto props = m.named_struct("properties", {w, w});
+    m.function("main", m.func_ty(empty, {}), std::nullopt, true);
+    const auto input = m.function("input", m.func_ty(w, {}), bc::Attr::ReadNone, false);
+    const auto annotate = m.function("dx.op.annotateHandle", m.func_ty(w, {w, w, props}), bc::Attr::ReadNone, false);
+    const auto clamp = m.function("dx.op.binary.i32", m.func_ty(w, {w, w, w}), bc::Attr::ReadNone, false);
+    const auto read = m.function("dx.op.rawBufferLoad.f32",
+        m.func_ty(result, {w, w, w, w, m.int_ty(8), w}), bc::Attr::ReadOnly, false);
+    const auto output = m.function("output", m.func_ty(empty, {w}), bc::Attr::NoUnwind, false);
+    m.new_block();
+    const auto tag = m.call(0, input, {});
+    const auto k = [&](u32 n) { return m.i32_const(n); };
+    const auto bit = m.int_ty(1);
+    const auto heap = m.function("dx.op.createHandleFromHeap", m.func_ty(w, {w, w, bit, bit}), bc::Attr::ReadNone, false);
+    const auto raw = m.call(0, heap, {k(218), tag, m.bool_const(false), m.bool_const(test == Case::Divergent)});
+    const auto flags = m.aggregate(props, std::array{k(test == Case::Uav ? 4107 : 11), k(0)});
+    const auto handle = m.call(0, annotate, {k(216), raw, flags});
+    const auto bias = m.bin(0, bc::Bin::And, tag, k(12));
+    // Bitcode includes the constant table in creation order. Intern the
+    // same intermediate masks in the hand-built and optimized modules.
+    std::array<bc::V, 4> masks{};
+    for (u32 i = 0; i < count; ++i) masks[i] = m.i8_const(static_cast<u8>((2u << i) - 1u));
+    const u32 start = test == Case::Overflow ? 0xffff'fffcu : test == Case::Unaligned ? 209u :
+                      test == Case::Limit ? 0x7fff'0000u : 208u;
+    bc::V words[4]{}, head{};
+    for (u32 i = 0; i < count; ++i) {
+      auto off = k(start + i * (test == Case::Gap ? 8u : 4u));
+      if (test == Case::Dynamic) off = m.bin(0, bc::Bin::Add, bias, off);
+      const auto shift = test == Case::TwoBiases && i ? k(4) : bias;
+      const auto sum = m.bin(0, bc::Bin::Add, off, shift);
+      const auto wrapped = m.cmp(0, bc::pred::kIult, sum, shift);
+      const auto addr = m.select(0, wrapped, off, sum);
+      if (test != Case::NoSource) m.note_view_address(addr, off, shift);
+      const auto bounded = m.call(0, clamp, {k(40), addr, k(0x7fff'ffc0)});
+      const bool wide = mode == Mode::Expected;
+      const auto r = m.call(0, read, {k(139), handle, bounded, m.undef(w), masks[wide && !i ? count - 1 : 0], k(4)});
+      if (!i) head = r;
+      words[i] = m.extract(0, wide ? head : r, wide ? i : 0);
+      if (test == Case::Write) m.call(0, output, {words[i]});
+      if (test == Case::Status) m.call(0, output, {m.extract(0, r, 4)});
+    }
+    for (u32 i = count; i > 0; --i) m.call(0, output, {words[i - 1]});
+    m.terminate(0, bc::Term::ret());
+    m.optimise(bc::opt::kModule | (mode == Mode::Auto ? em::kOptRawReads :
+                                   mode == Mode::Legacy ? em::kOptReadSpans : 0u));
+    return m.write().value();
+  };
+  for (u32 count : {2u, 3u, 4u}) {
+    const auto scalar = build(Case::Normal, Mode::Scalar, count);
+    const auto expected = build(Case::Normal, Mode::Expected, count);
+    CHECK(expected != scalar);
+    CHECK(build(Case::Normal, Mode::Auto, count) == expected);
+    CHECK(build(Case::Normal, Mode::Legacy, count) == scalar);
+  }
+  for (auto test : {Case::Gap, Case::Status, Case::TwoBiases, Case::NoSource, Case::Unaligned,
+                    Case::Overflow, Case::Write, Case::Uav, Case::Limit, Case::Dynamic, Case::Divergent})
+    CHECK(build(test, Mode::Auto, 2) == build(test, Mode::Scalar, 2));
+}
+
 TEST(emit_dynamic_smem_ranges) {
   const auto build = [](u32 stride, bool bounded, bool enabled, bool expected) {
     bc::Module m;

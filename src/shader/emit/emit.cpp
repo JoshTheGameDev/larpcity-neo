@@ -210,6 +210,7 @@ void set_host_nvidia(bool nvidia) noexcept { set_host_vendor(nvidia ? HostVendor
 bool host_nvidia() noexcept { return host_vendor() == HostVendor::Nvidia; }
 
 u32 parse_shader_opt(std::optional<std::string_view> value) noexcept {
+  if (value == "cswords") return kOptAll | kOptDirectWords | kOptDense | kOptComputeWords;
   if (value == "direct") return kOptAll | kOptFuse | kOptSift | kOptDirectWords;
   if (value == "ping") return kOptAll | kOptFuse | kOptSift | kOptPing;
   if (value == "sift") return kOptAll | kOptFuse | kOptSift;

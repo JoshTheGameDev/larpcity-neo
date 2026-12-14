@@ -318,10 +318,23 @@ TEST(gpu_pipeline_queue_takes_the_asked_for_first) {
 
 TEST(gpu_direct_word_plan_without_list_srv) {
   pl::Translated t;
+  t.host.stage = shader::HwStage::Cs;
   t.host.user_data.push_back({12, 3, static_cast<shader::RootType>(shader::resource::kUserTableWord), 8});
   const auto plan = pl::Plan::of(t);
   CHECK(plan.lists && plan.tables.size() == 1 && plan.tables.front().slot == 3);
+  CHECK(plan.cpu_table_words);
   CHECK(pl::root_dwords(t.host, nullptr) == 16);
+  t.host.root_srvs = {gpu::kSlotTables};
+  CHECK(!pl::Plan::of(t).cpu_table_words);
+  t.host.root_srvs.clear();
+  t.host.user_data.push_back({1, 3, shader::RootType::Table, 0});
+  CHECK(!pl::Plan::of(t).cpu_table_words);
+  t.host.user_data.pop_back();
+  t.host.table_cbvs.push_back({4, 0, 8, 0});
+  CHECK(!pl::Plan::of(t).cpu_table_words);
+  t.host.table_cbvs.clear();
+  t.host.stage = shader::HwStage::Ps;
+  CHECK(!pl::Plan::of(t).cpu_table_words);
 }
 
 TEST(gpu_table_cbv_plan_and_root_budget) {

@@ -5,6 +5,9 @@
  * Use other for generic translations from before Intel was distinguished.
  * Use --native-f16 when indexing a run with native 16-bit hardware support.
  * --replay-quad takes pixel input IDs and emits the runtime quad-mask variant.
+ * --replay-bindings also reports the translated stage and root bindings.
+ * The root upper bound counts every UAV as two DWORDs. The runtime may
+ * table some of them and counts graphics stages together.
  * As with --replay, these are translations before any file replacements.
  * The optional directory supplies earlier versions of translator source files
  * for comparisons where the rule selection and entry format are unchanged. */
@@ -132,11 +135,12 @@ int run(int argc, char** argv) {
   const bool link_quad = argc == 9 && std::string_view(argv[5]) == "--link-quad";
   const bool link = columns || link_quad || (argc == 9 && std::string_view(argv[5]) == "--link");
   const bool quad = argc > 5 && std::string_view(argv[5]) == "--replay-quad";
-  const bool replay = link || quad || (argc > 5 && std::string_view(argv[5]) == "--replay");
+  const bool bindings = argc > 5 && std::string_view(argv[5]) == "--replay-bindings";
+  const bool replay = link || quad || bindings || (argc > 5 && std::string_view(argv[5]) == "--replay");
   std::vector<u8> mesh, pixel;
   if ((replay && argc < 8) || (!replay && index_args != 5 && index_args != 6)) {
     std::cerr << "usage: shader_index [--vendor=amd|nvidia|intel|other] CACHE VIEW_COUNT TITLE_END WAVE_LANES [--native-f16] [SOURCE_OVERLAY]\n"
-                 "       shader_index [--vendor=amd|nvidia|intel|other] CACHE VIEW_COUNT TITLE_END WAVE_LANES (--replay[-quad] NEW_DIR HASH ... | --link[-columns|-quad] NEW_DIR MESH PIXEL)\n";
+                 "       shader_index [--vendor=amd|nvidia|intel|other] CACHE VIEW_COUNT TITLE_END WAVE_LANES (--replay[-quad|-bindings] NEW_DIR HASH ... | --link[-columns|-quad] NEW_DIR MESH PIXEL)\n";
     return 2;
   }
   const fs::path dir(argv[1]);
@@ -158,7 +162,10 @@ int run(int argc, char** argv) {
   if (!in.read(tag.data(), 8) || std::string_view(tag.data(), 8) != "VICPSHD1") return 3;
   std::vector<u8> bytes;
   usize records = 0, matched = 0;
-  std::cout << "program,variant,key,stage,dxil_bytes\n";
+  if (bindings)
+    std::cout << "program,compute,user_dwords,table_words,table_bases,table_srvs,table_cbvs,root_upper_dwords,dxil_bytes\n";
+  else
+    std::cout << "program,variant,key,stage,dxil_bytes\n";
   while (in.peek() != std::char_traits<char>::eof()) {
     u32 n = 0;
     if (!in.read(reinterpret_cast<char*>(&n), 4) || n == 0 || n > (64u << 20)) return 4;
@@ -210,6 +217,20 @@ int run(int argc, char** argv) {
       out.write(reinterpret_cast<const char*>(result->dxil.data()), static_cast<std::streamsize>(result->dxil.size()));
       out.close();
       if (!out) return 9;
+      if (bindings) {
+        usize direct = 0, bases = 0, lists = 0;
+        for (const auto& u : result->user_data) {
+          direct += static_cast<u32>(u.root) == shader::resource::kUserTableWord;
+          bases += u.root == shader::RootType::Table;
+        }
+        for (const auto slot : result->root_srvs) lists += slot == em::shader::kSlotTables;
+        const auto cbvs = result->table_cbvs.size();
+        const auto words = result->user_data_dwords();
+        const auto upper = words + 2 * (result->root_srvs.size() + result->root_uavs.size() +
+                                        result->root_cbvs.size() + cbvs) - lists;
+        std::cout << name << ',' << (result->stage == shader::HwStage::Cs) << ',' << words << ',' << direct << ','
+                  << bases << ',' << lists << ',' << cbvs << ',' << upper << ',' << result->dxil.size() << '\n';
+      }
       ++matched;
       if (wanted.empty()) break;
       continue;

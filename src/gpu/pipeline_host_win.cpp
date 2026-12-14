@@ -95,7 +95,12 @@ Plan Plan::of(const Translated& t) {
     plan.tables.push_back(std::move(table));
   }
   const auto reads = [&](u8 slot) { return std::ranges::find(host.root_srvs, slot) != host.root_srvs.end(); };
-  plan.lists = reads(kSlotTables) || !host.table_cbvs.empty() || host.direct_words();
+  const bool gpu_lists = reads(kSlotTables) || !host.table_cbvs.empty();
+  plan.lists = gpu_lists || host.direct_words();
+  plan.cpu_table_words = plan.lists && !gpu_lists && host.stage == shader::HwStage::Cs &&
+                         std::ranges::none_of(host.user_data, [](const UserData& u) {
+                           return u.root == RootType::Table;
+                         });
   plan.memory = reads(kSlotMemory);
   plan.structures = std::ranges::any_of(host.root_srvs, is_rtas_slot);
   return plan;

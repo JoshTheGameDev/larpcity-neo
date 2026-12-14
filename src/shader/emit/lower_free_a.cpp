@@ -27,12 +27,14 @@ thread_local Switches switches;
 std::expected<Lowered, ShaderError> lower(const Parts& parts) {
   // (not ported: diagnostics, the profiler zone)
   try {
-    const bool dense = parts.options.direct_words && (emit::shader_opt() & kOptDense);
+    const auto options = parts.options.direct_words ? emit::shader_opt() : 0u;
+    const bool dense = (options & kOptDense) != 0;
     const auto ordinary = [&] {
       Parts plain = parts;
       plain.options.direct_words = false;
       return lower(plain);
     };
+    if (!emit::word_stage_allowed(options, parts.native.stage == HwStage::Cs)) return ordinary();
     // Do not lower twice when a fixed table entry is impossible.
     if (dense && std::ranges::none_of(parts.native.used, [](const auto& u) {
           return u.root == RootType::Table && u.table_offset_dwords < 8u * 16384 &&

@@ -42,6 +42,14 @@ The changes below are on `main`. The Test 12 downloads above are unchanged.
 
 The [launcher’s advanced settings](FEATURES.md#advanced-launcher-settings) now offer packed caching, audio workers, whole geometry buffers and NVIDIA Streamline. All four start at **default**. Test one change at a time.
 
+### Experimental compute bindings
+
+On this development branch, set `LARP_SHADER_OPT=cswords` to pass fixed descriptor entries to compute shaders as root constants. Dynamic entries keep their table lookups. Graphics shaders use the normal layout. The setting is off by default.
+
+Compare the same workload after warming each configuration's cache. Check GPU dispatch time, CPU binding time and visual output. For the baseline, remove the setting and restart. This setting selects one compiler profile and cannot be combined with `LARP_SHADER_OPT=grouped`.
+
+For offline comparisons, use `shader_index --vendor=nvidia CACHE VIEW_COUNT TITLE_END WAVE_LANES --replay-bindings NEW_DIR HASH ...` with the vendor and heap settings from the capture. The CSV reports each stage's binding counts before replacement. Its root size is a conservative upper bound for that stage. Graphics pipelines share the budget between stages.
+
 ## Test 11 archive
 
 Choose the **Windows AMD** or **Windows NVIDIA** FULL package on the [Test 11 page](https://github.com/larpcity/larpcity-neo/releases/tag/neo-t11). Extract it into a new folder. Keep your existing saves and configuration backed up. Both packages use the C++ GPU layer and shader translator. Test 10 remains available for comparison.

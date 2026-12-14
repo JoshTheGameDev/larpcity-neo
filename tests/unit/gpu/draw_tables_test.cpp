@@ -92,6 +92,42 @@ void bound(dr::State& st) {
 
 }  // namespace
 
+TEST(draw_tables_compute_words_keep_cpu_sources_without_a_gpu_list) {
+  dr::State st;
+  bound(st);
+  st.compute = std::move(st.graphics);
+  st.table_slots[1] = std::move(st.table_slots[0]);
+  Fake f;
+  gpu::pipeline::Plan plan;
+  plan.tables.emplace_back();
+  plan.cpu_table_words = true;
+  std::vector<std::pair<u8, u32>> made;
+  const auto resolve = [&]() {
+    made.clear();
+    return dr::table_lists_by(f, st, nullptr, false, plan, true, made);
+  };
+  // A standing list with no valid GPU chunk is still a CPU source.
+  st.list_views.clear();
+  CK(resolve() == u64{0});
+  CK(made.size() == 1 && dr::direct_table_word(st, true, 0, 8, made) == 2);
+  CK(!dr::direct_table_word(st, true, 0, 24, made));
+  // Private padding must be visible without a stage upload.
+  plan.tables[0].halves = {5};
+  CK(resolve() == u64{0});
+  CK(f.put_words.empty());
+  CK(dr::direct_table_word(st, true, 0, 40, made) == 0x3ff);
+  CK(!dr::direct_table_word(st, true, 0, 48, made));
+  st.scratch.words[1] = 0x80000012;
+  CK(dr::direct_table_word(st, true, 0, 8, made) == 0x80000012);
+  // Dropping the binding must not leave a dummy or stale slot.
+  st.compute.clear();
+  CK(resolve() == u64{0});
+  CK(made.empty() && st.scratch.starts.empty());
+  CK(!dr::direct_table_word(st, true, 0, 8, made));
+  st.heaps = {0, 0};
+  CK(!resolve() && made.empty());
+}
+
 TEST(draw_tables_stage_lists) {
   dr::State st;
   bound(st);

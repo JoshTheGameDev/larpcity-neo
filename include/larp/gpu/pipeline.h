@@ -244,6 +244,10 @@ struct Plan {
   // names, by root parameter in order.
   std::vector<TablePlan> tables;
 
+  // Direct compute words are the only consumers of the resolved lists.
+  // The CPU still applies table substitutions, but no GPU chunk is bound.
+  bool cpu_table_words = false;
+
   [[nodiscard]] static Plan of(const Translated& t);
   // Whether the shader adds the early bytes of root SRV `slot`'s raw view.
   [[nodiscard]] bool is_biased(u8 slot) const noexcept { return (biased[slot / 64] >> (slot % 64) & 1) != 0; }

@@ -34,6 +34,16 @@ namespace em = larp::shader::emit;
 namespace si = larp::shader::emit::sites;
 namespace ir = larp::shader::ir;
 
+TEST(emit_compute_table_words_profile) {
+  const auto cs = em::parse_shader_opt("cswords");
+  CHECK(cs == (em::kOptAll | em::kOptDirectWords | em::kOptDense | em::kOptComputeWords));
+  CHECK(em::word_stage_allowed(cs, true));
+  CHECK(!em::word_stage_allowed(cs, false));
+  CHECK(em::word_stage_allowed(em::parse_shader_opt("dense"), false));
+  CHECK(em::word_stage_allowed(em::parse_shader_opt("direct"), false));
+  CHECK((em::parse_shader_opt(std::nullopt) & (em::kOptDirectWords | em::kOptDense | em::kOptComputeWords)) == 0);
+}
+
 TEST(emit_table_bias_profile) {
   namespace res = shader::resource;
   const u32 base = em::parse_shader_opt("biasbase");

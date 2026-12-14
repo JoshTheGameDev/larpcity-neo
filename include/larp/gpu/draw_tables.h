@@ -247,6 +247,14 @@ template <class A>
     }
     starts.push_back(Placed{slot, Source{true, At{}, start}, words.size() - start, 0, 0});
   }
+  // The stage consumes only CPU copies of resolved words, including any
+  // twins, byte views and padding made above. Record the same slot/offset
+  // pairs direct_table_word checks, without staging or relocating the list.
+  // Empty starts must stay empty so a missing table cannot become slot 0.
+  if (compute && plan.cpu_table_words) {
+    for (const Placed& p : starts) made.emplace_back(p.slot, static_cast<u32>(p.offset * 8));
+    return u64{0};  // Engaged means success. No kSlotTables SRV consumes this handle.
+  }
   // A stage that reads no view table here still reads its view.
   const bool lone = starts.empty();
   if (lone) {

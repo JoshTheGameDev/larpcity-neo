@@ -54,6 +54,7 @@ namespace switch_on_detail {
 // the translation switches, enabled Intel forms and clean-up passes. No package version (0106).
 // Cached once per adapter vendor for the TranslatorHooks entry.
 [[nodiscard]] std::array<u8, 32> build_digest();
+[[nodiscard]] std::array<u8, 32> variant_environment_digest();
 }  // namespace switch_on_detail
 
 }  // namespace larp::gpu

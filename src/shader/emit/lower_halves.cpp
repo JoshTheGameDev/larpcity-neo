@@ -175,7 +175,7 @@ std::set<std::pair<u8, u32>> Lower::places_read_as_halves() {
     }
   }
   std::erase_if(halves, [&](const std::pair<u8, u32>& p) { return other.contains(p) || picked.contains(p.first); });
-  if (!halves.empty()) trace::record_rule(trace::RuleId::LowerHalves);
+  trace::record_rule(trace::RuleId::LowerHalves);
   return halves;
 }
 

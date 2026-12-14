@@ -16,6 +16,8 @@ namespace larp::shader::emit {
 namespace detail {
 thread_local bool lane_pairs = false;
 thread_local std::optional<u32> table_cbv_limit;
+thread_local std::optional<u8> intel_forms;
+thread_local std::optional<bool> join_edges;
 }
 
 namespace {
@@ -190,6 +192,7 @@ bool committed_guard_for(HostVendor vendor, bool wine, std::string_view setting)
 }
 
 u8 intel_forms_for(HostVendor vendor) {
+  if (detail::intel_forms) return *detail::intel_forms;
   // The adapter callback can run after an earlier query of the options.
   static const auto setting = env("LARP_COMMITTED_GUARD").value_or("");
 #ifdef _WIN32
@@ -270,6 +273,7 @@ bool join_edges_for(HostVendor vendor, bool wine, std::string_view setting) {
 
 bool join_edges() {
   if (!host_amd()) return false;
+  if (detail::join_edges) return *detail::join_edges;
   static const bool enabled =
       join_edges_for(HostVendor::Amd, thread::under_wine(), env("LARP_JOIN_EDGES").value_or(""));
   return enabled;

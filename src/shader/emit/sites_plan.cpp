@@ -2352,11 +2352,9 @@ std::expected<Plan, std::string> plan_sites(u64 hash, std::span<const Site> site
 }
 
 std::optional<std::expected<Plan, std::string>> plan(u64 hash, const NativeProgram& native, const Program& p) {
+  trace::record_rule(trace::RuleId::P7_RayQuerySites);
   for (const Entry& e : table()) {
-    if (e.hash == hash) {
-      trace::record_rule(trace::RuleId::P7_RayQuerySites);
-      return plan_sites(hash, e.sites.span(), native, p);
-    }
+    if (e.hash == hash) return plan_sites(hash, e.sites.span(), native, p);
   }
   return std::nullopt;
 }

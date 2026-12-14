@@ -27,12 +27,19 @@
 #include "check.h"
 #include "larp/core/hash.h"
 #include "larp/core/platform.h"
+#include "larp/gpu/descriptor.h"
+#include "larp/gpu/pipeline.h"
 #include "larp/gpu/pipeline_parts.h"
 #include "larp/gpu/shader_cache.h"
+#include "larp/gpu/switch_on.h"
 #include "larp/shader/dxbc.h"
+#include "larp/shader/emit/bitcode.h"
 #include "larp/shader/emit/by_hash.h"
 #include "larp/shader/emit/emit.h"
 #include "larp/shader/emit/lower.h"
+#include "larp/shader/emit/rayquery.h"
+#include "larp/shader/emit/shader.h"
+#include "larp/shader/emit/sites.h"
 #include "larp/shader/io.h"
 #include "larp/shader/ir.h"
 #include "larp/shader/native.h"
@@ -91,7 +98,12 @@ void set_trace_env(const char* kv) {
 // Restores global shader_cache state, env var, and version overrides after each test.
 struct TraceTestGuard {
   sc::TranslatorHooks prev_hooks;
-  TraceTestGuard() : prev_hooks(sc::translator_hooks()) {
+  gpu::descriptor::DescriptorHooks prev_desc_hooks;
+  gpu::pipeline::PipelineHooks prev_pipe_hooks;
+  TraceTestGuard()
+      : prev_hooks(sc::translator_hooks()),
+        prev_desc_hooks(gpu::descriptor::descriptor_hooks()),
+        prev_pipe_hooks(gpu::pipeline::pipeline_hooks()) {
     tr::clear_rule_version_overrides_for_tests();
     sc::detail::reset();
     sc::detail::reset_trace_counts();
@@ -100,6 +112,8 @@ struct TraceTestGuard {
     tr::clear_rule_version_overrides_for_tests();
     set_trace_env("LARP_NEO_TRACE_CACHE=");
     sc::set_translator_hooks(prev_hooks);
+    gpu::descriptor::set_descriptor_hooks(prev_desc_hooks);
+    gpu::pipeline::set_pipeline_hooks(prev_pipe_hooks);
     sc::detail::reset();
     sc::detail::reset_trace_counts();
   }
@@ -823,6 +837,410 @@ TEST(shader_trace_cache_concurrent_readers_and_rebuild_on_ntfs) {
     const auto audit = sc::audit_cached_shader(c);
     CHECK(audit == sc::AuditResult::VerifiedMatch);
   }
+}
+
+namespace {
+
+struct TargetStateGuard {
+  em::HostVendor prev_vendor = em::host_vendor();
+  u32 prev_wave = em::host_max_wave();
+  ~TargetStateGuard() {
+    em::set_host_vendor(prev_vendor);
+    em::set_host_max_wave(prev_wave);
+  }
+};
+
+// Emits a valid SM 6.6 compute DXIL container through `Shader::finish()` whose bitcode
+// depends directly on `em::committed_guard()` (Intel forms), `em::join_edges()` (AMD empty-edge
+// collapsing), and `em::translation_options().sdk_layout` (vendor / NVIDIA wave profile).
+gpu::HostShader emit_target_sensitive_shader() {
+  namespace bc = em::bitcode;
+  tr::record_rule(tr::RuleId::P0_Container);
+  tr::record_rule(tr::RuleId::LowerBvhRayQuery);
+  em::shader::Shader s(em::translation_options().sdk_layout);
+  s.threads = {64, 1, 1};
+  auto& m = s.m;
+  const bc::V rq = m.call(s.entry, m.function("query", m.func_ty(s.t.i32, {}), bc::Attr::NoUnwind, false), {});
+  usize block = s.entry;
+  const bc::V status = s.op(block, "rayQuery_StateScalar.i32", bc::Attr::ReadOnly, s.t.i32, 184, {rq});
+  const bc::V hit = m.cmp(block, bc::pred::kEq, status, m.i32_const(1));
+  const auto answers = em::lower::detail::committed_result(s, block, rq, hit, true, em::committed_guard());
+
+  // Add two empty edge blocks leading into a single phi join so `Shader::finish()` collapses
+  // them iff `em::join_edges()` is active.
+  const usize arm_b = m.new_block();
+  const usize empty_a = m.new_block();
+  const usize empty_b = m.new_block();
+  const usize join = m.new_block();
+  const bc::V branch_cond = m.cmp(block, bc::pred::kNe, rq, m.i32_const(7));
+  m.terminate(block, bc::Term::cond_br(branch_cond, empty_a, arm_b));
+  const bc::V alt_val = m.bin(arm_b, bc::Bin::Add, rq, m.i32_const(3));
+  m.terminate(arm_b, bc::Term::br(empty_b));
+  m.terminate(empty_a, bc::Term::br(join));
+  m.terminate(empty_b, bc::Term::br(join));
+  const bc::V merged = m.phi(join, s.t.i32);
+  m.set_phi(merged, {{rq, empty_a}, {alt_val, empty_b}});
+
+  std::vector<bc::V> args{merged};
+  std::vector<bc::Ty> types{s.t.i32};
+  for (const auto& [value, miss] : answers) {
+    (void)miss;
+    args.push_back(value);
+    types.push_back(m.type_of(value));
+  }
+  m.call(join, m.function("observe", m.func_ty(s.t.void_, types), bc::Attr::NoUnwind, false), args);
+  m.terminate(join, bc::Term::ret());
+
+  gpu::HostShader out;
+  out.stage = sh::HwStage::Cs;
+  out.dxil = s.finish();
+  return out;
+}
+
+}  // namespace
+
+// Warm-cache verification across individual target-specific inputs shared between
+// `build_digest()` and `variant_environment_digest()`: vendor, wave profile, Intel forms,
+// and effective `join_edges` policy, comparing each warm-cache result with a cold translation.
+TEST(shader_trace_cache_target_inputs_match_cold_translations) {
+  TraceTestGuard guard;
+  TargetStateGuard target_guard;
+  set_trace_env("LARP_NEO_TRACE_CACHE=1");
+  sc::detail::reset();
+  sc::detail::reset_trace_counts();
+
+  const auto samples = load_sample_containers(32);
+  std::vector<u8> real_container;
+  for (const auto& c : samples) {
+    if (em::translate(c).has_value()) {
+      real_container = c;
+      break;
+    }
+  }
+  REQUIRE(!real_container.empty());
+  const std::vector<u8> target_probe_container = synthetic_container(0x7A01, 0x1F);
+
+  gpu::fill_translator_hooks();
+  sc::TranslatorHooks hooks = sc::translator_hooks();
+  static sc::Translation (*s_real_translate)(std::span<const u8>) = nullptr;
+  s_real_translate = hooks.translate;
+  REQUIRE(s_real_translate != nullptr);
+  REQUIRE(hooks.build != nullptr);
+  REQUIRE(hooks.variant_environment != nullptr);
+  hooks.translate = [](std::span<const u8> c) -> sc::Translation {
+    if (c.size() == 0x28 && c[0x24] == 0x1F) return emit_target_sensitive_shader();
+    return s_real_translate(c);
+  };
+  sc::set_translator_hooks(hooks);
+
+  const auto cold_translate = [&](std::span<const u8> c) -> gpu::HostShader {
+    if (c.size() == 0x28 && c[0x24] == 0x1F) return emit_target_sensitive_shader();
+    const auto r = em::translate(c);
+    CHECK(r.has_value());
+    return r ? as_gpu_shader(*r) : gpu::HostShader{};
+  };
+
+  const Path cache_dir = test_cache_dir("target-inputs-warm-vs-cold");
+  sc::use_shader_cache(cache_dir);
+  (void)sc::trace_cache_enabled();
+
+  // 1. Vendor change alone (`Other` -> `Amd`, holding `max_wave = 64`, `intel_forms = 0`, `join_edges = false`).
+  em::with_intel_forms(0, [&] {
+    em::with_join_edges(false, [&] {
+      em::set_host_max_wave(64);
+      em::set_host_vendor(em::HostVendor::Other);
+      const auto build_other = gpu::switch_on_detail::build_digest();
+      const auto env_other = gpu::switch_on_detail::variant_environment_digest();
+      const auto cold_other = cold_translate(real_container);
+
+      sc::detail::reset_trace_counts();
+      const auto warm_other_1 = sc::host_shader(real_container);
+      REQUIRE(warm_other_1.has_value());
+      CHECK(*warm_other_1 == cold_other);
+      CHECK(sc::trace_counts().trace_misses == 1);
+
+      const auto warm_other_2 = sc::host_shader(real_container);
+      REQUIRE(warm_other_2.has_value());
+      CHECK(*warm_other_2 == cold_other);
+      CHECK(sc::trace_counts().trace_hits == 1);
+
+      em::set_host_vendor(em::HostVendor::Amd);
+      CHECK(gpu::switch_on_detail::build_digest() != build_other);
+      CHECK(gpu::switch_on_detail::variant_environment_digest() != env_other);
+      const auto cold_amd = cold_translate(real_container);
+      CHECK(cold_amd.dxil != cold_other.dxil);
+
+      sc::detail::reset_trace_counts();
+      const auto warm_amd = sc::host_shader(real_container);
+      REQUIRE(warm_amd.has_value());
+      CHECK(sc::trace_counts().trace_misses == 1);
+      CHECK(*warm_amd == cold_amd);
+    });
+  });
+
+  // 2. Wave profile change alone on NVIDIA (`max_wave = 0` vs `64` vs `32`).
+  // Note `0` and `64` share `host_nvidia() == true` and `host_uses_wave32() == false`
+  // while emitting different DXIL container layouts.
+  em::with_intel_forms(0, [&] {
+    em::with_join_edges(false, [&] {
+      em::set_host_vendor(em::HostVendor::Nvidia);
+      em::set_host_max_wave(0);
+      CHECK(em::host_nvidia() && !em::host_uses_wave32());
+      const auto env_nv0 = gpu::switch_on_detail::variant_environment_digest();
+      const auto cold_nv0 = cold_translate(real_container);
+
+      sc::detail::reset_trace_counts();
+      const auto warm_nv0 = sc::host_shader(real_container);
+      REQUIRE(warm_nv0.has_value());
+      CHECK(*warm_nv0 == cold_nv0);
+      CHECK(sc::trace_counts().trace_misses == 1);
+      REQUIRE(sc::host_shader(real_container).has_value());
+      CHECK(sc::trace_counts().trace_hits == 1);
+
+      em::set_host_max_wave(64);
+      CHECK(em::host_nvidia() && !em::host_uses_wave32());
+      const auto env_nv64 = gpu::switch_on_detail::variant_environment_digest();
+      CHECK(env_nv64 != env_nv0);
+      const auto cold_nv64 = cold_translate(real_container);
+      CHECK(cold_nv64.dxil != cold_nv0.dxil);
+
+      sc::detail::reset_trace_counts();
+      const auto warm_nv64 = sc::host_shader(real_container);
+      REQUIRE(warm_nv64.has_value());
+      CHECK(sc::trace_counts().trace_misses == 1);
+      CHECK(*warm_nv64 == cold_nv64);
+
+      em::set_host_max_wave(32);
+      CHECK(em::host_nvidia() && em::host_uses_wave32());
+      CHECK(gpu::switch_on_detail::variant_environment_digest() != env_nv64);
+      const auto cold_nv32 = cold_translate(real_container);
+
+      sc::detail::reset_trace_counts();
+      const auto warm_nv32 = sc::host_shader(real_container);
+      REQUIRE(warm_nv32.has_value());
+      CHECK(sc::trace_counts().trace_misses == 1);
+      CHECK(*warm_nv32 == cold_nv32);
+    });
+  });
+
+  // 3. Intel forms change alone (`0` -> `kIntelCommittedGuard`, holding `Vendor::Intel`, `max_wave = 64`).
+  em::with_join_edges(false, [&] {
+    em::set_host_vendor(em::HostVendor::Intel);
+    em::set_host_max_wave(64);
+
+    std::array<u8, 32> env_off{};
+    gpu::HostShader cold_off;
+    em::with_intel_forms(0, [&] {
+      env_off = gpu::switch_on_detail::variant_environment_digest();
+      cold_off = cold_translate(target_probe_container);
+      sc::detail::reset_trace_counts();
+      const auto warm_off = sc::host_shader(target_probe_container);
+      REQUIRE(warm_off.has_value());
+      CHECK(*warm_off == cold_off);
+      CHECK(sc::trace_counts().trace_misses == 1);
+      REQUIRE(sc::host_shader(target_probe_container).has_value());
+      CHECK(sc::trace_counts().trace_hits == 1);
+    });
+
+    em::with_intel_forms(em::kIntelCommittedGuard, [&] {
+      CHECK(gpu::switch_on_detail::variant_environment_digest() != env_off);
+      const auto cold_on = cold_translate(target_probe_container);
+      CHECK(cold_on.dxil != cold_off.dxil);
+      sc::detail::reset_trace_counts();
+      const auto warm_on = sc::host_shader(target_probe_container);
+      REQUIRE(warm_on.has_value());
+      CHECK(sc::trace_counts().trace_misses == 1);
+      CHECK(*warm_on == cold_on);
+    });
+  });
+
+  // 4. Effective `join_edges` change alone (`false` -> `true` on `Vendor::Amd`; no-op on non-AMD).
+  em::with_intel_forms(0, [&] {
+    em::set_host_vendor(em::HostVendor::Nvidia);
+    em::set_host_max_wave(64);
+    const auto nv_join_false = em::with_join_edges(false, [] {
+      return gpu::switch_on_detail::variant_environment_digest();
+    });
+    const auto nv_join_true = em::with_join_edges(true, [] {
+      return gpu::switch_on_detail::variant_environment_digest();
+    });
+    CHECK(nv_join_false == nv_join_true);
+
+    em::set_host_vendor(em::HostVendor::Amd);
+    std::array<u8, 32> amd_env_false{};
+    gpu::HostShader cold_join_off;
+    em::with_join_edges(false, [&] {
+      amd_env_false = gpu::switch_on_detail::variant_environment_digest();
+      cold_join_off = cold_translate(target_probe_container);
+      sc::detail::reset_trace_counts();
+      const auto warm_off = sc::host_shader(target_probe_container);
+      REQUIRE(warm_off.has_value());
+      CHECK(*warm_off == cold_join_off);
+      CHECK(sc::trace_counts().trace_misses == 1);
+      REQUIRE(sc::host_shader(target_probe_container).has_value());
+      CHECK(sc::trace_counts().trace_hits == 1);
+    });
+
+    em::with_join_edges(true, [&] {
+      CHECK(gpu::switch_on_detail::variant_environment_digest() != amd_env_false);
+      const auto cold_join_on = cold_translate(target_probe_container);
+      CHECK(cold_join_on.dxil != cold_join_off.dxil);
+      sc::detail::reset_trace_counts();
+      const auto warm_on = sc::host_shader(target_probe_container);
+      REQUIRE(warm_on.has_value());
+      CHECK(sc::trace_counts().trace_misses == 1);
+      CHECK(*warm_on == cold_join_on);
+    });
+  });
+
+  std::error_code ec;
+  fs::remove_all(cache_dir, ec);
+}
+
+// Verifies that a warm VTR1 entry invalidates when a previously unmatched rule starts applying,
+// both for consulted translator rule matchers (`LowerHalves`, `P7_RayQuerySites`, `P8_WaveAnalysis`,
+// `P1_NativeExtract`) and for per-program `rules_for` rules (`kNoRules` -> active rule).
+TEST(shader_trace_cache_unmatched_rule_starts_applying_invalidates) {
+  TraceTestGuard guard;
+  TargetStateGuard target_guard;
+  set_trace_env("LARP_NEO_TRACE_CACHE=1");
+  sc::detail::reset();
+  sc::detail::reset_trace_counts();
+
+  em::set_host_vendor(em::HostVendor::Other);
+  em::set_host_max_wave(64);
+
+  const auto samples = load_sample_containers(64);
+  std::vector<u8> unmatched_container;
+  std::vector<u8> ps_container;
+  for (const auto& c : samples) {
+    const auto parsed = sh::Container::parse(c);
+    if (!parsed) continue;
+    const u64 h = em::by_hash::hash(*parsed);
+    const auto r = em::translate(c);
+    if (!r) continue;
+    if (unmatched_container.empty() && r->half_views.empty() && !em::sites::listed(h)) {
+      unmatched_container = c;
+    }
+    if (ps_container.empty() && r->stage == sh::HwStage::Ps && em::rules_for(c) == em::by_hash::kNoRules) {
+      ps_container = c;
+    }
+    if (!unmatched_container.empty() && !ps_container.empty()) break;
+  }
+  REQUIRE(!unmatched_container.empty());
+  REQUIRE(!ps_container.empty());
+
+  // Part A: Consulted matchers that found zero matches on `unmatched_container` during the initial
+  // cold build still record their dependency in VTR1, so broadening `LowerHalves` (version 1 -> 2)
+  // to start applying to `unmatched_container` invalidates the warm entry and matches cold output.
+  static bool s_halves_broadened = false;
+  s_halves_broadened = false;
+  gpu::fill_translator_hooks();
+  sc::TranslatorHooks hooks = sc::translator_hooks();
+  hooks.translate = [](std::span<const u8> c) -> sc::Translation {
+    auto r = em::translate(c);
+    if (!r) return std::unexpected(r.error().message());
+    gpu::HostShader out = as_gpu_shader(*r);
+    if (s_halves_broadened) {
+      out.half_accesses += 1;
+      out.dxil.push_back(0x7F);
+    }
+    return out;
+  };
+  sc::set_translator_hooks(hooks);
+
+  const Path dir_a = test_cache_dir("unmatched-matcher-starts-applying");
+  sc::use_shader_cache(dir_a);
+  (void)sc::trace_cache_enabled();
+
+  const auto cold_before = hooks.translate(unmatched_container);
+  REQUIRE(cold_before.has_value());
+  const auto warm_before = sc::host_shader(unmatched_container);
+  REQUIRE(warm_before.has_value());
+  CHECK(*warm_before == *cold_before);
+
+  const auto files = regular_files_under(dir_a);
+  REQUIRE(files.size() == 1);
+  {
+    const auto mapped = MappedFile::open_read(files[0]);
+    REQUIRE(mapped.has_value());
+    const auto view = sc::detail::decode_vtr1(mapped->bytes());
+    REQUIRE(view.has_value());
+    const auto has_rule = [&](tr::RuleId id) {
+      return std::ranges::any_of(view->trace_pairs(),
+                                 [&](const tr::RulePair& p) { return p.id == static_cast<u16>(id); });
+    };
+    CHECK(has_rule(tr::RuleId::P1_NativeExtract));
+    CHECK(has_rule(tr::RuleId::P7_RayQuerySites));
+    CHECK(has_rule(tr::RuleId::P8_WaveAnalysis));
+    CHECK(has_rule(tr::RuleId::LowerHalves));
+  }
+
+  // Warm hit while `LowerHalves` remains at version 1.
+  sc::detail::reset_trace_counts();
+  REQUIRE(sc::host_shader(unmatched_container).has_value());
+  CHECK(sc::trace_counts().trace_hits == 1 && sc::trace_counts().trace_misses == 0);
+
+  // Now `LowerHalves` (previously unmatched: `half_views.empty()`) is updated to version 2 and starts applying.
+  s_halves_broadened = true;
+  tr::set_rule_version_override_for_tests(tr::RuleId::LowerHalves, 2);
+  const auto cold_after = hooks.translate(unmatched_container);
+  REQUIRE(cold_after.has_value());
+  CHECK(cold_after->dxil != cold_before->dxil);
+
+  sc::detail::reset_trace_counts();
+  const auto warm_after = sc::host_shader(unmatched_container);
+  REQUIRE(warm_after.has_value());
+  CHECK(sc::trace_counts().trace_misses == 1 && sc::trace_counts().trace_hits == 0);
+  CHECK(*warm_after == *cold_after);
+  tr::clear_rule_version_overrides_for_tests();
+  s_halves_broadened = false;
+
+  // Part B: A pixel shader initially has `rules_for == kNoRules` (no per-shader rule matched).
+  // Holding `variant_environment` fixed so the VTR1 file path is unchanged, enabling a per-shader
+  // rule (`no_live_quads` on Intel) transitions `rules_for` from `kNoRules` to an active digest,
+  // invalidating the warm VTR1 record and matching the cold translation.
+  sc::detail::reset();
+  sc::detail::reset_trace_counts();
+  gpu::fill_translator_hooks();
+  sc::TranslatorHooks ps_hooks = sc::translator_hooks();
+  ps_hooks.variant_environment = [](std::array<u8, 32>* out) {
+    out->fill(0x5A);
+    return true;
+  };
+  sc::set_translator_hooks(ps_hooks);
+
+  const Path dir_b = test_cache_dir("unmatched-rules-for-starts-applying");
+  sc::use_shader_cache(dir_b);
+  (void)sc::trace_cache_enabled();
+
+  em::set_host_vendor(em::HostVendor::Other);
+  em::set_host_max_wave(64);
+  CHECK(em::rules_for(ps_container) == em::by_hash::kNoRules);
+  const auto ps_cold_unmatched = em::translate(ps_container);
+  REQUIRE(ps_cold_unmatched.has_value());
+  const auto ps_warm_unmatched = sc::host_shader(ps_container);
+  REQUIRE(ps_warm_unmatched.has_value());
+  CHECK(*ps_warm_unmatched == as_gpu_shader(*ps_cold_unmatched));
+
+  sc::detail::reset_trace_counts();
+  REQUIRE(sc::host_shader(ps_container).has_value());
+  CHECK(sc::trace_counts().trace_hits == 1);
+
+  em::set_host_vendor(em::HostVendor::Intel);
+  CHECK(em::rules_for(ps_container) != em::by_hash::kNoRules);
+  const auto ps_cold_matched = em::translate(ps_container);
+  REQUIRE(ps_cold_matched.has_value());
+
+  sc::detail::reset_trace_counts();
+  const auto ps_warm_matched = sc::host_shader(ps_container);
+  REQUIRE(ps_warm_matched.has_value());
+  CHECK(sc::trace_counts().trace_misses == 1 && sc::trace_counts().trace_hits == 0);
+  CHECK(*ps_warm_matched == as_gpu_shader(*ps_cold_matched));
+
+  std::error_code ec;
+  fs::remove_all(dir_a, ec);
+  fs::remove_all(dir_b, ec);
 }
 
 // Optional `7x ABBA` real-corpus benchmark when `LARP_TRACE_BENCH_CORPUS` points to an external

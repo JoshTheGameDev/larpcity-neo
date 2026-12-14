@@ -174,6 +174,8 @@ void set_host_native_f16(bool supported) noexcept;
 namespace detail {
 extern thread_local bool lane_pairs;
 extern thread_local std::optional<u32> table_cbv_limit;
+extern thread_local std::optional<u8> intel_forms;
+extern thread_local std::optional<bool> join_edges;
 }
 // LARP_ROOT_CBV=1 enables up to four table views per stage. A pipeline
 // that exceeds the root budget can request a smaller, uncached variant.
@@ -185,6 +187,26 @@ auto with_table_cbv_limit(u32 limit, F&& f) {
     ~Restore() { detail::table_cbv_limit = before; }
   } restore{detail::table_cbv_limit};
   detail::table_cbv_limit = limit < resource::kTableCbvLimit ? limit : resource::kTableCbvLimit;
+  return f();
+}
+
+template <class F>
+auto with_intel_forms(u8 forms, F&& f) {
+  struct Restore {
+    std::optional<u8> before;
+    ~Restore() { detail::intel_forms = before; }
+  } restore{detail::intel_forms};
+  detail::intel_forms = forms;
+  return f();
+}
+
+template <class F>
+auto with_join_edges(bool enabled, F&& f) {
+  struct Restore {
+    std::optional<bool> before;
+    ~Restore() { detail::join_edges = before; }
+  } restore{detail::join_edges};
+  detail::join_edges = enabled;
   return f();
 }
 

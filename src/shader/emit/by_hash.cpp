@@ -68,8 +68,8 @@ std::span<const NamedList> lists() noexcept {
 }
 
 bool replace_code(std::span<u8> code) {
+  trace::record_rule(trace::RuleId::P1_NativeExtract);
   const std::vector<const Code*> matched = code_rules(code);
-  if (!matched.empty()) trace::record_rule(trace::RuleId::P1_NativeExtract);
   for (const Code* rule : matched) {
     usize k = 0;
     for (usize at = rule->from; at < rule->to; at += 4, ++k) {

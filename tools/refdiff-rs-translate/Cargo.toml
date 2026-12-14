@@ -1,0 +1,37 @@
+# refdiff-rs-translate: the Rust half of `refdiff translate` (tools/refdiff_lower.cpp), for the
+# translator alone. It runs the released Rust translator (larp-shader's `emit`) over the same case
+# files and prints the same lines, so the two outputs can be compared line by line. README.md beside
+# this file has the commands.
+#
+# run.cmake builds it against a patched copy of the Rust source (patches/rust, as cmake/RustPatches.cmake
+# makes it for the GPU layer) by writing a manifest with this file's larp-shader path and source path
+# replaced, the way cmake/RustGpu.cmake does for ffi/larp-gpu-ffi. Built from this manifest as it is, it
+# uses third_party/larp as released.
+[package]
+name = "refdiff-rs-translate"
+description = "The released Rust translator over refdiff translate's cases, in its output format."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "refdiff-rs-translate"
+path = "src/main.rs"
+
+[dependencies]
+larp-shader = { path = "../../third_party/larp/crates/larp-shader" }
+
+[features]
+# The host setters of the source it is built against, where that source has them (run.cmake picks
+# them): `set_host_nvidia` (Neo's patch upstream/0105, in series.release) and `set_host_amd` (the
+# released AMD source, v1.2.4-amd).
+nvidia = []
+amd = []
+
+# Not a member of the source's workspace: its own root, with that workspace's Cargo.lock copied beside
+# the written manifest, so the same versions build.
+[workspace]
+
+[profile.release]
+debug = false

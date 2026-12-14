@@ -60,6 +60,11 @@ TEST(gpu_neo_blobs_the_flush_limit_is_a_bounded_number_of_seconds) {
   CHECK(blobs::flush_s(std::string_view("")) == blobs::kFlushDefaultS);
   CHECK(blobs::flush_s(std::string_view("soon")) == blobs::kFlushDefaultS);
   CHECK(blobs::flush_s(std::string_view(" 30 ")) == 30);
+  CHECK(blobs::flush_s(std::string_view("+30")) == 30);
+  CHECK(blobs::flush_s(std::string_view("+")) == blobs::kFlushDefaultS);
+  CHECK(blobs::flush_s(std::string_view("-1")) == blobs::kFlushDefaultS);
+  CHECK(blobs::flush_s(std::string_view("18446744073709551616")) == blobs::kFlushDefaultS);
+  CHECK(blobs::flush_s(std::string_view("+18446744073709551615")) == blobs::kFlushMostS);
   CHECK(blobs::flush_s(std::string_view("0")) == 2);
   CHECK(blobs::flush_s(std::string_view("99999")) == 600);
 }

@@ -283,13 +283,15 @@ TEST(emit_sdk_layout_defaults_follow_the_selected_adapter) {
   }
 }
 
-TEST(emit_wave64_metadata_follows_positive_capability_only) {
+TEST(emit_nvidia_sdk_layout_requires_a_supported_wave_profile) {
   using Vendor = em::HostVendor;
   for (const Vendor vendor : {Vendor::Other, Vendor::Nvidia, Vendor::Amd, Vendor::Intel}) {
     for (const u32 lanes : {0u, 16u, 32u, 64u, 128u}) {
       const bool mixed = vendor == Vendor::Nvidia && lanes == 64;
       CHECK(em::nvidia_wave64(vendor, lanes) == mixed);
-      CHECK(em::sdk_layout_for(vendor, {}, lanes) == (mixed || vendor == Vendor::Amd || vendor == Vendor::Intel));
+      const bool native = vendor == Vendor::Nvidia && lanes == 32;
+      CHECK(em::sdk_layout_for(vendor, {}, lanes) ==
+            (native || mixed || vendor == Vendor::Amd || vendor == Vendor::Intel));
       CHECK(em::sdk_layout_for(vendor, "sdk", lanes));
       CHECK(!em::sdk_layout_for(vendor, "original", lanes));
       Blake3 plain, effective;
@@ -301,6 +303,26 @@ TEST(emit_wave64_metadata_follows_positive_capability_only) {
   em::set_host_max_wave(32);
   CHECK(em::with_lane_pairs([] { return em::host_max_wave() == 32 && !em::host_uses_wave32(); }));
   em::set_host_max_wave(saved);
+}
+
+TEST(emit_join_edges_tracks_effective_adapter_and_wine_setting) {
+  using Vendor = em::HostVendor;
+  for (const Vendor vendor : {Vendor::Other, Vendor::Nvidia, Vendor::Intel, Vendor::Amd}) {
+    for (const bool wine : {false, true}) {
+      const bool amd = vendor == Vendor::Amd;
+      const bool enabled = em::join_edges_for(vendor, wine, {});
+      CHECK(enabled == (amd && !wine));
+      CHECK(em::join_edges_for(vendor, wine, "auto") == enabled);
+      CHECK(em::join_edges_for(vendor, wine, " 1 ") == amd);
+      CHECK(!em::join_edges_for(vendor, wine, " 0 "));
+      Blake3 plain, effective, explicit_setting;
+      em::hash_join_edges(effective, enabled);
+      em::hash_join_edges(explicit_setting, em::join_edges_for(vendor, wine, enabled ? "1" : "0"));
+      const auto got = effective.finish256();
+      CHECK((plain.finish256() != got) == enabled);
+      CHECK(explicit_setting.finish256() == got);
+    }
+  }
 }
 
 TEST(emit_adapter_vendor_and_fog_scope) {
@@ -400,12 +422,12 @@ std::array<u8, 32> digest(u64 h, const shader::NativeProgram* p, bool wave32, st
 }
 }  // namespace
 
-TEST(emit_first_lane_requires_an_explicit_amd_setting) {
+TEST(emit_first_lane_defaults_to_amd_and_respects_explicit_opt_out) {
   using Vendor = em::HostVendor;
   for (const Vendor vendor : {Vendor::Other, Vendor::Intel, Vendor::Nvidia, Vendor::Amd}) {
-    for (const char* setting : {"", "0", "default", "on", "01", "1x"})
+    for (const char* setting : {"0", " off ", " 0 ", "01", "1x"})
       CHECK(!em::heap_first_lane_for(vendor, setting));
-    for (const char* setting : {"1", " 1 "})
+    for (const char* setting : {"", " ", "default", " on ", "1", " 1 "})
       CHECK(em::heap_first_lane_for(vendor, setting) == (vendor == Vendor::Amd));
   }
 }
@@ -459,7 +481,12 @@ TEST(emit_first_lane_preserves_divergent_indices_and_precedes_the_clamp) {
       CHECK(s.m.dx_code(next++) == 218);
       CHECK(handle.index == next && s.m.dx_code(next) == 216);
       CHECK(((s.flags & em::shader::flags::kWaveOps) != 0) == expect_wave);
+      // Keep the handle live through optimisation. Checking only the original
+      // instruction stream missed the regression in larp-amd 9fc9808.
+      const auto sink = s.m.function("consume", s.m.func_ty(s.m.void_ty(), {s.t.handle}), bc::Attr::NoUnwind, false);
+      s.m.call(s.entry, sink, {handle});
       s.m.terminate(s.entry, bc::Term::ret());
+      s.m.optimise(em::kOptAll);
       CHECK(s.m.usage().wave_ops == expect_wave);
       CHECK(!s.m.failed() && s.m.write().has_value());
     };
@@ -470,6 +497,77 @@ TEST(emit_first_lane_preserves_divergent_indices_and_precedes_the_clamp) {
     probe({.constant = true}, false);
     em::with_lane_pairs([&] { probe({}, false); });
     probe({}, true);
+  }
+}
+
+TEST(emit_rdna2_overrides_preserve_the_adapter_default_for_unknown_settings) {
+  using Vendor = em::HostVendor;
+  for (bool detected : {false, true}) {
+    for (auto setting : {"", "default", " ", "other"})
+      CHECK(em::rdna2_heap_fix_for(Vendor::Amd, detected, setting) == detected);
+    for (auto setting : {"1", " on "}) {
+      CHECK(em::rdna2_heap_fix_for(Vendor::Amd, detected, setting));
+      for (auto vendor : {Vendor::Nvidia, Vendor::Intel, Vendor::Other})
+        CHECK(!em::rdna2_heap_fix_for(vendor, detected, setting));
+    }
+    for (auto setting : {"0", " off ", "none"})
+      CHECK(!em::rdna2_heap_fix_for(Vendor::Amd, detected, setting));
+  }
+}
+
+TEST(emit_rdna2_compute_rule_is_scoped_by_adapter_stage_and_shader) {
+  using Vendor = em::HostVendor;
+  using Stage = shader::HwStage;
+  for (const u32 device : {0x73a0u, 0x73bfu, 0x73dfu, 0x73efu, 0x73ffu, 0x7420u, 0x743fu}) {
+    CHECK(em::rdna2_discrete(Vendor::Amd, device));
+    for (const auto vendor : {Vendor::Other, Vendor::Nvidia, Vendor::Intel})
+      CHECK(!em::rdna2_discrete(vendor, device));
+  }
+  for (const u32 device : {0u, 0x739fu, 0x7400u, 0x741fu, 0x7440u, 0x747eu, 0x7550u})
+    CHECK(!em::rdna2_discrete(Vendor::Amd, device));
+
+  constexpr u64 affected = 0x3e28'ebd6'128b'd351ull;
+  const auto key = [](Stage stage, u64 hash, bool enabled) {
+    shader::NativeProgram p;
+    p.stage = stage;
+    p.code = words_of({0xbf81'0000});
+    if (stage == Stage::Ps) p.io = shader::PsIo{};
+    em::TranslationOptions options;
+    options.rdna2_heap_fix = enabled;
+    std::vector<u64> tags;
+    const auto digest = bh::detail::rules_digest(&p, std::nullopt, hash, false, bh::scoped_digests(), &tags, &options);
+    CHECK(has(tags, 30) == (enabled && stage == Stage::Cs && hash == affected));
+    return digest;
+  };
+  for (const auto stage : {Stage::Cs, Stage::Ps, Stage::Vs, Stage::Ms}) {
+    CHECK((key(stage, affected, true) != key(stage, affected, false)) == (stage == Stage::Cs));
+    CHECK(key(stage, affected + 1, true) == key(stage, affected + 1, false));
+  }
+}
+
+TEST(emit_rdna2_compute_marks_only_dynamic_indices_after_optimisation) {
+  namespace bc = em::bitcode;
+  const auto build = [](bool force, bool divergent, bool sampler, bool constant) {
+    em::shader::Shader s(false);
+    s.divergent_heap_indices = force;
+    const auto row = s.table_slot(s.entry, s.m.i32_const(32));
+    const auto dynamic = s.m.cast(s.entry, bc::Cast::Bitcast, s.m.extract(s.entry, row, 0), s.t.i32);
+    const auto index = constant ? s.m.i32_const(7) : dynamic;
+    const auto h = s.heap_handle(s.entry, index, sampler, divergent, {sampler ? 14u : 11u, 0});
+    const auto sink = s.m.function("consume", s.m.func_ty(s.m.void_ty(), {s.t.handle}), bc::Attr::NoUnwind, false);
+    s.m.call(s.entry, sink, {h});
+    s.m.terminate(s.entry, bc::Term::ret());
+    s.m.optimise(em::kOptAll);
+    CHECK(!s.m.usage().wave_ops && !s.m.failed());
+    return s.m.write();
+  };
+  for (const bool sampler : {false, true}) {
+    const auto per_lane = build(false, true, sampler, false);
+    REQUIRE(per_lane.has_value());
+    CHECK(build(true, false, sampler, false) == per_lane);
+    CHECK(build(true, true, sampler, false) == per_lane);
+    CHECK(build(false, false, sampler, false) != per_lane);
+    CHECK(build(true, false, sampler, true) == build(false, false, sampler, true));
   }
 }
 

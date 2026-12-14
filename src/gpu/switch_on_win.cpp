@@ -276,11 +276,11 @@ std::array<u8, 32> switch_on_detail::build_digest() {
   struct Target {
     em::HostVendor vendor;
     u32 wave, heap, title;
-    bool wave32, supports_f16;
+    bool wave32, supports_f16, rdna2_heap_fix;
     bool operator==(const Target&) const = default;
   };
   const Target target{vendor, em::host_max_wave(), em::shader::view_heap_limit(), em::shader::view_title_limit(),
-                      em::host_uses_wave32(), options.supports_f16};
+                      em::host_uses_wave32(), options.supports_f16, options.rdna2_heap_fix};
   const auto build = [&] {
     if (em::table_cbv_limit() != 0) {
       LARP_LOG(Info, "gpu", "LARP_ROOT_CBV: table constant views as root CBVs", log_arg("limit", em::table_cbv_limit()));
@@ -306,6 +306,7 @@ std::array<u8, 32> switch_on_detail::build_digest() {
     hash.pod(static_cast<u8>(target.wave32));
     hash.pod(static_cast<u8>(vendor));
     em::hash_wave_profile(hash, vendor, target.wave);
+    em::hash_join_edges(hash, em::join_edges());
     for (const std::string_view name : shader::kSwitches) {
       hash.update(name.data(), name.size());
       hash.update("=", 1);
@@ -322,7 +323,7 @@ std::array<u8, 32> switch_on_detail::build_digest() {
     if (options.mesh_counts) LARP_LOG(Info, "gpu", "LARP_MESH_COUNTS enabled");
     if (em::host_amd())
       LARP_LOG(Info, "gpu", "LARP_HEAP_FIRST_LANE: uniform pixel shader heap indices",
-               log_arg("on", options.heap_first_lane));
+               log_arg("on", options.heap_first_lane), log_arg("rdna2_compute_nonuniform", options.rdna2_heap_fix));
     if (options.native_f16) {
       LARP_LOG(Info, "gpu", "LARP_NATIVE_F16 requested", log_arg("supported", options.supports_f16));
       hash.pod(static_cast<u8>(options.supports_f16));

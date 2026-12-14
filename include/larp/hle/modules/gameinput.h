@@ -285,6 +285,8 @@ void shutdown();
 /// The value of environment variable `name` as a path; nullopt when unset or
 /// empty.
 [[nodiscard]] std::optional<Path> env_path(const wchar_t* name);
+/// A variable of the environment as UTF-8; nullopt when unset (empty when set empty).
+[[nodiscard]] std::optional<std::string> env_string(const wchar_t* name);
 /// A path for the log (UTF-8).
 [[nodiscard]] std::string path_text(const Path& path);
 
@@ -315,6 +317,8 @@ static_assert(sizeof(XInputGamepad) == 12);
 [[nodiscard]] PadState convert(const XInputGamepad& pad) noexcept;
 /// Our button bits as XInput's.
 [[nodiscard]] u16 xinput_buttons(u32 buttons) noexcept;
+/// Whether our process has focus.
+[[nodiscard]] bool focused();
 /// Keys held down while our process has focus, none without it.
 [[nodiscard]] std::vector<KeyState> keys();
 /// `held` virtual keys as key states (their scan codes; no characters).

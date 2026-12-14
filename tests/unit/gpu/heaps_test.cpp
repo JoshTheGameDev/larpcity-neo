@@ -70,6 +70,21 @@ u64 expected_block() {
 
 }  // namespace
 
+TEST(gpu_heaps_block_size_accounts_for_adapter_and_explicit_overrides) {
+  using hp::detail::choose_block_size;
+  constexpr u64 budget = u64{8} << 30;
+  CHECK(choose_block_size("", 0x10de, budget) == hp::kMost);
+  CHECK(choose_block_size("", 0x10de, budget / 2) == hp::kMost);
+  CHECK(choose_block_size("", 0x10de, budget + 1) == hp::kHeap);
+  CHECK(choose_block_size("", 0x10de, 0) == hp::kHeap);
+  CHECK(choose_block_size("", 0x1002, budget) == hp::kHeap);
+  CHECK(choose_block_size("", 0, budget) == hp::kHeap);
+  CHECK(choose_block_size("32", 0, 0) == hp::kMost);
+  CHECK(choose_block_size("64", 0x10de, budget) == 2 * hp::kMost);
+  CHECK(choose_block_size("128", 0x10de, budget) == hp::kHeap);
+  CHECK(choose_block_size("320", 0x10de, budget) == hp::kHeap);
+}
+
 TEST(gpu_heaps_buffer_rejects_oversize_before_rounding) {
   hp::detail::reset();
   hp::detail::set_make_heap(&make_fake);
@@ -86,6 +101,58 @@ TEST(gpu_heaps_buffer_rejects_oversize_before_rounding) {
   g_refuse = false;
   hp::detail::set_make_heap(nullptr);
   hp::detail::reset();
+}
+
+TEST(gpu_heaps_reuse_space_returned_during_growth) {
+  const auto before = hp::heaps_hooks();
+  hp::HeapsHooks hooks;
+  hooks.heap_of_pieces = [](hp::Place p, u64 n) { g_heap_bytes[static_cast<usize>(p)] += n; };
+  hooks.heap_of_pieces_gone = [](hp::Place p, u64 n) {
+    CHECK(hp::counts()[3] == 1);  // Accounting can re-enter the heap table.
+    g_heap_bytes[static_cast<usize>(p)] -= n;
+  };
+  hooks.piece = [](hp::Pool, hp::Place p, u64 n) { g_piece_bytes[static_cast<usize>(p)] += n; };
+  hooks.piece_back = [](hp::Pool, hp::Place p, u64 n) { g_piece_bytes[static_cast<usize>(p)] -= n; };
+  hp::set_heaps_hooks(hooks);
+  const auto card = [](u64 bytes) { return hp::tiles(nullptr, hp::Kind::Card, 1, bytes); };
+  const u64 quarter = expected_block() / 4;
+  for (bool refuse : {false, true}) {
+    hp::detail::reset();
+    hp::detail::set_make_heap(&make_fake);
+    g_refuse = false;
+    g_made = 0;
+    g_heap_bytes[0] = g_piece_bytes[0] = 0;
+    {
+      // Fill one block, then give back its second quarter inside the
+      // driver call. This fixes the interleaving without sleeps or threads.
+      auto first = card(quarter);
+      static std::optional<hp::Tiles> second;
+      second = card(quarter);
+      auto third = card(quarter);
+      auto fourth = card(quarter);
+      CHECK(first && second && third && fourth && g_made == 1);
+      hp::detail::set_make_heap([](ID3D12Device* device, hp::Kind kind) {
+        second.reset();
+        return make_fake(device, kind);
+      });
+      g_refuse = refuse;
+      auto piece = card(kTile);
+      CHECK(!second && first && piece && piece->heap() == first->heap() && piece->at() == quarter);
+      auto rest = card(quarter - kTile);
+      CHECK(first && rest && rest->heap() == first->heap() && rest->at() == quarter + kTile);
+      CHECK(g_made == 2 && g_alive == 1 && hp::counts()[3] == 1);
+      CHECK(hp::counts()[4] == (refuse ? 0u : 1u));
+      CHECK(g_heap_bytes[0] == expected_block() && g_piece_bytes[0] == expected_block());
+      g_refuse = false;
+      if (refuse) CHECK(!card(kTile) && g_made == 2);  // Growth remains disabled.
+      second.reset();
+    }
+    CHECK(g_piece_bytes[0] == 0);
+  }
+  hp::detail::set_make_heap(nullptr);
+  hp::detail::reset();
+  CHECK(g_alive == 0);
+  hp::set_heaps_hooks(before);
 }
 
 TEST(gpu_heaps_failed_placement_and_attachment_return_the_range) {

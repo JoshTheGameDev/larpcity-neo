@@ -1,6 +1,7 @@
 // Mouse and keyboard as a pad (`LARP_CONTROLS=auto|mnk|pad`): the engine half
 // of the port of larp-hle modules/gameinput/mouse.rs at 06c7b857.
-// Declarations, implemented in src/hle/modules/gameinput/mouse_win.cpp. The
+// Declarations, implemented in src/hle/modules/gameinput/mouse.cpp (the capture engine and the pad);
+// the platform side behind them (raw input, the cursor) is mouse_win.cpp. The
 // settings half (`controls.ini`, its keys, profiles and options) is
 // gameinput/controls.h; what it resolves is this engine's store.
 //

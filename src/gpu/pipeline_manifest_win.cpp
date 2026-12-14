@@ -174,12 +174,18 @@ std::array<u8, 32> translation_settings() {
   const auto vendor = shader::emit::host_vendor();
   hash.pod(static_cast<u8>(vendor));
   shader::emit::hash_wave_profile(hash, vendor, shader::emit::host_max_wave());
+  shader::emit::hash_join_edges(hash, shader::emit::join_edges());
   // Host defaults need a distinct manifest even with no explicit setting.
   // Per-program shader keys already include the effective discard rule.
   if (vendor == shader::emit::HostVendor::Intel && shader::emit::no_live_quads().all)
     hash.str("INTEL_EARLY_DISCARD");
   hash.pod(shader::emit::shader_opt());
-  if (const auto options = shader::emit::translation_options(); options.native_f16) {
+  const auto options = shader::emit::translation_options();
+  if (options.sdk_layout && vendor == shader::emit::HostVendor::Nvidia && shader::emit::host_max_wave() == 32)
+    hash.str("NVIDIA_WAVE32_SDK_LAYOUT");
+  if (options.heap_first_lane) hash.str("AMD_PIXEL_FIRST_LANE");
+  if (options.rdna2_heap_fix) hash.str("AMD_RDNA2_DIVERGENT_COMPUTE");
+  if (options.native_f16) {
     hash.pod(static_cast<u8>(options.supports_f16));
   }
   shader::emit::hash_intel_forms(hash, shader::emit::intel_forms_for(vendor));
@@ -593,8 +599,11 @@ bool affects_blobs(std::string_view key) {
     if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
   if (!upper.starts_with("LARP_") && !upper.starts_with("VKD3D_")) return false;
   if (std::ranges::find(kRuntimeOnly, std::string_view(upper)) != kRuntimeOnly.end()) return false;
-  // translation_settings hashes the resolved override, including the adapter default.
-  if (upper == "LARP_COMMITTED_GUARD") return false;
+  // translation_settings hashes the resolved values, including adapter defaults.
+  // Spelling the effective value explicitly must not invalidate the same warmup.
+  if (upper == "LARP_COMMITTED_GUARD" || upper == "LARP_JOIN_EDGES" || upper == "LARP_HEAP_FIRST_LANE" ||
+      upper == "LARP_HEAP_NONUNIFORM")
+    return false;
   if (neo_runtime_only(upper)) return false;
   return !std::ranges::any_of(kRuntimeOnlyPrefixes, [&](std::string_view prefix) { return upper.starts_with(prefix); });
 }

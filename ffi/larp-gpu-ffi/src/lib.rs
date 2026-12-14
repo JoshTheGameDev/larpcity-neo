@@ -42,12 +42,47 @@ unsafe fn give_text(text: &str, buf: *mut u8, cap: usize) -> usize {
     text.len()
 }
 
+#[cfg(test)]
+mod give_text_tests {
+    #[test]
+    fn reports_full_length_and_copies_only_the_capacity() {
+        let mut buffer = [0xAA; 3];
+        assert_eq!(unsafe { super::give_text("hello", buffer.as_mut_ptr(), buffer.len()) }, 5);
+        assert_eq!(&buffer, b"hel");
+    }
+
+    #[test]
+    fn null_and_zero_capacity_outputs_are_safe() {
+        assert_eq!(unsafe { super::give_text("hello", std::ptr::null_mut(), 5) }, 5);
+        let mut buffer = [0xAA; 2];
+        assert_eq!(unsafe { super::give_text("hello", buffer.as_mut_ptr(), 0) }, 5);
+        assert_eq!(buffer, [0xAA; 2]);
+        assert_eq!(unsafe { super::give_text("", std::ptr::null_mut(), 0) }, 0);
+    }
+}
+
 unsafe fn text_of<'a>(text: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
     if text.is_null() {
         return "".into();
     }
     // SAFETY: the caller gave `len` readable bytes at `text`.
     String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, len) })
+}
+
+#[cfg(test)]
+mod text_of_tests {
+    #[test]
+    fn null_input_is_empty_even_with_nonzero_length() {
+        assert_eq!(unsafe { super::text_of(std::ptr::null(), 12) }, "");
+    }
+
+    #[test]
+    fn valid_and_invalid_utf8_are_converted_lossily() {
+        let valid = b"hello";
+        assert_eq!(unsafe { super::text_of(valid.as_ptr(), valid.len()) }, "hello");
+        let invalid = [0xFF];
+        assert_eq!(unsafe { super::text_of(invalid.as_ptr(), invalid.len()) }, "\u{FFFD}");
+    }
 }
 
 unsafe fn path_of(wide: *const u16, len: usize) -> std::path::PathBuf {
@@ -758,14 +793,30 @@ pub extern "C" fn larp_rs_pieces_classes(placed: usize, vertex: usize) {
 }
 
 unsafe fn give_u64(value: Option<u64>, out: *mut u64) -> bool {
+    if out.is_null() {
+        return false;
+    }
     match value {
         Some(v) => {
-            if !out.is_null() {
-                unsafe { *out = v };
-            }
+            unsafe { *out = v };
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod give_u64_tests {
+    #[test]
+    fn success_requires_a_writable_output() {
+        assert!(!unsafe { super::give_u64(Some(42), std::ptr::null_mut()) });
+        assert!(!unsafe { super::give_u64(None, std::ptr::null_mut()) });
+
+        let mut value = 0;
+        assert!(unsafe { super::give_u64(Some(42), &mut value) });
+        assert_eq!(value, 42);
+        assert!(!unsafe { super::give_u64(None, &mut value) });
+        assert_eq!(value, 42);
     }
 }
 
@@ -779,6 +830,10 @@ pub unsafe extern "C" fn larp_rs_pieces_make(
     bind: u16,
     out: *mut u64,
 ) -> bool {
+    // Check before creating a resource whose handle would be lost.
+    if out.is_null() {
+        return false;
+    }
     unsafe { give_u64(larp_gpu::pieces::make(object, vtable, system, len, bind), out) }
 }
 
@@ -1392,9 +1447,10 @@ unsafe fn give_result(
 ) -> bool {
     match result {
         Ok(v) => {
-            if !out.is_null() {
-                unsafe { *out = v };
+            if out.is_null() {
+                return false;
             }
+            unsafe { *out = v };
             true
         }
         Err(e) => {
@@ -1404,6 +1460,26 @@ unsafe fn give_result(
             }
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod give_result_tests {
+    #[test]
+    fn successful_result_requires_an_output_pointer() {
+        let mut err_len = 0;
+        assert!(!unsafe {
+            super::give_result(Ok(12), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut err_len)
+        });
+
+        let mut value = 0;
+        assert!(unsafe { super::give_result(Ok(12), &mut value, std::ptr::null_mut(), 0, &mut err_len) });
+        assert_eq!(value, 12);
+        assert!(!unsafe {
+            super::give_result(Err("failed"), &mut value, std::ptr::null_mut(), 0, &mut err_len)
+        });
+        assert_eq!(value, 12);
+        assert_eq!(err_len, 6);
     }
 }
 
@@ -1418,6 +1494,9 @@ pub unsafe extern "C" fn larp_rs_copyback_texture_buffer(
     cap: usize,
     err_len: *mut usize,
 ) -> bool {
+    if out.is_null() {
+        return unsafe { give_result(Err("missing copyback size output"), out, err, cap, err_len) };
+    }
     unsafe {
         give_result(larp_gpu::copyback::buffers::texture_buffer(resource, copyback_case(case)), out, err, cap, err_len)
     }
@@ -1441,6 +1520,9 @@ pub unsafe extern "C" fn larp_rs_copyback_item_block(
     cap: usize,
     err_len: *mut usize,
 ) -> bool {
+    if out.is_null() {
+        return unsafe { give_result(Err("missing copyback size output"), out, err, cap, err_len) };
+    }
     unsafe {
         give_result(larp_gpu::copyback::buffers::item_block(resource, level, slice, pitch, size), out, err, cap, err_len)
     }

@@ -873,6 +873,8 @@ int lower_run(int argc, char** argv) {
   // Rust harness's main does with the same variable.
   if (const char* v = std::getenv("LARP_REFDIFF_HOST_NVIDIA"); v != nullptr && std::string_view(v) == "1") {
     em::set_host_nvidia(true);
+  } else if (const char* amd = std::getenv("LARP_REFDIFF_HOST_AMD"); amd != nullptr && std::string_view(amd) == "1") {
+    em::set_host_vendor(em::HostVendor::Amd);
   }
   const std::string_view mode = argv[1];
   const auto limit = [&](int at) { return argc > at ? std::strtoull(argv[at], nullptr, 10) : ~0ull; };

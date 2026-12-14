@@ -32,6 +32,7 @@
 #include <array>
 #include <optional>
 #include <source_location>
+#include <string_view>
 
 #include "larp/core/base.h"
 
@@ -41,9 +42,9 @@ struct ID3D12Resource;
 
 namespace larp::gpu::texheap {
 
-// The size of a heap of the pools': textures of up to this are cut from such
-// heaps.
+// Main pools use 64 MiB normally or 48 MiB in the compact layouts.
 inline constexpr u64 kBlock = u64{64} << 20;
+inline constexpr u64 kCompactBlock = u64{48} << 20;
 
 // LARP_TEXTURE_PACK=1 separates ordinary textures through 4 MiB from
 // larger ones. These and the 4 KiB placement pool use smaller heaps.
@@ -66,6 +67,20 @@ bool packed() noexcept;
 [[nodiscard]] std::optional<std::array<u64, 3>> blocks();
 
 namespace detail {
+enum class Layout { Default, Compact, Shared };
+// Actual layout after adapter selection and any automatic fallback.
+[[nodiscard]] std::optional<Layout> active_layout() noexcept;
+
+// Limit automatic sharing to the smaller NVIDIA adapters that support it.
+// An unrecognized or explicit off setting keeps the original 64 MiB pools.
+[[nodiscard]] constexpr Layout choose_layout(std::string_view setting, u32 vendor, u64 dedicated, bool tier2) noexcept {
+  if (setting == "1") return Layout::Compact;
+  if (setting == "shared") return tier2 ? Layout::Shared : Layout::Compact;
+  if (setting.empty() && vendor == 0x10de && dedicated > 0 && dedicated <= (u64{8} << 30) && tier2)
+    return Layout::Shared;
+  return Layout::Default;
+}
+
 // The caller owns the allocation until the texture holds it. Destroy an unattached
 // placed resource before giving its storage back to the allocator.
 template <class Texture, class Allocation>

@@ -3,7 +3,8 @@
 // 0x140000000). `LARP_MOUSE_CAMERA=stick` (or `0`, `off`, `false`, `no`,
 // `emulated`) gives the right stick's camera back (gameinput/mouse.h).
 // Port of larp-hle mousehook.rs at 06c7b857 (itself from Darner's
-// mousehook.rs); implemented in src/hle/mousehook_win.cpp.
+// mousehook.rs); implemented in src/hle/mousehook.cpp, with the environment
+// read in src/hle/mousehook_win.cpp.
 //
 // Hooks `look_pull` (0x140e4e3d0), the one consumer that fills the
 // `LookInputBlock` (heading, pitch) radian deltas for both of the title's
@@ -17,6 +18,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "larp/core/base.h"
@@ -53,6 +55,9 @@ void install(uptr base);
 
 /// The pure parts, for the implementation and its tests.
 namespace detail {
+
+/// An environment variable's text; nullopt when unset.
+[[nodiscard]] std::optional<std::string> env_text(const char* name);
 
 /// `LARP_MOUSE_CAMERA`'s value: on unless it says `0`, `off`, `false`, `no`,
 /// `stick` or `emulated` (trimmed, any case); unset or empty: on.

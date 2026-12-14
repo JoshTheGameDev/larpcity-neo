@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """What a play.log says about where the frame time goes (design/PERF-RESEARCH.md, section 1).
 
-Usage: neo_perf_report.py <play.log> [...] [--json] [--draws N] [--load cpu.csv]
+Usage: neo_perf_report.py <play.log> [...] [--json] [--draws N] [--max-draws M] [--load cpu.csv]
 
 Reads the GPU layer's periodic lines of one run, in the world only (5 s windows with N draws a frame or
-more, 1500 unless --draws says otherwise), from a Neo or a regular build's log:
+more, 1500 unless --draws says otherwise), from a Neo or a regular build's log.
+Use --draws 6000 --max-draws 8999 to compare windows with 6000 through 8999 draws per frame.
+The upper bound is optional. Run-wide events such as pipeline waits remain unfiltered.
   the frame line        fps, ms a frame, "ms preparing" (the one submitting thread), "ms on the GPU" (that
                         thread standing, waiting for the card), draws a frame, the card's busy share
   times between presents  99th percentile and the change from one to the next
@@ -243,7 +245,7 @@ def ab_summary(run: int, switch: str, windows: list[dict]) -> dict:
     }
 
 
-def ab_reports(windows: list[dict], draws: int, orphans: int) -> dict:
+def ab_reports(windows: list[dict], orphans: int) -> dict:
     # Never overwrite a switch with a second marker, even when they use identical labels.
     groups: dict[tuple[int, str], list[dict]] = {}
     notes = []
@@ -252,7 +254,7 @@ def ab_reports(windows: list[dict], draws: int, orphans: int) -> dict:
     ambiguous = 0
     for w in windows:
         tags = w["tags"]
-        if not tags or w["draws"] < draws:
+        if not tags:
             continue
         switch, transition = next(iter(tags.items()))
         if len(tags) != 1 or transition is None:
@@ -334,8 +336,12 @@ def pipeline_waits(records: list[tuple[int, str, dict]]) -> list[dict]:
     return events
 
 
-def analyze(log_text: str, draws: int = 1500, load: list[dict] | None = None) -> dict:
+def analyze(
+    log_text: str, draws: int = 1500, load: list[dict] | None = None, *, max_draws: int | None = None
+) -> dict:
     """A JSON-serializable summary of one log's in-world windows, with its findings."""
+    if max_draws is not None and max_draws < draws:
+        raise ValueError("--max-draws must be at least --draws")
     windows: list[dict] = []
     device: list[dict] = []
     pending = None  # the presents line comes before the frame line it belongs to
@@ -486,7 +492,7 @@ def analyze(log_text: str, draws: int = 1500, load: list[dict] | None = None) ->
 
     wait_records = pipeline_waits(wait_parts)
     waits = [event["ms"] for event in wait_records]
-    world = [w for w in windows if w["draws"] >= draws]
+    world = [w for w in windows if w["draws"] >= draws and (max_draws is None or w["draws"] <= max_draws)]
 
     def column(key: str) -> list[float]:
         return [w[key] for w in world if w[key] is not None]
@@ -527,10 +533,12 @@ def analyze(log_text: str, draws: int = 1500, load: list[dict] | None = None) ->
         "start": start,
         "shader_heap_line": bool(heap_line),
         "perf_lines": perf_lines,
-        **ab_reports(windows, draws, orphans),
+        **ab_reports(world, orphans),
         "findings": [],
     }
 
+    if max_draws is not None:
+        result["draws_range"] = [draws, max_draws]
     if device:
         result["device_memory"] = device
     if load is not None:
@@ -604,6 +612,9 @@ def render_text(report: dict) -> str:
         f"build {report['build'] or '?'}, card {report['adapter'] or '?'}: "
         f"{report['in_world']} of {report['windows']} windows in the world"
     ]
+    if "draws_range" in report:
+        low, high = report["draws_range"]
+        lines[0] += f" ({low} to {high} draws/frame)"
     if report["in_world"]:
         lines += [
             f"  fps median {n(report['fps_median'])}, 10th percentile {n(report['fps_p10'])}; "
@@ -706,6 +717,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("logs", nargs="+", type=Path)
     parser.add_argument("--json", action="store_true", help="one JSON list instead of text")
     parser.add_argument("--draws", type=int, default=1500, help="draws a frame from which a window is in the world")
+    parser.add_argument("--max-draws", type=int, help="include at most this many draws per frame (inclusive)")
     parser.add_argument("--load", type=Path, help="one matching measure-neo-load.ps1 CSV, for a single log")
     args = parser.parse_args(argv)
     load = None
@@ -720,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
     reports = []
     for path in args.logs:
         try:
-            report = analyze(path.read_text(encoding="utf-8", errors="replace"), args.draws, load)
+            report = analyze(path.read_text(encoding="utf-8", errors="replace"), args.draws, load, max_draws=args.max_draws)
         except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
             parser.error(f"cannot read the log or load samples ({exc})")
         report["log"] = path.name

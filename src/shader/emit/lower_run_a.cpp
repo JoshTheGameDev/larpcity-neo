@@ -68,6 +68,7 @@ Lower::Lower(const Parts& x, Fixed& fixed, const std::map<ir::Value, Why>& bad, 
   }
   s.ordered_views = by_hash::current_lowering().ordered_views;
   s.heap_first_lane = x.options.heap_first_lane;
+  s.divergent_heap_indices = x.options.divergent_heap_for(x.native.stage, by_hash::current_hash());
   // `insts().any(f)`
   const auto any_inst = [&p](const auto& f) {
     for (const ir::Block& b : p.blocks) {

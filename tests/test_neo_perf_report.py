@@ -421,6 +421,29 @@ class NeoPerfReportTests(unittest.TestCase):
         self.assertIn("A/B of LARP_OPT_RECORD_PRIORITY", text)
         self.assertIn("7 adjacent pairs, b minus a +3.0 ms a frame (a first +3.5 from 4, b first +2.5 from 3)", text)
 
+    def test_draw_range_keeps_both_endpoints_and_reports_empty_selections(self):
+        log = "".join(window(25, 40, 4, 0, draws) for draws in (5999, 6000, 8999, 9000))
+        report = analyze(log, 6000, max_draws=8999)
+        self.assertEqual((report["windows"], report["in_world"]), (4, 2))
+        self.assertEqual(report["draws_range"], [6000, 8999])
+        self.assertIn("6000 to 8999 draws/frame", render_text(report))
+        self.assertEqual(analyze(log, 6000)["in_world"], 3)
+        self.assertNotIn("draws_range", analyze(log))
+        self.assertIsNone(analyze(log, 7000, max_draws=7000)["fps_median"])
+        with self.assertRaisesRegex(ValueError, "--max-draws"):
+            analyze(log, 6000, max_draws=5999)
+
+    def test_ab_pairs_do_not_bridge_an_excluded_busy_window(self):
+        log = (
+            ab_window(0, 30.0, phase(True))
+            + ab_window(1, 16.7, phase(False), draws=9000)
+            + ab_window(2, 30.0, phase(False))
+            + ab_window(3, 32.0, phase(True))
+        )
+        ab = analyze(log, max_draws=8999)["ab"]
+        self.assertEqual(ab["pairs"], 1)
+        self.assertEqual(ab["phases"]["as the title made them"]["windows"], 1)
+
     def test_ab_pairs_skip_windows_out_of_the_world(self):
         # A menu window between two of the world breaks the pair; the next two in the world make one.
         log = (

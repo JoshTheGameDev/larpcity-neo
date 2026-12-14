@@ -37,6 +37,7 @@
 #include <array>
 #include <optional>
 #include <source_location>
+#include <string_view>
 
 #include "larp/core/base.h"
 
@@ -120,6 +121,10 @@ class Tiles {
 // none where it is larger or no heap has room and none can be made.
 [[nodiscard]] std::optional<Tiles> tiles(ID3D12Device* device, Kind kind, Pool pool, u64 len);
 
+// Call at adapter selection, before the first allocation. All pools keep
+// this block size until process exit, including when the adapter changes.
+[[nodiscard]] u64 configure_block_size(u32 vendor, u64 dedicated) noexcept;
+
 // Sample idle blocks and release cold spares outside the pool lock.
 void trim_spares();
 
@@ -128,6 +133,15 @@ void trim_spares();
 [[nodiscard]] std::array<u64, 5> counts();
 
 namespace detail {
+// Smaller blocks limit committed slack on low-memory NVIDIA adapters.
+// Unknown adapter sizes and explicit overrides retain the previous policy.
+[[nodiscard]] constexpr u64 choose_block_size(std::string_view value, u32 vendor, u64 dedicated) noexcept {
+  if (value == "32") return kMost;
+  if (value == "64") return 2 * kMost;
+  if (value.empty() && vendor == 0x10de && dedicated && dedicated <= (u64{8} << 30)) return kMost;
+  return kHeap;
+}
+
 // Tests: in place of the device's CreateHeap (null: the device's again).
 // What it returns is released like a heap; null: refused.
 using MakeHeap = ID3D12Heap* (*)(ID3D12Device* device, Kind kind);

@@ -453,7 +453,8 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   submitzones::to(Place::CardBefore);
   std::vector<Declared> back = k.declared_writes(runs);
   std::optional<CardPlan> card = k.card_before(host, back, flown);
-  if (card && card->check.get() != nullptr) lists.push_back(card->check.get());
+  const bool ends_with_compare = card && card->check.get() != nullptr;
+  if (ends_with_compare) lists.push_back(card->check.get());
   k.sends_signal(host, submitted, late);
   const u64 prepared = k.now_us();
   // What the lists touch, kept with the flight for the other queue's work while they may run; the lists behind the
@@ -504,7 +505,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       // them copies.
       k.behind_copies(host, queue);
       if (!mirrors.empty()) async_lane::select_groups(lists, mirrors, ends);
-      return k.send_groups(host, submitted, queue, lists, ends);
+      return k.send_groups(host, submitted, queue, lists, ends, ends_with_compare);
     });
     k.card_sent(host, queue);
     submitzones::to(Place::After);
@@ -560,7 +561,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   {
     const u64 sending = k.now_us();
     std::expected<void, WinError> waited;
-    const auto value = k.send_lists(host, submitted, queues::kGraphics, lists);
+    const auto value = k.send_lists(host, submitted, queues::kGraphics, lists, ends_with_compare);
     if (value) {
       k.card_sent(host, queues::kGraphics);
       waited = k.set_event(host, *value);

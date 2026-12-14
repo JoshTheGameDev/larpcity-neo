@@ -75,12 +75,14 @@ void queue_pix_set_marker(Host& host, u32 kind, std::string_view name);
 // Host::signal: submitted[queue] + 1 signalled on the queue's fence behind what was sent to it: the value.
 [[nodiscard]] std::expected<u64, WinError> signal(Host& host, std::array<u64, 2>& submitted, usize queue);
 // Host::send_lists: `lists` (if any) sent to host queue `queue`, then signal.
+// The final card compare needs its own ExecuteCommandLists call, with the same completion fence.
 [[nodiscard]] std::expected<u64, WinError> send_lists(Host& host, std::array<u64, 2>& submitted, usize queue,
-                                                      std::span<ID3D12CommandList* const> lists);
+                                                      std::span<ID3D12CommandList* const> lists,
+                                                      bool ends_with_compare = false);
 // Host::send_groups: lists up to each of `ends` sent and signalled (the marks), then the rest with send_lists.
 [[nodiscard]] std::expected<std::pair<std::vector<u64>, u64>, WinError> send_groups(
     Host& host, std::array<u64, 2>& submitted, usize queue, std::span<ID3D12CommandList* const> lists,
-    std::span<const usize> ends);
+    std::span<const usize> ends, bool ends_with_compare = false);
 // Host::has_flights: whether host queue `of` has work signalled above `floor` the card has not finished.
 [[nodiscard]] bool has_flights(Host& host, usize of, u64 floor);
 // Production submission checks omit work the receiving queue already waits for.

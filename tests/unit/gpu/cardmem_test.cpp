@@ -31,6 +31,25 @@ namespace th = larp::gpu::texheap;
 using hm::Place;
 using hm::Pool;
 
+TEST(texheap_auto_layout_checks_the_adapter_budget_and_tier) {
+  using th::detail::choose_layout;
+  using th::detail::Layout;
+  constexpr u64 gib = u64{1} << 30;
+  CHECK(choose_layout("", 0x10de, 8 * gib, true) == Layout::Shared);
+  CHECK(choose_layout("", 0x10de, 6 * gib, true) == Layout::Shared);
+  CHECK(choose_layout("", 0x10de, 8 * gib + 1, true) == Layout::Default);
+  CHECK(choose_layout("", 0x10de, 0, true) == Layout::Default);
+  CHECK(choose_layout("", 0x10de, 8 * gib, false) == Layout::Default);
+  for (const u32 vendor : {0u, 0x1002u, 0x8086u})
+    CHECK(choose_layout("", vendor, 8 * gib, true) == Layout::Default);
+  for (const bool tier2 : {false, true}) {
+    CHECK(choose_layout("0", 0x10de, 8 * gib, tier2) == Layout::Default);
+    CHECK(choose_layout("invalid", 0x10de, 8 * gib, tier2) == Layout::Default);
+    CHECK(choose_layout("1", 0x10de, 8 * gib, tier2) == Layout::Compact);
+    CHECK(choose_layout("shared", 0x1002, 16 * gib, tier2) == (tier2 ? Layout::Shared : Layout::Compact));
+  }
+}
+
 namespace {
 
 ID3D12Device* g_device = nullptr;
@@ -579,9 +598,14 @@ TEST(gpu_texheap_places_textures_in_heaps_that_stay) {
   REQUIRE(a != nullptr);
   const auto bytes_a = th::bytes();
   REQUIRE(bytes_a.has_value());
-  const u64 first_block = th::packed() ? th::kPackedBlock : th::kBlock;
-  CHECK((*bytes_a)[0] >= first_block && (*bytes_a)[1] != 0 && (*bytes_a)[1] <= 65536);
+  const auto layout = th::detail::active_layout();
+  REQUIRE(layout.has_value());
+  const bool compact = *layout != th::detail::Layout::Default;
+  const u64 normal_block = compact ? th::kCompactBlock : th::kBlock;
   const D3D12_RESOURCE_DESC got = a->GetDesc();
+  const bool small_alignment = got.Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+  const u64 first_block = th::packed() || (small_alignment && compact) ? th::kPackedBlock : normal_block;
+  CHECK((*bytes_a)[0] == first_block && (*bytes_a)[1] != 0 && (*bytes_a)[1] <= 65536);
   CHECK(got.Width == 64 && got.Height == 64 && got.Format == DXGI_FORMAT_R8G8B8A8_UNORM);
   // 1024x1024 with its levels: in a pool's heap, on 64 KiB.
   const D3D12_RESOURCE_DESC large = texture_desc(1024, 1024, 0);
@@ -601,11 +625,9 @@ TEST(gpu_texheap_places_textures_in_heaps_that_stay) {
   const auto blocks = th::blocks();
   REQUIRE(blocks.has_value());
   CHECK((*blocks)[0] >= 1 && (*blocks)[2] >= (*blocks)[1] + 64 * kMib);
-  if (th::packed()) {
-    CHECK((*blocks)[1] == (*blocks)[0] * th::kBlock - (th::kBlock - th::kPackedBlock));
-  } else {
-    CHECK((*blocks)[1] == (*blocks)[0] * th::kBlock);
-  }
+  // The tiny texture can use a separate 8 MiB heap. The larger one
+  // uses the main pool, including on the automatic shared layout.
+  CHECK((*blocks)[1] == first_block + ((*blocks)[0] - 1) * normal_block);
   CHECK(g_made_told == 3);
   const std::string line = cm::line(hm::now(), 0);
   CHECK(line.find("0 textures placed in a heap made past it, 1 given a heap of their own; of 3 streamed textures placed") !=

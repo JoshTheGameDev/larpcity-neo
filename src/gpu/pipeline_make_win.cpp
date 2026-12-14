@@ -120,7 +120,10 @@ struct State {
   // Queue changes and worker claims happen under the same lock.
   std::mutex queue_mu;
   detail::Queue queue;
+  detail::WarmupCommit warmup_commit;
   std::condition_variable available;
+  // A speculative push must wake a worker that can take it, even at low commit.
+  std::condition_variable requested_or_resumed;
   // Signalled whenever a worker has made a pipeline.
   std::mutex done_mu;
   std::condition_variable done;
@@ -350,11 +353,15 @@ const std::vector<std::string>& leave_out() {
   return hashes;
 }
 
+bool amd_host() {
+  static const bool amd = pipeline_hooks().host_is_amd != nullptr && pipeline_hooks().host_is_amd();
+  return amd;
+}
+
 bool amd_glass_left_out(std::span<const std::shared_ptr<Shader>> shaders) {
   static const bool keep = env("LARP_AMD_GLASS_PREPASS") == std::optional<std::string>("1");
   if (keep) return false;
-  static const bool is_amd = pipeline_hooks().host_is_amd != nullptr && pipeline_hooks().host_is_amd();
-  return is_amd && std::ranges::any_of(shaders, [](const auto& s) { return lower(s->hash) == kAmdGlassPrepass; });
+  return amd_host() && std::ranges::any_of(shaders, [](const auto& s) { return lower(s->hash) == kAmdGlassPrepass; });
 }
 
 std::optional<std::string_view> left_out(std::span<const std::shared_ptr<Shader>> shaders) {
@@ -372,12 +379,38 @@ bool keep_world_load() {
   return on;
 }
 
+// Sample once before listing and then on the progress thread. No worker
+// holds a pipeline or the queue lock while waiting for memory to return.
+void refresh_warmup_workers(bool holding) {
+  if (!amd_host()) return;
+  std::optional<u64> headroom;
+  if (holding) {
+    if (const auto commit = SystemCommit::sample()) headroom = commit->headroom();
+  }
+  State& s = state();
+  bool low;
+  {
+    std::lock_guard lock(s.queue_mu);
+    if (!s.warmup_commit.update(headroom)) return;
+    low = s.warmup_commit.low;
+  }
+  if (low) {
+    s.available.notify_all();
+    LARP_LOG_ONCE(Warn, "gpu", "AMD pipeline warmup: low Windows commit, limiting speculative builds to two workers",
+                  log_arg("headroom_mib", *headroom >> 20), log_arg("resume_mib", 6144));
+  } else {
+    s.requested_or_resumed.notify_all();
+  }
+}
+
 // The menu's hold ended: opens the world-load window (in_world_load). The
 // clock is read only with LARP_KEEP_WORLD_LOAD=1.
-void note_hold_ended() {
+void end_hold() {
   // Neo common/0001: the threads that make pipelines ahead start now (LARP_NEO_PIPELINES_AHEAD).
   ahead::hold_ended();
   if (keep_world_load()) g_hold_ended_ms.store(std::max<u64>(now_ms(), 1), kRelaxed);
+  g_hold.store(false, kRelaxed);
+  refresh_warmup_workers(false);
 }
 
 // LARP_QUAD_PREWARM=1: `listed` and `created` also prewarm the quad mask
@@ -919,12 +952,18 @@ void wait_budgeted(const Pending& p, u64 frame, Duration budget) {
   run_with_frame_budget(s.budgeted_mu, s.budgeted, budget, frame, [&](Duration left) { until_made(p, left); });
 }
 
-std::shared_ptr<Pending> next(usize worker) {
+std::shared_ptr<Pending> next(usize worker, usize rank) {
   State& s = state();
   std::unique_lock lock(s.queue_mu);
   for (;;) {
-    if (auto p = s.queue.pop(worker)) return p;
-    s.available.wait(lock);
+    const bool requested_only = s.warmup_commit.requested_only(rank);
+    if (auto p = s.queue.pop(worker, requested_only)) return p;
+    if (requested_only) {
+      s.requested_or_resumed.wait(lock);
+      if (!holding_input()) return {};  // Recheck whether this temporary worker should leave.
+    } else {
+      s.available.wait(lock);
+    }
   }
 }
 
@@ -984,7 +1023,8 @@ bool workers() {
                 return;
               }
               const auto asked = Clock::now();
-              const std::shared_ptr<Pending> p = next(i);
+              const std::shared_ptr<Pending> p = next(i, rank);
+              if (!p) continue;
               // A draw asked for it before this worker took it: a title
               // thread may be waiting for it since it was queued, and found no
               // maker to raise then. Raised from the start, and set back after it.
@@ -1044,6 +1084,7 @@ void start(const std::shared_ptr<Pending>& p, u8 priority) {
       fetch_max(g_hold_peak, now_waiting);
     }
     s.available.notify_one();
+    if (priority == kRequested && s.warmup_commit.low) s.requested_or_resumed.notify_one();
   }
 }
 
@@ -1113,6 +1154,7 @@ void progress() {
     bool commit_warning_active = false;
     for (;;) {
       Sleep(250);
+      if (holding_input()) refresh_warmup_workers(true);
       if ((keep_graphics_pipelines() || keep_drawn_pipelines_enabled()) &&
           Clock::now() - last_commit_sample >= kCommitSampleInterval) {
         last_commit_sample = Clock::now();
@@ -1142,8 +1184,7 @@ void progress() {
                                                milliseconds(g_hold_empty_ms.load(kRelaxed)));
       if (queued == 0) {
         if (release) {
-          note_hold_ended();
-          g_hold.store(false, kRelaxed);
+          end_hold();
           report_warmup(0, true);
           if (const auto n = g_profile_deferred.load(kRelaxed); n != 0)
             LARP_LOG(Info, "gpu", "profile warmup: deferred unused graphics pipelines", log_arg("count", n));
@@ -1191,8 +1232,7 @@ void progress() {
   });
   if (!spawned) {
     LARP_LOG(Warn, "gpu", "pipelines: no thread for their progress, the title is not held at its menu");
-    note_hold_ended();
-    g_hold.store(false, kRelaxed);
+    end_hold();
   }
 }
 
@@ -1208,6 +1248,7 @@ void progress() {
 // can take the mask.
 void listed() {
   g_hold.store(true, kRelaxed);
+  refresh_warmup_workers(true);
   const bool spawned = pipeline::detail::spawn("larp-pipelines-listed", [] {
     const auto began = Clock::now();
     // Before any listed pipeline is queued: those it names are then passed
@@ -2005,7 +2046,7 @@ std::optional<bool> Queue::push(const std::shared_ptr<Pending>& p, u8 priority) 
 
 void Queue::push_front_requested(const std::shared_ptr<Pending>& p) { requested.push_front(p); }
 
-std::shared_ptr<Pending> Queue::pop(usize worker) {
+std::shared_ptr<Pending> Queue::pop(usize worker, bool requested_only) {
   const auto take = [](std::deque<std::shared_ptr<Pending>>& line, u8 standing) -> std::shared_ptr<Pending> {
     while (!line.empty()) {
       std::shared_ptr<Pending> p = std::move(line.front());
@@ -2016,6 +2057,7 @@ std::shared_ptr<Pending> Queue::pop(usize worker) {
   };
   // A requested entry can have been claimed by a title thread (claim).
   std::shared_ptr<Pending> p = take(requested, kRequested);
+  if (requested_only && p == nullptr) return nullptr;
   // A queued entry can have been asked for since, and claimed.
   if (p == nullptr) p = take(compute_queued, kQueued);
   if (p == nullptr) p = take(queued, kQueued);

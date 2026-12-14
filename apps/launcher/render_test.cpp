@@ -187,6 +187,11 @@ std::vector<Scene> scenes() {
                    input.focus_ring = true;
                  }});
   out.push_back({L"5-settings", [](App& app, ui::Input&) { app.s.page = Page::Settings; }});
+  out.push_back({L"5-settings-advanced", [](App& app, ui::Input& input) {
+                   app.s.page = Page::Settings;
+                   input.focus = "advanced:pso_pack";
+                   input.focus_ring = true;
+                 }});
   out.push_back({L"6-settings-list", [](App& app, ui::Input& input) {
                    app.s.page = Page::Settings;
                    input.focus = "set:resolution";
@@ -298,6 +303,11 @@ int render_test(const Path& out_dir) {
         scene.set(app, input);
         ui::View view = app.view();
         canvas.layout(view, size, input);
+        // Follow the keyboard path when the selected row is below the fold.
+        if (input.focus_ring && !input.focus.empty()) {
+          canvas.reveal(view, size, input);
+          canvas.layout(view, size, input);
+        }
 
         IWICBitmap* bitmap = nullptr;
         ID2D1RenderTarget* target = nullptr;

@@ -43,8 +43,6 @@ thread_local Sending t_sent{};
 
 // SUMS.
 using Sums = std::map<std::string, Sum, std::less<>>;
-std::array<std::mutex, 2> g_sums_lock;
-std::array<std::optional<Sums>, 2> g_sums;
 
 // SPANS.
 struct Span {
@@ -53,28 +51,29 @@ struct Span {
   Sending sent;
   std::string last;
 };
-struct Spans {
+// A landed list contributes to all three measurements in one reporting window.
+struct Samples {
   std::vector<Span> spans;
+  std::optional<Sums> sums;
+  Sum read_backs;
+};
+std::array<std::mutex, 2> g_samples_lock;
+std::array<Samples, 2> g_samples;
+
+// Only report readers touch the previous span. Sorting must not block new landings.
+struct History {
   u64 reach = 0;
   std::string last;
   u64 submission = 0;
 };
-std::array<std::mutex, 2> g_spans_lock;
-std::array<Spans, 2> g_spans;
-
-// READ_BACKS.
-std::array<std::mutex, 2> g_read_backs_lock;
-std::array<Sum, 2> g_read_backs{};
+std::array<std::mutex, 2> g_history_lock;
+std::array<History, 2> g_history;
 
 // NAMES: the names file's hash -> name, per generation of forget_env.
 std::mutex g_names_lock;
 std::optional<std::map<std::string, std::string, std::less<>>> g_names;
 
-// Adds a landed list's stretches to the sums of `queue` (sum).
-void sum(usize queue, std::span<const Mark> marks, std::span<const u64> t) {
-  const std::scoped_lock lock(g_sums_lock[queue]);
-  if (!g_sums[queue].has_value()) g_sums[queue].emplace();
-  Sums& sums = *g_sums[queue];
+void sum(Sums& sums, std::span<const Mark> marks, std::span<const u64> t) {
   for (usize k = 0; k < marks.size(); ++k) {
     const u64 ticks = t[k + 1] > t[k] ? t[k + 1] - t[k] : 0;
     auto it = sums.find(marks[k].name);
@@ -200,24 +199,37 @@ void Sum::add(u64 t) noexcept {
 
 void landed_sums(usize queue, std::span<const Mark> marks, std::span<const u64> t, usize closed, bool probed,
                  Sending sent) {
-  sum(queue, marks, t);
+  const std::scoped_lock lock(g_samples_lock[queue]);
+  Samples& samples = g_samples[queue];
+  if (!samples.sums) samples.sums.emplace();
+  sum(*samples.sums, marks, t);
   // The list's end: its close, or behind the read-back a close that measured it took first.
   u64 end = t[closed - 1];
   if (probed) {
-    {
-      const std::scoped_lock lock(g_read_backs_lock[queue]);
-      g_read_backs[queue].add(t[closed] > end ? t[closed] - end : 0);
-    }
+    samples.read_backs.add(t[closed] > end ? t[closed] - end : 0);
     end = std::max(end, t[closed]);
   }
-  const std::scoped_lock lock(g_spans_lock[queue]);
-  g_spans[queue].spans.push_back(Span{t[0], end, sent, marks[marks.size() - 1].name});
+  samples.spans.push_back(Span{t[0], end, sent, marks[marks.size() - 1].name});
 }
 
-Gaps between(usize queue, u64 late) {
-  const std::scoped_lock lock(g_spans_lock[queue]);
-  Spans& spans = g_spans[queue];
-  std::vector<Span> landed = std::exchange(spans.spans, {});
+namespace {
+Gaps take_gaps(usize queue, u64 late, Samples* report_samples, bool clock_available) {
+  const std::scoped_lock lock(g_history_lock[queue]);
+  History& spans = g_history[queue];
+  std::vector<Span> landed;
+  {
+    const std::scoped_lock samples_lock(g_samples_lock[queue]);
+    Samples& samples = g_samples[queue];
+    landed.swap(samples.spans);
+    // Standalone between() consumes only spans, preserving sums for report().
+    if (report_samples != nullptr) {
+      report_samples->sums = std::exchange(samples.sums, std::nullopt);
+      // Keep probes pending until a report can convert their ticks, as in the reference.
+      if (clock_available && report_samples->sums) {
+        report_samples->read_backs = std::exchange(samples.read_backs, Sum{});
+      }
+    }
+  }
   // (The Rust's sort is unstable: lists on one queue do not start at one tick.)
   std::stable_sort(landed.begin(), landed.end(), [](const Span& a, const Span& b) { return a.start < b.start; });
   Gaps gaps;
@@ -256,6 +268,9 @@ Gaps between(usize queue, u64 late) {
   }
   return gaps;
 }
+}  // namespace
+
+Gaps between(usize queue, u64 late) { return take_gaps(queue, late, nullptr, false); }
 
 namespace {
 // Every landed interval goes into one bucket. Gaps are deliberately
@@ -349,15 +364,11 @@ void report() {
     if (c.queue_clock != nullptr) {
       if (const auto clock = c.queue_clock(queue); clock.has_value() && clock->second != 0) hz = clock->second;
     }
-    Gaps gaps = between(queue, hz.has_value() ? *hz * kSentLateMs / 1000 : 0);
-    std::optional<Sums> taken;
-    {
-      const std::scoped_lock lock(g_sums_lock[queue]);
-      taken = std::exchange(g_sums[queue], std::nullopt);
-    }
-    if (!taken.has_value()) continue;
+    Samples taken;
+    Gaps gaps = take_gaps(queue, hz.has_value() ? *hz * kSentLateMs / 1000 : 0, &taken, hz.has_value());
+    if (!taken.sums.has_value()) continue;
     if (!hz.has_value()) continue;
-    const Sums& sums = *taken;
+    const Sums& sums = *taken.sums;
     const u64 rate = *hz;
     const auto ms = [rate](u64 ticks) { return static_cast<f64>(ticks) * 1e3 / static_cast<f64>(rate); };
     f64 total = -0.0;
@@ -365,6 +376,14 @@ void report() {
     const int mode = g_times.load(kRelaxed);
     if (mode >= 2 && c.info != nullptr) {
       c.info(queue_totals(queue, sums, frames, rate));
+      // Keep the four disjoint parts of the gap visible even when the busiest
+      // passes push them out of the top 40. They are separate from work time.
+      c.info(std::format(
+          "GPU gaps {} queue over {:.0f} frames (ms/frame): between lists {:.4f}; same submission {:.4f}; "
+          "not yet sent {:.4f}; sent but not begun {:.4f}; send time unknown {:.4f}",
+          queue == queues::kGraphics ? "graphics" : "compute", frames, ms(gaps.all.ticks) / frames,
+          ms(gaps.inside.ticks) / frames, ms(gaps.unsent.ticks) / frames, ms(gaps.sent.ticks) / frames,
+          ms(gaps.unknown.ticks) / frames));
       if (mode == 3) report_passes(c, queue, sums, frames, rate);
     }
     per_queue[queue] = {total / frames, sums.size()};
@@ -410,11 +429,7 @@ void report() {
     }
     gap(gaps.unknown, std::format("{}: when a submission was sent not read{}", kBetween, tag));
     // What the read-backs of all the lists took, by those measured.
-    Sum read;
-    {
-      const std::scoped_lock lock(g_read_backs_lock[queue]);
-      read = std::exchange(g_read_backs[queue], Sum{});
-    }
+    Sum read = taken.read_backs;
     read.ticks *= kProbeEvery;
     read.stretches *= kProbeEvery;
     gap(read, std::format("{}: the lists' read-backs of their timestamps, by one in {} measured{}", kBetween,
@@ -526,8 +541,10 @@ std::string program(std::string_view stage, std::string_view hash) {
 namespace detail {
 
 void reset_spans(usize queue) noexcept {
-  const std::scoped_lock lock(g_spans_lock[queue]);
-  g_spans[queue] = {};
+  const std::scoped_lock lock(g_history_lock[queue]);
+  const std::scoped_lock samples_lock(g_samples_lock[queue]);
+  g_samples[queue].spans.clear();
+  g_history[queue] = {};
 }
 
 void forget_env() noexcept {

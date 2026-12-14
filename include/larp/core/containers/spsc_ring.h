@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -16,16 +17,31 @@
 
 namespace larp {
 
+namespace spsc_detail {
+
+[[nodiscard]] constexpr std::optional<usize> capacity_for(usize requested, usize slot_bytes) noexcept {
+  if (slot_bytes == 0 || requested > std::numeric_limits<usize>::max() / slot_bytes) return std::nullopt;
+  usize capacity = 2;
+  while (capacity < requested) {
+    if (capacity > std::numeric_limits<usize>::max() / 2) return std::nullopt;
+    capacity *= 2;
+  }
+  if (capacity > std::numeric_limits<usize>::max() / slot_bytes) return std::nullopt;
+  return capacity;
+}
+
+}  // namespace spsc_detail
+
 template <class T>
 class SpscRing {
   static_assert(std::is_nothrow_move_constructible_v<T>);
 
  public:
   explicit SpscRing(usize capacity) {
-    usize cap = 2;
-    while (cap < capacity) cap <<= 1;
-    mask_ = cap - 1;
-    slots_ = std::make_unique<Storage[]>(cap);
+    const auto cap = spsc_detail::capacity_for(capacity, sizeof(Storage));
+    if (!cap) fatal(0, "SpscRing: capacity is too large ({})", capacity);
+    mask_ = *cap - 1;
+    slots_ = std::make_unique<Storage[]>(*cap);
   }
   SpscRing(const SpscRing&) = delete;
   SpscRing& operator=(const SpscRing&) = delete;

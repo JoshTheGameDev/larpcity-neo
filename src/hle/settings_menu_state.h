@@ -1,5 +1,5 @@
 // The settings menu's state, a member of the settings' state
-// (settings_win.cpp): larp-hle settings/menu.rs `Menu` at 06c7b857, without
+// (settings.cpp): larp-hle settings/menu.rs `Menu` at 06c7b857, without
 // what this build's menu does not have (the key rebinding of its Controls
 // tab, the import's file dialog, the menu's own file and the new look's
 // place).

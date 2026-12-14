@@ -83,7 +83,12 @@ enum class HostVendor : u8 { Other = 0, Nvidia = 1, Amd = 2, Intel = 3 };
   if (id == 0x8086) return HostVendor::Intel;
   return HostVendor::Other;
 }
-void set_host_vendor(HostVendor vendor) noexcept;
+// Supply the DeviceId from the same DXGI descriptor as the vendor. A
+// vendor-only query cannot identify a particular AMD generation.
+void set_host_vendor(HostVendor vendor, u32 device_id = 0) noexcept;
+[[nodiscard]] constexpr bool rdna2_discrete(HostVendor vendor, u32 id) noexcept {
+  return vendor == HostVendor::Amd && ((id >= 0x73a0 && id <= 0x73ff) || (id >= 0x7420 && id <= 0x743f));
+}
 [[nodiscard]] HostVendor host_vendor() noexcept;
 [[nodiscard]] inline bool host_amd() noexcept { return host_vendor() == HostVendor::Amd; }
 
@@ -107,16 +112,18 @@ void hash_intel_forms(Blake3& hash, u8 forms) noexcept;
 void hash_wave_profile(Blake3& hash, HostVendor vendor, u32 max_wave) noexcept;
 
 // Empty and absent settings share a cache key. Use SDK container metadata
-// on AMD, Intel and devices reporting the mixed vendor and wave profile.
+// on AMD, Intel and NVIDIA with a confirmed 32- or 64-lane wave profile.
 // LARP_DXIL_LAYOUT=original selects the earlier layout for comparisons.
 [[nodiscard]] constexpr bool sdk_layout_for(HostVendor vendor, std::string_view setting, u32 max_wave = 0) noexcept {
   if (!setting.empty()) return setting == "sdk";
-  return vendor == HostVendor::Amd || vendor == HostVendor::Intel || nvidia_wave64(vendor, max_wave);
+  return vendor == HostVendor::Amd || vendor == HostVendor::Intel ||
+         (vendor == HostVendor::Nvidia && (max_wave == 32 || max_wave == 64));
 }
 
-// LARP_HEAP_FIRST_LANE=1 is experimental on AMD. Its cache key belongs to
-// pixel programs in rules_for, leaving the other stages unchanged.
+// AMD needs a wave-uniform index before the pixel shader heap clamp.
+// LARP_HEAP_FIRST_LANE=0 opts out. Only pixel shader keys depend on it.
 [[nodiscard]] bool heap_first_lane_for(HostVendor vendor, std::string_view setting) noexcept;
+[[nodiscard]] bool rdna2_heap_fix_for(HostVendor vendor, bool rdna2, std::string_view setting) noexcept;
 
 // This compatibility setter treats false as an unspecified vendor.
 // Use set_host_vendor for AMD and Intel.
@@ -154,6 +161,12 @@ struct TranslationOptions {
   bool fixed_cbv = false;  // Promote only fixed-offset table loads.
   bool direct_words = false;  // Put fixed descriptor entries in user data.
   bool heap_first_lane = false;  // Scalarize uniform pixel shader heap indices.
+  bool rdna2_heap_fix = false;
+  // iceboerg00/larp-amd #13. This compute program joins per-lane indices
+  // behind a branch. Only its nonconstant handles need the divergent bit.
+  [[nodiscard]] constexpr bool divergent_heap_for(HwStage stage, u64 hash) const noexcept {
+    return rdna2_heap_fix && stage == HwStage::Cs && hash == 0x3e28'ebd6'128b'd351ull;
+  }
 };
 void set_host_native_f16(bool supported) noexcept;
 [[nodiscard]] TranslationOptions translation_options();
@@ -197,6 +210,12 @@ inline constexpr u32 kDefaultLoopLimit = u32{1} << 20;
 // Whether a lane stopped by the iteration limit says so: in diagnostics
 // builds with LARP_LOOP_REPORT set (not `0`). Read once.
 [[nodiscard]] bool loop_report();
+// On AMD adapters collapse empty edges before merging loop latches. Windows
+// defaults on, Wine defaults off. LARP_JOIN_EDGES=1 or 0 overrides that choice.
+[[nodiscard]] bool join_edges_for(HostVendor vendor, bool wine, std::string_view setting);
+[[nodiscard]] bool join_edges();
+// The offline index, translator and pipeline manifest must agree on this bit.
+void hash_join_edges(Blake3& hash, bool enabled);
 // The clean-up passes that run over a translated program before it is
 // written (bitcode/opt.rs's pass bits): LARP_SHADER_OPT, every pass when it
 // is unset. Read once.

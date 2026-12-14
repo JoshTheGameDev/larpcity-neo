@@ -1,5 +1,5 @@
 // The settings menu over the game: port of larp-hle settings/menu.rs at
-// 06c7b857 (the classic panel). A part of settings_win.cpp, included at its
+// 06c7b857 (the classic panel). A part of settings.cpp, included at its
 // end inside `larp::hle::settings`: the menu works on the settings' state
 // (`State`, `Opt`, `ours`, `save`), which that file keeps to itself.
 //

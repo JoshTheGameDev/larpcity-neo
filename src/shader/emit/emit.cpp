@@ -168,13 +168,19 @@ bool host_uses_wave32() noexcept {
 
 // Set by the adapter callback or by the selected offline profile.
 namespace {
-std::atomic<HostVendor> g_host_vendor{HostVendor::Other};
+struct Adapter {
+  HostVendor vendor;
+  bool rdna2;
+};
+std::atomic<Adapter> g_host_adapter{Adapter{HostVendor::Other, false}};
 std::atomic<bool> g_host_native_f16{false};
 }
 
-void set_host_vendor(HostVendor vendor) noexcept { g_host_vendor.store(vendor, std::memory_order_relaxed); }
+void set_host_vendor(HostVendor vendor, u32 device_id) noexcept {
+  g_host_adapter.store({vendor, rdna2_discrete(vendor, device_id)}, std::memory_order_relaxed);
+}
 
-HostVendor host_vendor() noexcept { return g_host_vendor.load(std::memory_order_relaxed); }
+HostVendor host_vendor() noexcept { return g_host_adapter.load(std::memory_order_relaxed).vendor; }
 
 bool committed_guard_for(HostVendor vendor, bool wine, std::string_view setting) noexcept {
   setting = trimmed(setting);
@@ -254,6 +260,25 @@ bool loop_report() {
   return on;
 }
 
+bool join_edges_for(HostVendor vendor, bool wine, std::string_view setting) {
+  if (vendor != HostVendor::Amd) return false;
+  const auto t = trimmed(setting);
+  if (t == "1") return true;
+  if (t == "0") return false;
+  return !wine;
+}
+
+bool join_edges() {
+  if (!host_amd()) return false;
+  static const bool enabled =
+      join_edges_for(HostVendor::Amd, thread::under_wine(), env("LARP_JOIN_EDGES").value_or(""));
+  return enabled;
+}
+
+void hash_join_edges(Blake3& hash, bool enabled) {
+  if (enabled) hash.str("AMD_JOIN_EDGES");
+}
+
 u32 shader_opt() {
   static const u32 passes = [] {
     const auto v = env("LARP_SHADER_OPT");
@@ -267,7 +292,19 @@ void set_host_native_f16(bool supported) noexcept {
 }
 
 bool heap_first_lane_for(HostVendor vendor, std::string_view setting) noexcept {
-  return vendor == HostVendor::Amd && trimmed(setting) == "1";
+  // iceboerg00/larp-amd 9fc9808. A uniform index loaded per lane can
+  // still be in a vector register when the AMD driver creates the handle.
+  if (vendor != HostVendor::Amd) return false;
+  setting = trimmed(setting);
+  return setting.empty() || setting == "default" || setting == "1" || setting == "on";
+}
+
+bool rdna2_heap_fix_for(HostVendor vendor, bool rdna2, std::string_view setting) noexcept {
+  if (vendor != HostVendor::Amd) return false;
+  setting = trimmed(setting);
+  if (setting == "1" || setting == "on") return true;
+  if (setting == "0" || setting == "off" || setting == "none") return false;
+  return rdna2;
 }
 
 TranslationOptions translation_options() {
@@ -278,7 +315,10 @@ TranslationOptions translation_options() {
   // A tool can query translation options before it selects the adapter.
   static const auto layout = env("LARP_DXIL_LAYOUT").value_or("");
   static const auto first_lane = env("LARP_HEAP_FIRST_LANE").value_or("");
-  const auto vendor = host_vendor();
+  static const auto per_lane = env("LARP_HEAP_NONUNIFORM").value_or("");
+  const auto adapter = g_host_adapter.load(std::memory_order_relaxed);
+  const auto vendor = adapter.vendor;
+  result.rdna2_heap_fix = rdna2_heap_fix_for(vendor, adapter.rdna2, per_lane);
   result.sdk_layout = sdk_layout_for(vendor, layout, host_max_wave());
   result.heap_first_lane = heap_first_lane_for(vendor, first_lane);
   result.convert_half = convert;

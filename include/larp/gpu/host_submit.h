@@ -83,9 +83,9 @@ struct SubmitCalls {
   bool (*one_queue)() = nullptr;
   std::expected<std::pair<std::vector<u64>, u64>, WinError> (*send_groups)(
       Host& host, std::array<u64, 2>& submitted, usize queue, std::span<ID3D12CommandList* const> lists,
-      std::span<const usize> ends) = nullptr;
+      std::span<const usize> ends, bool ends_with_compare) = nullptr;
   std::expected<u64, WinError> (*send_lists)(Host& host, std::array<u64, 2>& submitted, usize queue,
-                                             std::span<ID3D12CommandList* const> lists) = nullptr;
+                                             std::span<ID3D12CommandList* const> lists, bool ends_with_compare) = nullptr;
   // host_texsends.h's object_send and texture_send; host_sends.h's pieces_send, small_send, small_and_heap_send,
   // signal_copies, behind_copies and card_sent.
   void (*object_send)(Host& host, u64 number) = nullptr;

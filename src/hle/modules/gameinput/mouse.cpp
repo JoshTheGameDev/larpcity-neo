@@ -1,0 +1,1332 @@
+// gameinput's controls store (controls.ini and the environment) and the settings read from it, and the
+// capture engine (the capture's state, the window messages, the pad mouse and keyboard make): both
+// platform-neutral, split from mouse_win.cpp, whose Windows input (raw input, the cursor, the foreground
+// window) shares this state and the os_* side through mouse_store.h.
+#include "larp/hle/modules/gameinput/mouse.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <utility>
+#include <vector>
+#include "larp/core/base.h"
+#include "larp/core/log.h"
+#include "larp/core/platform.h"
+#include "larp/hle/mapmouse.h"
+#include "larp/hle/modules/gameinput.h"
+#include "larp/hle/modules/gameinput/actions.h"
+#include "larp/hle/modules/gameinput/controls.h"
+#include "larp/hle/mousehook.h"
+#include "larp/hle/runtime.h"
+#include "larp/hle/vehicle.h"
+#include "larp/hle/wm.h"
+#include "mouse_store.h"
+
+namespace larp::hle::gameinput::mouse::store {
+
+std::atomic<bool> g_store_init{false};
+std::atomic<bool> g_live_enabled{true};
+std::atomic<u64> g_config_rev{0};
+std::atomic<u32> g_sens_bits{0};
+std::atomic<bool> g_invert_y{false};
+std::atomic<bool> g_wheel_invert{false};
+/// `lmb_melee`: on foot and unarmed, the left button also presses X.
+std::atomic<bool> g_lmb_melee{false};
+/// `ads_sensitivity` (0: 1.0, no change).
+std::atomic<u32> g_ads_sens_bits{0};
+/// `walk_scale` (0: the default).
+std::atomic<u32> g_walk_scale_bits{0};
+std::atomic<u8> g_vehicle_auto_center{static_cast<u8>(AutoCenterMode::On)};
+std::atomic<bool> g_keyboard_driving{false};
+/// `stick_drag_range` (0: the default).
+std::atomic<u32> g_drag_range_bits{0};
+/// `flight_mouse`.
+std::atomic<bool> g_flight_mouse{false};
+
+/// `first`, else `second` (the variable's older name).
+std::optional<std::string> env_either(const wchar_t* first, const wchar_t* second) {
+  if (auto v = env_text(first)) return v;
+  return env_text(second);
+}
+
+// ---------------------------------------------------------------------------
+// The store: what controls.ini and the environment gave.
+// ---------------------------------------------------------------------------
+
+std::mutex g_store_mutex;
+std::unique_ptr<LiveStore> g_store;
+
+void sync_atomics(const LiveStore& s) {
+  const controls::Controls& c = s.controls;
+  g_sens_bits.store(std::bit_cast<u32>(c.sensitivity), std::memory_order_relaxed);
+  g_invert_y.store(c.invert_y, std::memory_order_relaxed);
+  g_wheel_invert.store(c.wheel_invert, std::memory_order_relaxed);
+  g_vehicle_auto_center.store(static_cast<u8>(c.vehicle_auto_center), std::memory_order_relaxed);
+  vehicle::set_auto_center_mode(c.vehicle_auto_center);
+  g_keyboard_driving.store(c.keyboard_driving, std::memory_order_relaxed);
+  g_live_enabled.store(c.enabled, std::memory_order_relaxed);
+  g_flight_mouse.store(c.flight_mouse, std::memory_order_relaxed);
+  g_drag_range_bits.store(std::bit_cast<u32>(c.drag_range), std::memory_order_relaxed);
+  g_lmb_melee.store(c.lmb_melee, std::memory_order_relaxed);
+  g_ads_sens_bits.store(std::bit_cast<u32>(c.ads_sensitivity), std::memory_order_relaxed);
+  g_walk_scale_bits.store(std::bit_cast<u32>(c.walk_scale), std::memory_order_relaxed);
+  g_config_rev.fetch_add(1, std::memory_order_release);
+  g_store_init.store(true, std::memory_order_release);
+}
+
+std::string names_of(std::span<const u8> vks) {
+  std::string out = "[";
+  for (const u8 vk : vks) {
+    if (out.size() > 1) out += ", ";
+    out += std::format("\"{}\"", controls::vk_name(vk));
+  }
+  return out + "]";
+}
+
+/// `controls.ini`, looked for and read as the released build does, and the
+/// environment's part.
+controls::Controls read_controls() {
+  std::optional<Path> exe = exe_path();
+  std::error_code ec;
+  std::optional<Path> cwd = std::filesystem::current_path(ec);
+  if (ec) cwd.reset();
+  std::optional<Path> asked;
+  if (const auto text = env_text(L"LARP_CONTROLS_INI")) {
+    // Trimmed, as the variable is read there.
+    const std::string_view t = trim(*text);
+    if (!t.empty()) asked = Path(std::u8string(t.begin(), t.end()));
+  }
+  const std::vector<Path> places = controls::candidates(asked, exe, cwd, runtime::title().settings_file());
+  std::optional<controls::Entries> entries;
+  std::string tried;
+  for (const Path& place : places) {
+    if (!tried.empty()) tried += "; ";
+    tried += path_text(place);
+    // An empty file counts: it is the user's, and says "no custom keys".
+    if (const auto bytes = read_bytes(place)) {
+      entries = controls::parse_ini(controls::decode(*bytes));
+      log_text(Level::Info, kModule,
+               std::format("loaded custom controls.ini path={} entries={}", path_text(place), entries->size()));
+      break;
+    }
+  }
+  if (!entries) {
+    log_text(Level::Info, kModule,
+             std::format("using the built-in Neo keyboard and mouse layout. To override it, put controls.ini "
+                         "next to options.ini or set LARP_CONTROLS_INI. searched={}", tried));
+  }
+  controls::Env env;
+  env.controls = env_either(L"LARP_CONTROLS", L"DARNER_CONTROLS");
+  env.mouse_sens = env_either(L"LARP_MOUSE_SENS", L"DARNER_MOUSE_SENS");
+  env.mouse_invert_y = env_either(L"LARP_MOUSE_INVERT_Y", L"DARNER_MOUSE_INVERT_Y");
+  env.wheel_invert = env_either(L"LARP_WHEEL_SCROLL_INVERT", L"DARNER_WHEEL_SCROLL_INVERT");
+  env.vehicle_auto_center = env_either(L"LARP_VEHICLE_AUTO_CENTER", L"DARNER_VEHICLE_AUTO_CENTER");
+  env.walk_key = env_text(L"LARP_WALK_KEY");
+  env.keyboard_driving = env_text(L"LARP_KEYBOARD_DRIVING");
+  env.lmb_melee = env_text(L"LARP_LMB_MELEE");
+  env.ads_sens = env_text(L"LARP_ADS_SENS");
+  env.walk_scale = env_text(L"LARP_WALK_SCALE");
+  env.flight_mouse = env_text(L"LARP_FLIGHT_MOUSE");
+  env.stick_drag_range = env_text(L"LARP_STICK_DRAG_RANGE");
+  controls::Controls c = controls::resolve_startup(std::move(entries), env);
+  for (const auto& warning : c.warnings) log_text(Level::Warn, kModule, "controls.ini: " + warning);
+  const Bindings& b = c.keys;
+  if (c.lmb_melee || c.ads_sensitivity != 1.0f || !b.walk.empty()) {
+    log_text(Level::Info, kModule,
+             std::format("mouse & keyboard extras on lmb_melee={} ads_sensitivity={} walk_keys={} walk_scale={}",
+                         c.lmb_melee, c.ads_sensitivity, names_of(b.walk), c.walk_scale));
+  }
+  if (b.flight.any() || !b.left_drag.empty() || !b.right_drag.empty()) {
+    log_text(Level::Info, kModule,
+             std::format("mouse & keyboard: puzzle drag / pilot-seat flight keys left_stick_drag={} "
+                         "right_stick_drag={} stick_drag_range={} flight_keys={} flight_mouse={}",
+                         names_of(b.left_drag), names_of(b.right_drag), c.drag_range, b.flight.any(),
+                         c.flight_mouse));
+  }
+  log_text(Level::Info, kModule,
+           std::format("mouse & keyboard config ready sensitivity={} invert_y={} wheel_invert={} binds={} "
+                       "profile=\"{}\"",
+                       c.sensitivity, c.invert_y, c.wheel_invert, c.keys.buttons.size(),
+                       controls::profile_name(c.profile)));
+  return c;
+}
+
+/// The store, read at the first call.
+LiveStore& store_locked() {
+  if (!g_store) {
+    auto s = std::make_unique<LiveStore>();
+    s->controls = read_controls();
+    s->bindings = std::make_shared<const Bindings>(s->controls.keys);
+    sync_atomics(*s);
+    g_store = std::move(s);
+  }
+  return *g_store;
+}
+
+void init_store() {
+  if (!g_store_init.load(std::memory_order_acquire)) {
+    const std::lock_guard lock(g_store_mutex);
+    (void)store_locked();
+  }
+}
+
+/// The bindings in use (kept per thread by the store's revision, so the 8 ms
+/// poll does not take the store's lock unless the settings changed).
+std::shared_ptr<const Bindings> load_config() {
+  init_store();
+  thread_local u64 cached_rev = 0;
+  thread_local std::shared_ptr<const Bindings> cached;
+  const u64 rev = g_config_rev.load(std::memory_order_acquire);
+  if (cached && cached_rev == rev) return cached;
+  const std::lock_guard lock(g_store_mutex);
+  cached = store_locked().bindings;
+  cached_rev = g_config_rev.load(std::memory_order_acquire);
+  return cached;
+}
+
+float ads_multiplier() noexcept {
+  const u32 bits = g_ads_sens_bits.load(std::memory_order_relaxed);
+  if (bits == 0) return 1.0f;
+  return std::clamp(std::bit_cast<float>(bits), 0.1f, 2.0f);
+}
+
+float drag_range() noexcept {
+  const u32 bits = g_drag_range_bits.load(std::memory_order_relaxed);
+  return bits == 0 ? controls::DEFAULT_DRAG_RANGE : std::bit_cast<float>(bits);
+}
+
+}  // namespace larp::hle::gameinput::mouse::store
+
+namespace larp::hle::gameinput::mouse {
+
+using namespace store;
+
+using detail::BUTTON_LEFT;
+using detail::BUTTON_MIDDLE;
+using detail::BUTTON_RIGHT;
+using detail::BUTTON_X1;
+using detail::BUTTON_X2;
+
+constexpr u64 sat_sub(u64 a, u64 b) noexcept { return a > b ? a - b : 0; }
+
+// ---------------------------------------------------------------------------
+// The capture's state.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::atomic<i32> g_raw_dx{0};
+std::atomic<i32> g_raw_dy{0};
+std::atomic<i32> g_wheel_accum{0};
+// Low bits are held, high bits were pressed since the last poll. A down
+// and up delivered in one window-message burst still reach one poll.
+constexpr u32 kPressedShift = 16;
+constexpr u32 kHeld = (1u << kPressedShift) - 1;
+std::atomic<u32> g_mouse_buttons{0};
+std::atomic<bool> g_captured{false};
+std::mutex g_raw_input_mutex;
+uptr g_raw_input_hwnd = 0;
+std::atomic<uptr> g_capture_hwnd{0};
+std::mutex g_capture_state_mutex;
+std::atomic<bool> g_rebind_capturing{false};
+std::atomic<u8> g_rebind_mouse_vk{0};
+/// Aiming a weapon on foot now (set by mnk_pad).
+std::atomic<bool> g_armed_aiming{false};
+/// The capture was let go because the world map opened; taken back when it
+/// The window and poll threads invalidate pending shortcuts without sharing their state.
+std::atomic<u64> g_action_epoch{0};
+/// closes.
+std::atomic<bool> g_map_released{false};
+/// Wait for F10 to open the menu or come up before restoring mouse capture.
+constexpr u8 MENU_CAP_IDLE = 0;
+constexpr u8 MENU_CAP_F10_PENDING = 1;
+constexpr u8 MENU_CAP_RESTORE = 2;
+std::atomic<u8> g_menu_capture{MENU_CAP_IDLE};
+std::atomic<bool> g_right_stick_mouse_active{false};
+/// The map-open flag as the 8 ms poll last saw it, so `WM_INPUT` packets do
+/// not ask the map themselves (good for 50 ms).
+std::atomic<bool> g_map_open_hint{false};
+std::atomic<u64> g_last_map_poll_us{0};
+constexpr u64 MAP_HINT_MAX_AGE_US = 50'000;
+/// F5: on-foot bindings in a vehicle's seat too.
+std::atomic<bool> g_force_on_foot{false};
+
+std::mutex g_drag_mutex;
+detail::DragSticks g_drag;
+
+std::mutex g_look_mutex;
+detail::LookFilter g_look_filter;
+
+/// The window this thread hid the cursor for (`ShowCursor` counts per
+/// thread).
+thread_local uptr t_hidden_by_hwnd = 0;
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// The tests' mock (mouse_store.h's MockOs); the os_* of mouse_win.cpp
+// consult it.
+// ---------------------------------------------------------------------------
+
+std::mutex g_mock_mutex;
+MockOs g_mock;
+
+bool mocked(detail::OsOp op, uptr hwnd) {
+  const std::lock_guard lock(g_mock_mutex);
+  if (!g_mock.on) return false;
+  g_mock.ops.push_back(detail::OsCall{op, hwnd});
+  return true;
+}
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// The capture.
+// ---------------------------------------------------------------------------
+
+bool is_captured() noexcept { return g_captured.load(std::memory_order_acquire); }
+uptr capture_hwnd() noexcept { return g_capture_hwnd.load(std::memory_order_acquire); }
+uptr raw_input_hwnd() {
+  g_action_epoch.fetch_add(1, std::memory_order_relaxed);
+  const std::lock_guard lock(g_raw_input_mutex);
+  return g_raw_input_hwnd;
+}
+bool owns_capture(uptr hwnd) noexcept { return detail::active_capture_matches(is_captured(), capture_hwnd(), hwnd); }
+
+void hide_cursor_on_this_thread(uptr hwnd) {
+  if (hwnd == 0) return;
+  const uptr prev = t_hidden_by_hwnd;
+  t_hidden_by_hwnd = hwnd;
+  if (prev == 0) os_hide_cursor();
+}
+
+void show_cursor_on_this_thread() {
+  const uptr prev = t_hidden_by_hwnd;
+  t_hidden_by_hwnd = 0;
+  if (prev != 0) os_show_cursor();
+}
+
+void reconcile_thread_cursor() {
+  const uptr hidden_for = t_hidden_by_hwnd;
+  if (hidden_for != 0 && !owns_capture(hidden_for)) show_cursor_on_this_thread();
+}
+
+bool register_raw_mouse_inner(uptr hwnd, bool force_retarget) {
+  if (hwnd == 0 || !mnk_enabled()) return false;
+  (void)load_config();
+  uptr previous = 0;
+  bool ok = false;
+  {
+    const std::lock_guard lock(g_raw_input_mutex);
+    const uptr current = g_raw_input_hwnd;
+    if (current == hwnd) return true;
+    if (!detail::needs_raw_input_registration(current, hwnd, force_retarget)) return false;
+    if (os_register_raw_mouse(hwnd)) {
+      g_raw_input_hwnd = hwnd;
+      previous = current;
+      ok = true;
+    }
+  }
+  if (!ok) {
+    log_text(Level::Warn, kModule, std::format("mouse: RegisterRawInputDevices failed hwnd={:#x}", hwnd));
+    return false;
+  }
+  if (previous == 0) {
+    log_text(Level::Info, kModule,
+             std::format("mouse: Raw Input registered for KB+M camera control hwnd={:#x}", hwnd));
+  } else {
+    log_text(Level::Info, kModule,
+             std::format("mouse: Raw Input retargeted to foreground window from={:#x} to={:#x}", previous, hwnd));
+  }
+  return true;
+}
+
+bool register_raw_mouse_if_unset(uptr hwnd) { return register_raw_mouse_inner(hwnd, false); }
+bool register_raw_mouse_for(uptr hwnd) { return register_raw_mouse_inner(hwnd, true); }
+
+bool clear_raw_input_hwnd(uptr hwnd) {
+  if (hwnd == 0) return false;
+  const std::lock_guard lock(g_raw_input_mutex);
+  if (g_raw_input_hwnd == hwnd) {
+    g_raw_input_hwnd = 0;
+    return true;
+  }
+  return false;
+}
+
+bool set_capture_of(uptr target, bool capture) {
+  if (capture) {
+    if (target == 0) return false;
+    const std::lock_guard state(g_capture_state_mutex);
+    if (!register_raw_mouse_for(target)) return false;
+    const uptr hidden_here = t_hidden_by_hwnd;
+    const uptr prev_hwnd = g_capture_hwnd.exchange(target, std::memory_order_acq_rel);
+    const bool prev = g_captured.exchange(true, std::memory_order_acq_rel);
+    if (!prev) {
+      os_clip_center(target);
+      hide_cursor_on_this_thread(target);
+      if (prev_hwnd != 0 && prev_hwnd != target && hidden_here != prev_hwnd) os_post_cursor_sync(prev_hwnd);
+      log_text(Level::Debug, kModule,
+               std::format("mouse: captured for camera look (centre-locked) hwnd={:#x}", target));
+    } else if (prev_hwnd != target) {
+      g_mouse_buttons.store(0, std::memory_order_relaxed);
+      discard_motion();
+      os_clip_center(target);
+      // `ShowCursor` keeps a display count per thread: hide once on this
+      // thread (or hand the ownership over on the same thread without a
+      // second hide) and post WM_NULL to the window before when it ran on
+      // another thread.
+      hide_cursor_on_this_thread(target);
+      if (prev_hwnd != 0 && hidden_here != prev_hwnd) os_post_cursor_sync(prev_hwnd);
+      log_text(Level::Debug, kModule,
+               std::format("mouse: capture transferred to foreground window from={:#x} to={:#x}", prev_hwnd, target));
+    } else {
+      hide_cursor_on_this_thread(target);
+    }
+    return true;
+  }
+  std::unique_lock state(g_capture_state_mutex);
+  const uptr current_hwnd = g_capture_hwnd.load(std::memory_order_acquire);
+  if (target != 0 && current_hwnd != 0 && current_hwnd != target) {
+    state.unlock();
+    reconcile_thread_cursor();
+    return false;
+  }
+  const uptr hidden_here = t_hidden_by_hwnd;
+  const uptr prev_hwnd = g_capture_hwnd.exchange(0, std::memory_order_acq_rel);
+  const bool prev = g_captured.exchange(false, std::memory_order_acq_rel);
+  if (prev) {
+    os_unclip();
+    if (hidden_here != 0) show_cursor_on_this_thread();
+    if (prev_hwnd != 0 && hidden_here != prev_hwnd) os_post_cursor_sync(prev_hwnd);
+    g_mouse_buttons.store(0, std::memory_order_relaxed);
+    g_right_stick_mouse_active.store(false, std::memory_order_relaxed);
+    discard_motion();
+    log_text(Level::Debug, kModule, "mouse: released");
+  } else if (hidden_here != 0) {
+    show_cursor_on_this_thread();
+  }
+  return false;
+}
+
+}  // namespace
+
+namespace detail {
+
+const controls::Controls* active_controls() {
+  const std::lock_guard lock(g_store_mutex);
+  return &store_locked().controls;
+}
+
+
+bool key_held(std::span<const KeyState> keys, u8 vk) noexcept {
+  // The poll leaves out the generic Shift / Ctrl / Alt (0x10..0x12) and
+  // reports the left and right keys (0xA0..0xA5).
+  const auto any = [&](u8 a, u8 b, u8 c) {
+    for (const KeyState& k : keys) {
+      if (k.virtual_key == a || k.virtual_key == b || k.virtual_key == c) return true;
+    }
+    return false;
+  };
+  switch (vk) {
+    case 0x10: return any(0x10, 0xA0, 0xA1);
+    case 0x11: return any(0x11, 0xA2, 0xA3);
+    case 0x12: return any(0x12, 0xA4, 0xA5);
+    default: return any(vk, vk, vk);
+  }
+}
+
+bool is_alt_system_chord(std::span<const KeyState> keys) noexcept {
+  return keys.size() >= 2 && key_held(keys, 0x12) &&
+         (key_held(keys, 0x0D) || key_held(keys, 0x09) || key_held(keys, 0x73));
+}
+
+static constexpr u8 chord_bit(u8 vk) noexcept {
+  constexpr u8 keys[] = {0x12, 0xA4, 0xA5, 0x0D, 0x09, 0x73};
+  for (usize i = 0; i < std::size(keys); ++i) {
+    if (vk == keys[i]) return static_cast<u8>(1u << i);
+  }
+  return 0;
+}
+
+bool AltChords::filter(std::vector<KeyState>& keys) noexcept {
+  const bool chord = is_alt_system_chord(keys);
+  if (!chord && !held) return false;
+  u8 down = 0;
+  for (const KeyState& k : keys) down |= chord_bit(k.virtual_key);
+  held = chord ? down : static_cast<u8>(held & down);
+  std::erase_if(keys, [&](const KeyState& k) { return (held & chord_bit(k.virtual_key)) != 0; });
+  return chord;
+}
+
+bool bound_vk_held(std::span<const KeyState> keys, u32 mb, u8 vk) noexcept {
+  if (keys.size() >= 2 && chord_bit(vk) && is_alt_system_chord(keys)) return false;
+  switch (vk) {
+    case 0x01: return (mb & BUTTON_LEFT) != 0;
+    case 0x02: return (mb & BUTTON_RIGHT) != 0;
+    case 0x04: return (mb & BUTTON_MIDDLE) != 0;
+    case 0x05: return (mb & BUTTON_X1) != 0;
+    case 0x06: return (mb & BUTTON_X2) != 0;
+    default: return key_held(keys, vk);
+  }
+}
+
+StickHolds mouse_stick_holds(const Bindings& cfg, std::span<const KeyState> keys, u32 mb, bool direct_active,
+                             bool captured, bool map_open) noexcept {
+  const bool alt_chord = is_alt_system_chord(keys);
+  StickHolds h;
+  h.right_stick_mouse = direct_active && captured && !alt_chord && cfg.right_stick_mouse != 0 &&
+                        bound_vk_held(keys, mb, cfg.right_stick_mouse);
+  // Puzzle drag: while held the mouse places that stick, and it stays where
+  // the mouse leaves it.
+  const bool drag_ok = captured && !map_open && !alt_chord;
+  h.left_drag = drag_ok && any_bound_vk_held(keys, mb, cfg.left_drag);
+  h.right_drag = drag_ok && any_bound_vk_held(keys, mb, cfg.right_drag);
+  return h;
+}
+
+bool any_bound_vk_held(std::span<const KeyState> keys, u32 mb, std::span<const u8> vks) noexcept {
+  for (const u8 vk : vks) {
+    if (bound_vk_held(keys, mb, vk)) return true;
+  }
+  return false;
+}
+
+float effective_look_sensitivity(float base, float ads_mult, bool armed_aiming) noexcept {
+  return armed_aiming ? std::max(base * ads_mult, 0.01f) : std::max(base, 0.01f);
+}
+
+void apply_lmb_melee(bool on_foot, bool wheel_open, u32 mb, bool enabled, std::optional<bool> unarmed,
+                     u32& buttons) noexcept {
+  if (enabled && on_foot && !wheel_open && (mb & BUTTON_LEFT) != 0 && unarmed == std::optional<bool>(true)) buttons |= X;
+}
+
+std::pair<float, float> walk_stick(float x, float y, float scale) noexcept {
+  const float len = std::hypot(x, y);
+  if (len <= 0.001f) return {x, y};
+  return {x / len * scale, y / len * scale};
+}
+
+bool needs_raw_input_registration(uptr current_target, uptr hwnd, bool force_retarget) noexcept {
+  if (hwnd == 0 || current_target == hwnd) return false;
+  return force_retarget || current_target == 0;
+}
+
+bool active_capture_matches(bool captured, uptr capture_hwnd, uptr hwnd) noexcept {
+  return captured && hwnd != 0 && capture_hwnd == hwnd;
+}
+
+bool owns_window_focus(uptr capture_hwnd, uptr raw_input_hwnd, uptr hwnd) noexcept {
+  if (hwnd == 0) return false;
+  if (capture_hwnd != 0) return capture_hwnd == hwnd;
+  return raw_input_hwnd == 0 || raw_input_hwnd == hwnd;
+}
+
+std::pair<float, float> LookFilter::step(float dx, float dy, float sens, bool invert_y, Instant now) noexcept {
+  const float elapsed = last ? std::chrono::duration<float>(now - *last).count() : 0.004f;
+  last = now;
+  const float dt = std::clamp(elapsed, 0.001f, 0.05f);
+  if (dx != 0.0f || dy != 0.0f) last_motion = now;
+  if (!last_motion || now - *last_motion >= std::chrono::milliseconds(40)) {
+    vx = 0.0f;
+    vy = 0.0f;
+    return {0.0f, 0.0f};
+  }
+  // Exponential smoothing (about 20 ms).
+  const float weight = 1.0f - std::exp(-dt / 0.020f);
+  // `sensitivity = 1.0` maps about 800 counts a second to a full stick.
+  const float scale = sens * 0.00125f / dt;
+  const float y_sign = invert_y ? 1.0f : -1.0f;
+  const float target_x = dx * scale;
+  const float target_y = dy * y_sign * scale;
+  vx += weight * (target_x - vx);
+  vy += weight * (target_y - vy);
+  const float length = std::hypot(vx, vy);
+  if (length <= 0.001f) return {0.0f, 0.0f};
+  // The dead zone cleared radially (0.24 floor, linear to 1.0), the angle kept.
+  const float gain = (0.24f + 0.76f * std::min(length, 1.0f)) / length;
+  return {std::clamp(vx * gain, -1.0f, 1.0f), std::clamp(vy * gain, -1.0f, 1.0f)};
+}
+
+void LookFilter::rest() noexcept {
+  vx = 0.0f;
+  vy = 0.0f;
+  last.reset();
+  last_motion.reset();
+}
+
+std::pair<float, float> normalize_unit_circle(float x, float y) noexcept {
+  const float len = std::hypot(x, y);
+  if (len > 1.0f) return {x / len, y / len};
+  return {x, y};
+}
+
+namespace {
+
+bool contains(const std::vector<u8>& vks, u8 vk) noexcept { return std::find(vks.begin(), vks.end(), vk) != vks.end(); }
+
+}  // namespace
+
+u32 eval_buttons(const Bindings& cfg, std::span<const KeyState> keys, u32 mb, bool driving, bool cinematic,
+                 bool direct_active, bool flying) noexcept {
+  // A pilot's bindings take priority. Check only held keys, without copying
+  // and filtering all the profile's vectors on every input poll.
+  const auto pressed = [&](u8 vk) {
+    return bound_vk_held(keys, mb, vk) && !(flying && cfg.flight.claims(vk));
+  };
+  // Horn / radio / headlights keys act only at the wheel; their on-foot
+  // action stays on foot.
+  const bool in_vehicle = driving;
+  // At the wheel Shift / Ctrl lean, and the handbrake key (Space by default)
+  // is A instead of its on-foot binding; with the cinematic camera it keeps
+  // the on-foot one (X), which the prompt there asks for.
+  const auto lean_key = [](u8 vk) { return vk == 0x10 || vk == 0x11 || (vk >= 0xA0 && vk <= 0xA3); };
+  const bool handbrake_active = driving && !cinematic && cfg.handbrake != 0;
+  const auto vehicle_key = [&](u8 vk) {
+    return contains(cfg.horn, vk) || contains(cfg.radio, vk) || contains(cfg.headlights, vk);
+  };
+  u32 buttons = 0;
+  for (const auto& [vk, bit] : cfg.buttons) {
+    if (!(driving && lean_key(vk)) && !(handbrake_active && vk == cfg.handbrake) &&
+        !(in_vehicle && vehicle_key(vk)) && pressed(vk)) {
+      buttons |= bit;
+    }
+  }
+  if (in_vehicle) {
+    if (any_bound_vk_held(keys, mb, cfg.horn)) buttons |= LEFT_STICK;
+    // D-pad left is the radio on foot and the vehicle menu at the wheel.
+    if (any_bound_vk_held(keys, mb, cfg.radio)) buttons |= LEFT;
+    if (any_bound_vk_held(keys, mb, cfg.headlights)) buttons |= X;
+  }
+  if (handbrake_active && bound_vk_held(keys, mb, cfg.handbrake)) buttons |= A;
+  if (std::ranges::any_of(cfg.focus, pressed)) buttons |= LEFT_STICK | RIGHT_STICK;
+  const auto mouse_claimed = [&](u8 vk) {
+    if (flying && cfg.flight.claims(vk)) return true;
+    for (const auto& [k, bit] : cfg.buttons) {
+      (void)bit;
+      if (k == vk) return true;
+    }
+    return contains(cfg.focus, vk) || (handbrake_active && cfg.handbrake == vk) ||
+           (direct_active && cfg.right_stick_mouse == vk) || cfg.left_trigger == vk || cfg.right_trigger == vk ||
+           (!flying && contains(cfg.walk, vk)) || contains(cfg.left_drag, vk) || contains(cfg.right_drag, vk) ||
+           cfg.claims_direction(vk) || (in_vehicle && vehicle_key(vk));
+  };
+  if ((mb & BUTTON_MIDDLE) != 0 && !mouse_claimed(0x04)) buttons |= RIGHT_STICK;
+  if ((mb & BUTTON_X1) != 0 && !mouse_claimed(0x05)) buttons |= LEFT_SHOULDER;
+  if ((mb & BUTTON_X2) != 0 && !mouse_claimed(0x06)) buttons |= RIGHT_SHOULDER;
+  return buttons;
+}
+
+void apply_driving_overrides(const Bindings& cfg, std::span<const KeyState> keys, u32 mb, bool radial_wheel_active,
+                             bool cinematic, u32& buttons, float& left_trigger, float& right_trigger,
+                             float& left_y) noexcept {
+  const auto on = [&](u8 vk) { return key_held(keys, vk) ? 1.0f : 0.0f; };
+  const auto on_any = [&](const std::vector<u8>& vks) { return any_bound_vk_held(keys, mb, vks) ? 1.0f : 0.0f; };
+  // Move up / down are gas / brake, Shift / Ctrl lean, and the handbrake key
+  // sends A (in eval_buttons). In normal driving the left button fires (RB)
+  // without the right one strobing the LB wheel; with the cinematic camera
+  // the buttons stay the triggers, as its speed prompts name them.
+  // While the radial wheel is open, the on-foot LT / RT (RMB / LMB) are left
+  // as they are, for cycling the items of a slot: W / S do not latch the
+  // triggers and LMB does not fire RB (upstream #5524).
+  if (!radial_wheel_active) {
+    if (cinematic) {
+      left_trigger = std::max(left_trigger, on_any(cfg.move_down));
+      right_trigger = std::max(right_trigger, on_any(cfg.move_up));
+    } else {
+      left_trigger = std::max(on(cfg.left_trigger), on_any(cfg.move_down));
+      right_trigger = std::max(on(cfg.right_trigger), on_any(cfg.move_up));
+      if ((mb & BUTTON_LEFT) != 0) buttons |= RIGHT_SHOULDER;
+    }
+  }
+  left_y = on(0x10) - on(0x11);
+}
+
+std::pair<float, float> drag_step(std::pair<float, float> pos, float dx, float dy, float range,
+                                  bool invert_y) noexcept {
+  const float y_sign = invert_y ? 1.0f : -1.0f;
+  return normalize_unit_circle(pos.first + dx / range, pos.second + dy * y_sign / range);
+}
+
+std::pair<float, float> drag_output(std::pair<float, float> pos) noexcept {
+  const float len = std::hypot(pos.first, pos.second);
+  if (len < DRAG_REST) return {0.0f, 0.0f};
+  const float out = DRAG_DEAD_ZONE + (1.0f - DRAG_DEAD_ZONE) * std::min(len, 1.0f);
+  return {pos.first / len * out, pos.second / len * out};
+}
+
+std::optional<std::pair<float, float>> advance_drag(std::optional<std::pair<float, float>>& slot, bool held, float dx,
+                                                    float dy, float range, bool invert_y) noexcept {
+  if (!held) {
+    slot.reset();
+    return std::nullopt;
+  }
+  const std::pair<float, float> pos = drag_step(slot.value_or(std::pair<float, float>{0.0f, 0.0f}), dx, dy, range,
+                                                invert_y);
+  slot = pos;
+  return drag_output(pos);
+}
+
+std::pair<DragPosition, DragPosition> advance_drags(DragSticks& d, bool left_held, bool right_held, float dx,
+                                                    float dy, float range, bool invert_y) noexcept {
+  // If both first appear in the same poll, give the left drag priority.
+  if (right_held && !d.right) d.right_newest = true;
+  if (left_held && !d.left) d.right_newest = false;
+  const auto step = [&](DragPosition& slot, bool held, bool newest) -> DragPosition {
+    if (left_held && right_held && !newest) {
+      // Keep the parked raw position bit-for-bit, even at the unit circle.
+      if (!slot) slot.emplace(0.0f, 0.0f);
+      return drag_output(*slot);
+    }
+    return advance_drag(slot, held, dx, dy, range, invert_y);
+  };
+  return {step(d.left, left_held, !d.right_newest), step(d.right, right_held, d.right_newest)};
+}
+
+u32 eval_flight_buttons(const Bindings& cfg, std::span<const KeyState> keys, u32 mb, bool direct_active) noexcept {
+  return eval_buttons(cfg, keys, mb, false, false, direct_active, true);
+}
+
+void apply_flight_overrides(const Bindings& cfg, std::span<const KeyState> keys, u32 mb, u32& buttons,
+                            float& left_trigger, float& right_trigger, float& left_x, float& left_y) noexcept {
+  const FlightBinds& f = cfg.flight;
+  const auto held = [&](const std::vector<u8>& vks) { return any_bound_vk_held(keys, mb, vks) ? 1.0f : 0.0f; };
+  const auto unclaimed = [&](const std::vector<u8>& vks) {
+    for (const u8 vk : vks) {
+      if (!f.claims(vk) && bound_vk_held(keys, mb, vk)) return 1.0f;
+    }
+    return 0.0f;
+  };
+  left_x = std::clamp(held(f.roll_right) - held(f.roll_left) + unclaimed(cfg.move_right) - unclaimed(cfg.move_left), -1.0f, 1.0f);
+  left_y = std::clamp(held(f.pitch_down) - held(f.pitch_up) + unclaimed(cfg.move_up) - unclaimed(cfg.move_down), -1.0f, 1.0f);
+  right_trigger = std::max(right_trigger, held(f.throttle_up));
+  left_trigger = std::max(left_trigger, held(f.throttle_down));
+  // The title's aircraft scheme: yaw left / right are X / B, fire is RB, the
+  // landing gear is L3.
+  if (held(f.yaw_left) > 0.0f) buttons |= X;
+  if (held(f.yaw_right) > 0.0f) buttons |= B;
+  if (held(f.fire) > 0.0f) buttons |= RIGHT_SHOULDER;
+  if (held(f.gear) > 0.0f) buttons |= LEFT_STICK;
+}
+
+float stronger(float key, float mouse) noexcept { return std::fabs(mouse) > std::fabs(key) ? mouse : key; }
+
+float trigger_for_seat(std::span<const KeyState> keys, u32 mb, u8 vk, u32 hard_bit, u8 hard_vk, bool flying,
+                       const FlightBinds& flight) noexcept {
+  if (!(flying && flight.claims(vk)) && bound_vk_held(keys, mb, vk)) return 1.0f;
+  if (!is_mouse_vk(vk) && !(flying && flight.claims(hard_vk)) && (mb & hard_bit) != 0) return 1.0f;
+  return 0.0f;
+}
+
+std::pair<float, float> keyboard_right_stick(const Bindings& cfg, std::span<const KeyState> keys, u32 mb,
+                                               bool driving, bool flying) noexcept {
+  const auto axis = [&](const std::vector<u8>& bindings) {
+    for (const u8 vk : bindings) {
+      if (flying && cfg.flight.claims(vk)) continue;
+      if (driving && (contains(cfg.horn, vk) || contains(cfg.radio, vk) || contains(cfg.headlights, vk))) continue;
+      if (bound_vk_held(keys, mb, vk)) return 1.0f;
+    }
+    return 0.0f;
+  };
+  return normalize_unit_circle(axis(cfg.right_stick_right) - axis(cfg.right_stick_left),
+                               axis(cfg.right_stick_up) - axis(cfg.right_stick_down));
+}
+
+MapRoute map_route(bool wheel_only, u32 message) noexcept {
+  namespace wm = larp::hle::wm;
+  if (wheel_only) return MapRoute{false, message == wm::kWmMouseWheel};
+  const bool to_map = message == wm::kWmMouseMove || message == wm::kWmLButtonDown || message == wm::kWmLButtonUp ||
+                      message == wm::kWmRButtonDown || message == wm::kWmRButtonUp || message == wm::kWmMButtonDown ||
+                      message == wm::kWmMButtonUp || message == wm::kWmXButtonDown || message == wm::kWmMouseWheel;
+  return MapRoute{true, to_map};
+}
+
+bool should_hide_pad_cursor(u32 message, iptr lparam, bool foreground) noexcept {
+  return message == larp::hle::wm::kWmSetCursor && foreground && static_cast<u16>(lparam) == larp::hle::wm::kHtClient;
+}
+
+void mock_os(bool on, bool register_result, std::optional<std::pair<i32, i32>> raw_delta) {
+  const std::lock_guard lock(g_mock_mutex);
+  g_mock = MockOs{on, register_result, raw_delta, {}};
+}
+
+std::vector<OsCall> take_mock_ops() {
+  const std::lock_guard lock(g_mock_mutex);
+  std::vector<OsCall> ops = std::move(g_mock.ops);
+  g_mock.ops.clear();
+  return ops;
+}
+
+void reset_for_test(const controls::Controls& controls) {
+  {
+    const std::lock_guard lock(g_store_mutex);
+    auto s = std::make_unique<LiveStore>();
+    s->controls = controls;
+    s->bindings = std::make_shared<const Bindings>(controls.keys);
+    sync_atomics(*s);
+    g_store = std::move(s);
+  }
+  g_raw_dx.store(0);
+  g_raw_dy.store(0);
+  g_wheel_accum.store(0);
+  g_mouse_buttons.store(0);
+  g_captured.store(false);
+  g_capture_hwnd.store(0);
+  {
+    const std::lock_guard lock(g_raw_input_mutex);
+    g_raw_input_hwnd = 0;
+  }
+  g_rebind_capturing.store(false);
+  g_rebind_mouse_vk.store(0);
+  g_armed_aiming.store(false);
+  g_map_released.store(false);
+  g_menu_capture.store(MENU_CAP_IDLE);
+  g_right_stick_mouse_active.store(false);
+  g_map_open_hint.store(false);
+  g_last_map_poll_us.store(0);
+  g_force_on_foot.store(false);
+  {
+    const std::lock_guard lock(g_drag_mutex);
+    g_drag = {};
+  }
+  {
+    const std::lock_guard lock(g_look_mutex);
+    g_look_filter.rest();
+  }
+  t_hidden_by_hwnd = 0;
+}
+
+bool force_on_foot() noexcept { return g_force_on_foot.load(std::memory_order_relaxed); }
+
+u8 menu_capture() noexcept { return g_menu_capture.load(std::memory_order_relaxed); }
+
+}  // namespace detail
+
+ControlsMode controls_mode() {
+  static const ControlsMode mode =
+      controls::parse_mode(env_either(L"LARP_CONTROLS", L"DARNER_CONTROLS").value_or(std::string()));
+  return mode;
+}
+
+bool mnk_enabled() {
+  // `LARP_CONTROLS=pad` is in the store's `enabled` (controls::resolve).
+  init_store();
+  return g_live_enabled.load(std::memory_order_relaxed);
+}
+
+bool live_enabled() { return mnk_enabled(); }
+
+bool wheel_invert() {
+  (void)load_config();
+  return g_wheel_invert.load(std::memory_order_relaxed);
+}
+
+float adjust_sensitivity(float factor) {
+  const float cur = look_sensitivity();
+  const float next = std::clamp(cur * factor, MIN_SENS, MAX_SENS);
+  // The Rust's `set_sensitivity` also writes controls.ini (not ported).
+  const std::lock_guard lock(g_store_mutex);
+  LiveStore& s = store_locked();
+  s.controls.sensitivity = next;
+  sync_atomics(s);
+  return next;
+}
+
+float look_sensitivity() {
+  (void)load_config();
+  return std::max(std::bit_cast<float>(g_sens_bits.load(std::memory_order_relaxed)), 0.01f);
+}
+
+bool weapon_read_wanted() {
+  const auto cfg = load_config();
+  const auto& actions = cfg->actions;
+  return g_lmb_melee.load(std::memory_order_relaxed) || ads_multiplier() != 1.0f ||
+         actions.reload_key || !actions.wheel_zoom_weapons.empty();
+}
+
+AutoCenterMode vehicle_auto_center_mode() {
+  (void)load_config();
+  switch (g_vehicle_auto_center.load(std::memory_order_relaxed)) {
+    case 1: return AutoCenterMode::Auto;
+    case 2: return AutoCenterMode::Off;
+    default: return AutoCenterMode::On;
+  }
+}
+
+bool vehicle_auto_center() { return vehicle_auto_center_mode() != AutoCenterMode::Off; }
+
+bool keyboard_driving_wanted() {
+  (void)load_config();
+  return g_keyboard_driving.load(std::memory_order_relaxed);
+}
+
+bool flight_keys_wanted() { return mnk_enabled() && load_config()->flight.any(); }
+
+bool look_invert_y() {
+  (void)load_config();
+  return g_invert_y.load(std::memory_order_relaxed);
+}
+
+// ---------------------------------------------------------------------------
+// The engine.
+// ---------------------------------------------------------------------------
+
+bool right_stick_mouse_active() noexcept { return g_right_stick_mouse_active.load(std::memory_order_relaxed); }
+
+void set_capturing_rebind(bool capturing) noexcept {
+  g_rebind_capturing.store(capturing, std::memory_order_relaxed);
+  g_rebind_mouse_vk.store(0, std::memory_order_relaxed);
+}
+
+std::optional<u8> take_rebind_mouse_vk() noexcept {
+  const u8 vk = g_rebind_mouse_vk.exchange(0, std::memory_order_relaxed);
+  if (vk == 0) return std::nullopt;
+  return vk;
+}
+
+bool mouse_captured() noexcept { return g_captured.load(std::memory_order_relaxed); }
+
+void discard_motion() {
+  g_action_epoch.fetch_add(1, std::memory_order_relaxed);
+  g_raw_dx.store(0, std::memory_order_relaxed);
+  g_raw_dy.store(0, std::memory_order_relaxed);
+  g_wheel_accum.store(0, std::memory_order_relaxed);
+  g_mouse_buttons.fetch_and(kHeld, std::memory_order_relaxed);
+  // F10 and other blocked input stop the calls of mnk_pad, which otherwise
+  // clears this; left set, the sensitivity shown and adjusted would be the
+  // aiming one.
+  g_armed_aiming.store(false, std::memory_order_relaxed);
+  // A drag that survives F10 would resume at the old puzzle position.
+  g_right_stick_mouse_active.store(false, std::memory_order_relaxed);
+  {
+    const std::lock_guard drag_lock(g_drag_mutex);
+    g_drag = {};
+  }
+  mousehook::clear_motion();
+  const std::lock_guard lock(g_look_mutex);
+  g_look_filter.rest();
+}
+
+float camera_look_sensitivity() {
+  return detail::effective_look_sensitivity(look_sensitivity(), ads_multiplier(),
+                                            g_armed_aiming.load(std::memory_order_relaxed));
+}
+
+void register_raw_mouse(void* hwnd) { (void)register_raw_mouse_if_unset(reinterpret_cast<uptr>(hwnd)); }
+
+bool set_capture(void* hwnd, bool capture) { return set_capture_of(reinterpret_cast<uptr>(hwnd), capture); }
+
+bool handle_window_message(void* hwnd, u32 message, uptr wparam, iptr lparam) {
+  namespace wm = larp::hle::wm;
+  reconcile_thread_cursor();
+  const uptr target = reinterpret_cast<uptr>(hwnd);
+  const bool destroying = message == wm::kWmDestroy || message == wm::kWmNcDestroy;
+  const bool cleared_raw_target = destroying ? clear_raw_input_hwnd(target) : false;
+  const auto idle = [] {
+    g_map_released.store(false, std::memory_order_relaxed);
+    g_menu_capture.store(MENU_CAP_IDLE, std::memory_order_relaxed);
+  };
+  if (!mnk_enabled()) {
+    if (owns_capture(target)) {
+      idle();
+      set_capture_of(target, false);
+    }
+    if (detail::should_hide_pad_cursor(message, lparam, os_is_foreground(target))) {
+      os_clear_cursor();
+      return true;
+    }
+    return false;
+  }
+  if (target != 0 && message != wm::kWmInput && !destroying && raw_input_hwnd() == 0) {
+    (void)register_raw_mouse_if_unset(target);
+  }
+  // Captured `WM_INPUT` packets come at a high rate: they do not ask the map
+  // while the 8 ms poll lately saw it closed.
+  const u64 last_poll = g_last_map_poll_us.load(std::memory_order_acquire);
+  const bool hint_fresh = last_poll != 0 && sat_sub(now(), last_poll) <= MAP_HINT_MAX_AGE_US;
+  const bool on_map = message == wm::kWmInput && owns_capture(target) &&
+                              !g_map_released.load(std::memory_order_relaxed) && hint_fresh &&
+                              !g_map_open_hint.load(std::memory_order_relaxed)
+                          ? false
+                          : mapmouse::is_map_active();
+  const bool menu_open = f10_open();
+  const bool f10_up = (message == wm::kWmSysKeyUp || message == wm::kWmKeyUp) && wparam == 0x79 /* VK_F10 */;
+  if (menu_open && owns_capture(target)) {
+    set_capture_of(target, false);
+    g_menu_capture.store(MENU_CAP_RESTORE, std::memory_order_relaxed);
+  } else if ((menu_open || f10_up) && g_menu_capture.load(std::memory_order_relaxed) == MENU_CAP_F10_PENDING &&
+             detail::owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)) {
+    // A short tap can fall between keyboard polls. Allow motion to take
+    // capture back after key-up even if the menu never took the input.
+    g_menu_capture.store(MENU_CAP_RESTORE, std::memory_order_relaxed);
+  }
+  if (on_map) {
+    const detail::MapRoute route = detail::map_route(mapmouse::wheel_only(), message);
+    if (route.let_go && owns_capture(target)) {
+      set_capture_of(target, false);
+      g_map_released.store(true, std::memory_order_relaxed);
+    }
+    if (route.to_map && detail::owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)) {
+      mapmouse::on_message(hwnd, message, wparam, lparam);
+      return false;
+    }
+  } else if ((g_map_released.load(std::memory_order_relaxed) ||
+              g_menu_capture.load(std::memory_order_relaxed) == MENU_CAP_RESTORE) &&
+             (message == wm::kWmMouseMove || message == wm::kWmInput) && !menu_open &&
+             detail::owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) && set_capture_of(target, true)) {
+    idle();
+  }
+  const auto buttons_or = [](u32 bit) {
+    g_mouse_buttons.fetch_or(bit | (bit << kPressedShift), std::memory_order_relaxed);
+  };
+  const auto buttons_clear = [](u32 bit) { g_mouse_buttons.fetch_and(~bit, std::memory_order_relaxed); };
+  const auto focus_lost = [&] {
+    idle();
+    g_action_epoch.fetch_add(1, std::memory_order_relaxed);
+    mapmouse::on_focus_lost();
+    set_capture_of(target, false);
+  };
+  switch (message) {
+    case wm::kWmSize:
+    case wm::kWmMove:
+      if (owns_capture(target)) os_clip_center(target);
+      return false;
+    case wm::kWmSetFocus:
+      if (target != 0) (void)register_raw_mouse_for(target);
+      if (owns_capture(target)) os_clip_center(target);
+      return false;
+    case wm::kWmKillFocus:
+      if (detail::owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)) focus_lost();
+      return false;
+    case wm::kWmActivate:
+      if ((wparam & 0xFFFF) == 0) {
+        if (detail::owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)) focus_lost();
+      } else {
+        if (target != 0) (void)register_raw_mouse_for(target);
+        if (owns_capture(target)) os_clip_center(target);
+      }
+      return false;
+    case wm::kWmDestroy:
+    case wm::kWmNcDestroy: {
+      const uptr cap = capture_hwnd();
+      const bool owns_focus =
+          cap != 0 ? cap == target : cleared_raw_target || detail::owns_window_focus(0, raw_input_hwnd(), target);
+      if (target != 0 && owns_focus) focus_lost();
+      return false;
+    }
+    case wm::kWmLButtonDown:
+      if (menu_open || g_rebind_capturing.load(std::memory_order_relaxed)) return false;
+      if (!owns_capture(target)) {
+        if (maps_keys() && set_capture_of(target, true)) {
+          g_menu_capture.store(MENU_CAP_IDLE, std::memory_order_relaxed);
+          return true;
+        }
+        return false;
+      }
+      buttons_or(BUTTON_LEFT);
+      return false;
+    case wm::kWmLButtonUp:
+      if (!is_captured() || owns_capture(target)) buttons_clear(BUTTON_LEFT);
+      return false;
+    case wm::kWmRButtonDown:
+      if (owns_capture(target)) buttons_or(BUTTON_RIGHT);
+      return false;
+    case wm::kWmRButtonUp:
+      if (!is_captured() || owns_capture(target)) buttons_clear(BUTTON_RIGHT);
+      return false;
+    case wm::kWmMButtonDown:
+      if (g_rebind_capturing.load(std::memory_order_relaxed)) {
+        g_rebind_mouse_vk.store(0x04, std::memory_order_relaxed);
+        return true;
+      }
+      if (owns_capture(target)) buttons_or(BUTTON_MIDDLE);
+      return false;
+    case wm::kWmMButtonUp:
+      if (!is_captured() || owns_capture(target)) buttons_clear(BUTTON_MIDDLE);
+      return false;
+    case wm::kWmXButtonDown: {
+      const u16 hi = static_cast<u16>(wparam >> 16);
+      if (g_rebind_capturing.load(std::memory_order_relaxed)) {
+        if (hi == 1) {
+          g_rebind_mouse_vk.store(0x05, std::memory_order_relaxed);
+          return true;
+        }
+        if (hi == 2) {
+          g_rebind_mouse_vk.store(0x06, std::memory_order_relaxed);
+          return true;
+        }
+      }
+      if (owns_capture(target)) {
+        if (hi == 1) buttons_or(BUTTON_X1);
+        else if (hi == 2) buttons_or(BUTTON_X2);
+      }
+      return false;
+    }
+    case wm::kWmXButtonUp: {
+      const u16 hi = static_cast<u16>(wparam >> 16);
+      if (!is_captured() || owns_capture(target)) {
+        if (hi == 1) buttons_clear(BUTTON_X1);
+        else if (hi == 2) buttons_clear(BUTTON_X2);
+      }
+      return false;
+    }
+    case wm::kWmMouseWheel:
+      if (owns_capture(target)) {
+        const i32 delta = static_cast<i16>(static_cast<u16>(wparam >> 16));
+        g_wheel_accum.fetch_add(g_wheel_invert.load(std::memory_order_relaxed) ? -delta : delta,
+                                std::memory_order_relaxed);
+      }
+      return false;
+    case wm::kWmSysKeyDown:
+    case wm::kWmKeyDown: {
+      // F10 lets the capture go (and takes it again on close); F5 switches
+      // the force on-foot mode, F6 the capture, F8 the vehicle camera's
+      // auto-centre when hooked, and `[` / `]` change the look sensitivity.
+      const bool is_repeat = (lparam & (iptr{1} << 30)) != 0;
+      // A held F10 can still repeat after the post-close input guard expires.
+      if (wparam == 0x79 /* VK_F10 */) {
+        if (!is_repeat && owns_capture(target) && !menu_open) {
+          set_capture_of(target, false);
+          g_menu_capture.store(MENU_CAP_F10_PENDING, std::memory_order_relaxed);
+        }
+      } else if (message == wm::kWmKeyDown && !is_repeat && !menu_open &&
+                 !g_rebind_capturing.load(std::memory_order_relaxed)) {
+        if (wparam == 0x74 /* VK_F5 */) {
+          // The window's thread alone switches it.
+          const bool next = !g_force_on_foot.load(std::memory_order_relaxed);
+          g_force_on_foot.store(next, std::memory_order_relaxed);
+          log_text(Level::Info, kModule, std::format("mouse: force on-foot mode toggled (F5) active={}", next));
+          return true;
+        }
+        if (wparam == 0x75 /* VK_F6 */) {
+          if (is_captured()) {
+            if (owns_capture(target)) {
+              g_menu_capture.store(MENU_CAP_IDLE, std::memory_order_relaxed);
+              set_capture_of(target, false);
+              return true;
+            }
+          } else if (set_capture_of(target, true)) {
+            g_menu_capture.store(MENU_CAP_IDLE, std::memory_order_relaxed);
+            return true;
+          }
+        } else if (wparam == 0x77 /* VK_F8 */ && vehicle::auto_center_hook_active()) {
+          // The Rust's `set_vehicle_auto_center_mode` also writes
+          // controls.ini (not ported).
+          const AutoCenterMode next = vehicle::cycle_auto_center();
+          const std::lock_guard lock(g_store_mutex);
+          LiveStore& s = store_locked();
+          s.controls.vehicle_auto_center = next;
+          sync_atomics(s);
+          return true;
+        } else if (owns_capture(target)) {
+          if (wparam == 0xDB /* '[' */) {
+            const float next = adjust_sensitivity(1.0f / 1.15f);
+            log_text(Level::Info, kModule, std::format("mouse sensitivity decreased sensitivity={}", next));
+            return true;
+          }
+          if (wparam == 0xDD /* ']' */) {
+            const float next = adjust_sensitivity(1.15f);
+            log_text(Level::Info, kModule, std::format("mouse sensitivity increased sensitivity={}", next));
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    case wm::kWmInput:
+      if (!owns_capture(target)) return false;
+      if (const auto delta = os_raw_mouse_delta(lparam)) {
+        const auto [dx, dy] = *delta;
+        // Relative motion.
+        g_raw_dx.fetch_add(dx, std::memory_order_relaxed);
+        g_raw_dy.fetch_add(dy, std::memory_order_relaxed);
+        if (dx != 0 || dy != 0) vehicle::note_mouse_motion();
+        // The direct camera's share (nothing without its hook).
+        if (!g_right_stick_mouse_active.load(std::memory_order_relaxed)) mousehook::add_motion(dx, dy);
+      }
+      return false;
+    default: return false;
+  }
+}
+
+PadState mnk_pad(std::span<const KeyState> keys, taps::Sample* sample, bool system_chord) {
+  using namespace detail;
+  const std::shared_ptr<const Bindings> config = load_config();
+  const Bindings& cfg = *config;
+  const bool direct_active = mousehook::active();
+  const bool captured = g_captured.load(std::memory_order_relaxed);
+  const bool map_open = mapmouse::is_map_active();
+  g_map_open_hint.store(map_open, std::memory_order_relaxed);
+  const u64 now_us = now();
+  g_last_map_poll_us.store(now_us, std::memory_order_release);
+  thread_local detail::ActionState actions;
+  thread_local u64 previous_epoch = 0;
+  const u64 epoch = g_action_epoch.load(std::memory_order_relaxed);
+  if (std::exchange(previous_epoch, epoch) != epoch) actions = {};
+  const bool wheel_open = mousehook::refresh_radial_wheel_cache();
+  // Observe held and consume pressed bits atomically. A down already
+  // observed while held must not generate a second press after release.
+  const u32 state = g_mouse_buttons.fetch_and(kHeld, std::memory_order_relaxed);
+  const u32 mb = captured ? (state | (state >> kPressedShift)) & kHeld : 0;
+  const auto on_any = [&](const std::vector<u8>& vks) { return any_bound_vk_held(keys, mb, vks) ? 1.0f : 0.0f; };
+  // Read the seat once. Keep the ordinary menu and map actions even
+  // when the player opened them while driving.
+  const auto& a = cfg.actions;
+  const bool menu = (a.menu_back || a.map_open) && vehicle::pause_menu_active();
+  const bool lmb_melee = g_lmb_melee.load(std::memory_order_relaxed);
+  const bool weapon_extras = lmb_melee || ads_multiplier() != 1.0f || a.reload_key || !a.wheel_zoom_weapons.empty();
+  const bool force_foot = g_force_on_foot.load(std::memory_order_relaxed);
+  const auto actual_seat = !menu && !map_open && (vehicle::keyboard_driving() || cfg.flight.any() || weapon_extras)
+                               ? vehicle::seat()
+                               : vehicle::Seat::None;
+  const auto seat = force_foot ? vehicle::Seat::None : actual_seat;
+  const bool driving = vehicle::keyboard_driving() && seat == vehicle::Seat::Driver;
+  const bool flying = cfg.flight.any() && seat == vehicle::Seat::AircraftPilot;
+  const bool flight_mouse = flying && captured && !map_open && g_flight_mouse.load(std::memory_order_relaxed);
+  // Both the direct camera's stick hold and the puzzle drags yield to
+  // Alt+Enter, Alt+Tab and Alt+F4, even when bound to another key.
+  const auto holds = system_chord ? StickHolds{} : mouse_stick_holds(cfg, keys, mb, direct_active, captured, map_open);
+  const bool rs_mouse_held = holds.right_stick_mouse;
+  const bool left_drag_held = holds.left_drag;
+  const bool right_drag_held = holds.right_drag;
+  // The mouse is on a stick now, not the direct camera.
+  const bool mouse_on_pad = rs_mouse_held || left_drag_held || right_drag_held || flight_mouse;
+  const bool was_on_pad = g_right_stick_mouse_active.exchange(mouse_on_pad, std::memory_order_relaxed);
+  // Do not carry motion or filter speed across stick and radial wheel
+  // transitions in either direction (upstream 9112afa7).
+  static std::atomic<bool> s_was_wheel_open{false};
+  const bool was_wheel = s_was_wheel_open.exchange(wheel_open, std::memory_order_relaxed);
+  if (mouse_on_pad != was_on_pad || wheel_open != was_wheel) {
+    mousehook::clear_motion();
+    const std::lock_guard lock(g_look_mutex);
+    g_look_filter.rest();
+  }
+  const bool cinematic = driving && vehicle::is_cinematic_camera_active();
+  u32 buttons = flying ? eval_flight_buttons(cfg, keys, mb, direct_active)
+                       : eval_buttons(cfg, keys, mb, driving, cinematic, direct_active);
+  const i32 wheel = g_wheel_accum.exchange(0, std::memory_order_relaxed);
+  // Triggers: a mouse-button bind is read from the mouse buttons; the hard
+  // left / right button claims stand only while that trigger is not itself
+  // bound to a mouse button and, in the pilot's seat, while no flight binding
+  // claims that key or button.
+  float left_trigger = trigger_for_seat(keys, mb, cfg.left_trigger, BUTTON_RIGHT, 0x02, flying, cfg.flight);
+  float right_trigger = trigger_for_seat(keys, mb, cfg.right_trigger, BUTTON_LEFT, 0x01, flying, cfg.flight);
+  float left_y = on_any(cfg.move_up) - on_any(cfg.move_down);
+  float left_x = on_any(cfg.move_right) - on_any(cfg.move_left);
+  if (driving) {
+    apply_driving_overrides(cfg, keys, mb, wheel_open, cinematic, buttons, left_trigger, right_trigger, left_y);
+  } else if (flying) {
+    apply_flight_overrides(cfg, keys, mb, buttons, left_trigger, right_trigger, left_x, left_y);
+  }
+  // The world map's clicks: short presses of A, B, X, LB, RB and the triggers.
+  const mapmouse::MapPad map = mapmouse::pad();
+  if (map.a) buttons |= A;
+  if (map.b) buttons |= B;
+  if (map.x) buttons |= X;
+  if (map.left_shoulder) buttons |= LEFT_SHOULDER;
+  if (map.right_shoulder) buttons |= RIGHT_SHOULDER;
+  if (map.left_trigger) left_trigger = 1.0f;
+  if (map.right_trigger) right_trigger = 1.0f;
+  const bool on_foot = !menu && !map_open && actual_seat == vehicle::Seat::None;
+  const auto equipped = weapon_extras && on_foot ? vehicle::equipped_weapon_hash() : std::nullopt;
+  std::optional<bool> unarmed;
+  if (equipped) unarmed = *equipped == vehicle::detail::WEAPON_UNARMED_HASH;
+  if (!a.lmb_grab_hold_ms) apply_lmb_melee(on_foot, wheel_open, mb, lmb_melee, unarmed, buttons);
+  g_armed_aiming.store(on_foot && !wheel_open && unarmed == std::optional<bool>(false) && left_trigger > 0.5f,
+                       std::memory_order_relaxed);
+  const float dx = static_cast<float>(g_raw_dx.exchange(0, std::memory_order_relaxed));
+  const float dy = static_cast<float>(g_raw_dy.exchange(0, std::memory_order_relaxed));
+  const float sens = camera_look_sensitivity();
+  const bool invert_y = g_invert_y.load(std::memory_order_relaxed);
+  std::optional<std::pair<float, float>> left_drag;
+  std::optional<std::pair<float, float>> right_drag;
+  {
+    const std::lock_guard lock(g_drag_mutex);
+    const float range = drag_range();
+    std::tie(left_drag, right_drag) = advance_drags(g_drag, left_drag_held, right_drag_held, dx, dy, range, invert_y);
+  }
+  const auto smooth = [&] {
+    const std::lock_guard lock(g_look_mutex);
+    return g_look_filter.step(dx, dy, sens, invert_y, std::chrono::steady_clock::now());
+  };
+  // With the direct camera live, the mouse turns the camera itself, not the
+  // stick; on menus, the map, the weapon wheel, and while `right_stick_mouse`
+  // is held it stays here.
+  float rx = 0.0f;
+  float ry = 0.0f;
+  if (right_drag) {
+    rx = right_drag->first;
+    ry = right_drag->second;
+  } else if (left_drag) {
+    // The mouse is the left stick's.
+  } else if (flight_mouse) {
+    const auto [mx, my] = smooth();
+    left_x = stronger(left_x, mx);
+    left_y = stronger(left_y, my);
+  } else if (!rs_mouse_held && mousehook::camera_live()) {
+    // The camera has the mouse.
+  } else if (mapmouse::wheel_only() && g_map_open_hint.load(std::memory_order_relaxed)) {
+    // On the map with `LARP_MAP_MOUSE=wheel` the mouse moves nothing.
+  } else {
+    const auto [sx, sy] = smooth();
+    rx = sx;
+    ry = sy;
+  }
+  // A keyboard direction can supply a resting right stick.
+  if (rx == 0.0f && ry == 0.0f) {
+    const auto [kx, ky] = keyboard_right_stick(cfg, keys, mb, driving, flying);
+    rx = kx;
+    ry = ky;
+  }
+  if (!driving && !flying && any_bound_vk_held(keys, mb, cfg.walk)) {
+    const u32 bits = g_walk_scale_bits.load(std::memory_order_relaxed);
+    const float scale = bits == 0 ? controls::DEFAULT_WALK_SCALE : std::bit_cast<float>(bits);
+    const auto [wx, wy] = walk_stick(left_x, left_y, scale);
+    left_x = wx;
+    left_y = wy;
+  }
+  if (left_drag) {
+    left_x = left_drag->first;
+    left_y = left_drag->second;
+  }
+  PadState out;
+  out.buttons = buttons;
+  out.left_trigger = left_trigger;
+  out.right_trigger = right_trigger;
+  out.left_x = left_x;
+  out.left_y = left_y;
+  out.right_x = rx;
+  out.right_y = ry;
+  const detail::ActionContext context{menu, map_open, wheel_open, on_foot, lmb_melee, equipped};
+  actions.apply(cfg, keys, mb, wheel, now_us / 1000, context, out);
+  if (sample) {
+    sample->context = {epoch, static_cast<u8>(actual_seat), menu, map_open, wheel_open,
+                       driving, flying, cinematic, system_chord};
+    // ZoomState already consumes the full delta and schedules its own
+    // pulses. Count ordinary D-pad notches only when no other key holds
+    // that direction. Never resubmit them to a later poll's bindings.
+    const u32 direction = wheel > 0 ? LEFT : RIGHT;
+    sample->wheel = !actions.zoom.button && !(buttons & direction) && (out.buttons & direction) ? wheel : 0;
+  }
+  return out;
+}
+
+}  // namespace larp::hle::gameinput::mouse
+
+namespace larp::hle::gameinput::controls {
+
+const Controls* active() { return mouse::detail::active_controls(); }
+
+}  // namespace larp::hle::gameinput::controls

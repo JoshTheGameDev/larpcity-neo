@@ -322,6 +322,7 @@ class Shader {
   // Every UAV heap handle is rasterizer ordered (`by_hash` ordered views).
   bool ordered_views = false;
   bool heap_first_lane = false;
+  bool divergent_heap_indices = false;
   // A compute shader with this thread-group size.
   std::optional<std::array<u32, 3>> threads;
   // The wave size a compute shader requires (`WaveSize`).

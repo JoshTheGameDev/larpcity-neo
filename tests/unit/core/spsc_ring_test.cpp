@@ -1,10 +1,28 @@
 #include <memory>
+#include <limits>
 #include <thread>
 
 #include "check.h"
 #include "larp/core/containers/spsc_ring.h"
 
 using namespace larp;
+
+TEST(spsc_ring_capacity_rounding_rejects_overflow) {
+  const usize slot_bytes = sizeof(u64);
+  CHECK(spsc_detail::capacity_for(0, slot_bytes) == 2);
+  CHECK(spsc_detail::capacity_for(1, slot_bytes) == 2);
+  CHECK(spsc_detail::capacity_for(8, slot_bytes) == 8);
+  CHECK(spsc_detail::capacity_for(9, slot_bytes) == 16);
+  CHECK(!spsc_detail::capacity_for(std::numeric_limits<usize>::max(), 1));
+  // The requested byte count fits, but rounding up to a power of two overflows it.
+  const usize limit = std::numeric_limits<usize>::max() / slot_bytes;
+  CHECK(!spsc_detail::capacity_for(limit, slot_bytes));
+  const usize last = limit / 2 + 1;
+  CHECK(spsc_detail::capacity_for(last, slot_bytes) == last);
+  CHECK(!spsc_detail::capacity_for(last + 1, slot_bytes));
+  CHECK(!spsc_detail::capacity_for(std::numeric_limits<usize>::max() / slot_bytes + 1, slot_bytes));
+  CHECK(!spsc_detail::capacity_for(1, 0));
+}
 
 TEST(spsc_ring_single_thread) {
   SpscRing<int> r(5);

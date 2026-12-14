@@ -2,7 +2,7 @@
 // layer's texts (larp-core i18n.rs, English), the wrapping of a text into
 // the panel's lines, and the input kept from the title after the menu
 // closed (larp-hle settings/menu.rs at 06c7b857). The menu itself is
-// src/hle/settings_menu.inc, a part of settings_win.cpp.
+// src/hle/settings_menu.inc, a part of settings.cpp.
 #include "larp/hle/settings_menu.h"
 
 #include <algorithm>

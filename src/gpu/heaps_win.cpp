@@ -22,18 +22,14 @@ namespace {
 
 // All four pools use one size for the lifetime of the process. Reuse
 // the same value for creation, empty-heap detection and accounting.
-constexpr u64 block_size(std::string_view value) noexcept {
-  return value == "32" ? kMost : value == "64" ? 2 * kMost : kHeap;
-}
 static_assert(kMost == (32ull << 20) && kHeap == 4 * kMost);
-static_assert(block_size("32") == kMost && block_size("64") == (64ull << 20));
-static_assert(block_size("") == kHeap && block_size("16") == kHeap && block_size("320") == kHeap);
 
-u64 block_bytes() noexcept {
-  static const u64 size = [] {
+u64 block_bytes(u32 vendor = 0, u64 dedicated = 0) noexcept {
+  static const u64 size = [vendor, dedicated] {
     char value[8]{};
     const DWORD n = GetEnvironmentVariableA("LARP_BUFFER_HEAP_MB", value, sizeof value);
-    return n && n < sizeof value ? block_size(std::string_view(value, n)) : kHeap;
+    if (n >= sizeof value) return kHeap;
+    return detail::choose_block_size(std::string_view(value, n), vendor, dedicated);
   }();
   return size;
 }
@@ -172,10 +168,7 @@ std::optional<Took> take(ID3D12Device* device, Kind kind, u64 len, const std::so
       pool.installed.notify_all();
     }
   } growth{all, target};
-  bool waited = false;
-  for (;;) {
-    std::unique_lock lock(all.mu);
-    PoolTable& pool = target;
+  const auto take_free_locked = [len](PoolTable& pool) -> std::optional<Took> {
     // The first of the heaps with the fewest free bytes that have room.
     bool found = false;
     u64 least = 0, at = 0, n = 0;
@@ -203,6 +196,13 @@ std::optional<Took> take(ID3D12Device* device, Kind kind, u64 len, const std::so
       h.free_bytes -= len;
       return Took{h.heap, number, at};
     }
+    return std::nullopt;
+  };
+  bool waited = false;
+  for (;;) {
+    std::unique_lock lock(all.mu);
+    PoolTable& pool = target;
+    if (auto piece = take_free_locked(pool)) return piece;
     if (pool.refused) return std::nullopt;
     if (block_bytes() != kHeap) {
       if (pool.growing == 0) {
@@ -225,7 +225,8 @@ std::optional<Took> take(ID3D12Device* device, Kind kind, u64 len, const std::so
       LARP_LOG(Warn, "gpu", "no heap for placed buffers: buffers of this kind are committed from now on",
                log_arg("kind", static_cast<usize>(kind)));
     }
-    return std::nullopt;
+    // A refusal still disables growth, but a piece may have come back during the call.
+    return take_free_locked(pool);
   }
   if (const auto f = g_made_at.load(std::memory_order_acquire)) f("heap of placed buffers", block_bytes(), caller);
   if (const auto f = g_heap_of_pieces.load(std::memory_order_acquire)) f(place_of(kind), block_bytes());
@@ -236,8 +237,17 @@ std::optional<Took> take(ID3D12Device* device, Kind kind, u64 len, const std::so
   made.heap = heap;
   if (block_bytes() > len) made.free.emplace(len, block_bytes() - len);
   made.free_bytes = block_bytes() - len;
-  std::lock_guard lock(all.mu);
+  std::unique_lock lock(all.mu);
   PoolTable& pool = all.pools[static_cast<usize>(kind)];
+  // Another allocation may have installed a heap or a buffer may have
+  // returned space during CreateHeap. Recheck under the installation lock.
+  if (auto piece = take_free_locked(pool)) {
+    lock.unlock();
+    // Balance the new heap's charge before both of its local references go.
+    if (const auto f = g_heap_of_pieces_gone.load(std::memory_order_acquire)) f(place_of(kind), block_bytes());
+    g_count[3].fetch_add(1, std::memory_order_relaxed);
+    return piece;
+  }
   usize number = 0;
   while (number < pool.heaps.size() && pool.heaps[number]) ++number;
   if (number < pool.heaps.size())
@@ -351,6 +361,10 @@ constexpr Methods kMethods{&piece_query, &piece_add_ref, &piece_release};
 constexpr GUID kKey{0x8f3a2c51, 0x6d0b, 0x4e7a, {0x9c, 0x14, 0x5b, 0x2e, 0x71, 0xd8, 0xa6, 0xf3}};
 
 }  // namespace
+
+u64 configure_block_size(u32 vendor, u64 dedicated) noexcept {
+  return block_bytes(vendor, dedicated);
+}
 
 void set_heaps_hooks(const HeapsHooks& h) noexcept {
   g_made_at.store(h.made_at, std::memory_order_release);

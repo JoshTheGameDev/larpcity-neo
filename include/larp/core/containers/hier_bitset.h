@@ -25,7 +25,7 @@ class HierBitset {
     levels_.clear();
     usize n = bits;
     do {
-      const usize words = (n + 63) / 64;
+      const usize words = n / 64 + (n % 64 != 0);
       levels_.emplace_back(words, 0);
       n = words;
     } while (n > 1);
@@ -70,6 +70,7 @@ class HierBitset {
 
   // Sets bits [first, first + count).
   void set_range(usize first, usize count) noexcept {
+    if (first >= bits_ || count > bits_ - first) return;
     for (usize i = first; i < first + count; ++i) set(i);
   }
 
@@ -77,7 +78,9 @@ class HierBitset {
     for (auto& l : levels_) std::fill(l.begin(), l.end(), 0);
   }
 
-  [[nodiscard]] bool any() const noexcept { return !levels_.empty() && levels_.back()[0] != 0; }
+  [[nodiscard]] bool any() const noexcept {
+    return !levels_.empty() && !levels_.back().empty() && levels_.back()[0] != 0;
+  }
 
   // First set bit at or after `from`, or size() if none.
   [[nodiscard]] usize next(usize from) const noexcept {
@@ -100,6 +103,7 @@ class HierBitset {
   }
 
   [[nodiscard]] usize count() const noexcept {
+    if (levels_.empty()) return 0;
     usize n = 0;
     for (u64 w : levels_[0]) n += static_cast<usize>(std::popcount(w));
     return n;

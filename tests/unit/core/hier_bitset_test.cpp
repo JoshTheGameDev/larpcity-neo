@@ -1,3 +1,4 @@
+#include <limits>
 #include <random>
 #include <set>
 #include <vector>
@@ -6,6 +7,45 @@
 #include "larp/core/containers/hier_bitset.h"
 
 using namespace larp;
+
+TEST(hier_bitset_zero_size_is_empty) {
+  HierBitset empty;
+  CHECK(!empty.any());
+  CHECK(empty.count() == 0);
+  CHECK(empty.next(0) == 0);
+
+  HierBitset b(0);
+  CHECK(b.size() == 0);
+  CHECK(!b.any());
+  CHECK(b.count() == 0);
+  CHECK(b.next(0) == 0);
+}
+
+TEST(hier_bitset_set_range_rejects_out_of_bounds_ranges) {
+  HierBitset b(8);
+  b.set_range(6, 2);
+  CHECK(b.count() == 2);
+  CHECK(b.test(6) && b.test(7));
+
+  b.clear_all();
+  b.set_range(7, 2);
+  b.set_range(std::numeric_limits<usize>::max() - 1, 4);
+  CHECK(b.count() == 0);
+}
+
+TEST(hier_bitset_cross_level_ranges_and_empty_resize) {
+  HierBitset b(4097);
+  b.set_range(63, 4034);
+  CHECK(b.count() == 4034);
+  CHECK(b.next(0) == 63 && b.next(4096) == 4096);
+  b.set_range(0, std::numeric_limits<usize>::max());
+  CHECK(!b.test(0) && b.count() == 4034);
+  b.resize(0);
+  b.set_range(0, 0);
+  CHECK(!b.any() && b.count() == 0);
+  b.resize(65);
+  CHECK(!b.any() && b.next(0) == 65);
+}
 
 TEST(hier_bitset_matches_std_set) {
   for (usize size : {1u, 63u, 64u, 65u, 4096u, 262144u, 300001u}) {

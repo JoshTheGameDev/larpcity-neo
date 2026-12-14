@@ -311,6 +311,10 @@ std::array<u8, 32> rules_digest(const NativeProgram* program, std::optional<u64>
     tag(29);
     any = true;
   }
+  if (program && options.divergent_heap_for(program->stage, h)) {
+    tag(30);
+    any = true;
+  }
   if (options.sdk_layout) {
     tag(24);
     any = true;

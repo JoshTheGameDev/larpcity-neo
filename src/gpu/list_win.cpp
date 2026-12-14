@@ -285,6 +285,8 @@ struct List {
   // the draw state the title set.
   std::mutex uploads_mu;
   std::vector<Upload> uploads;
+  u8* upload_cur = nullptr;
+  u8* upload_end = nullptr;
   Host host;
   std::mutex state_mu;
   State state;
@@ -757,6 +759,8 @@ Took take_from(List& list, bool with_gate) {
   {
     std::lock_guard lock(list.uploads_mu);
     t.uploads = std::exchange(list.uploads, {});
+    list.upload_cur = nullptr;
+    list.upload_end = nullptr;
   }
   State spare = spare_state();
   {
@@ -886,6 +890,8 @@ Hresult reset(This self, This allocator, This pipeline) {
   {
     std::lock_guard lock(list.uploads_mu);
     list.uploads.clear();
+    list.upload_cur = nullptr;
+    list.upload_end = nullptr;
   }
   // The parts of a recording that was cut and never submitted go with it (a
   // submission takes the parts it runs). The title neither records into the
@@ -1582,17 +1588,41 @@ u8* allocate_upload(This self, u32 size32, u32 alignment) {
   // (both 32 bits wide: the upper halves of their registers are not the title's)
   const u64 size = size32;
   const usize align = std::max<usize>(alignment, 16);
-  const usize len = static_cast<usize>(size) + align;
   if (self == nullptr || !std::has_single_bit(align)) return nullptr;
-  Upload block(static_cast<u8*>(std::calloc(len, 1)));
-  if (block == nullptr) return nullptr;
-  // The offset is below `align`, so `size` bytes fit after it.
-  const uptr start = reinterpret_cast<uptr>(block.get());
-  u8* const at = block.get() + (((start + (align - 1)) & ~(uptr{align} - 1)) - start);
   List& list = list_of(self);
+  u8* at = nullptr;
   {
     std::lock_guard lock(list.uploads_mu);
-    list.uploads.push_back(std::move(block));
+    constexpr usize kArenaChunk = 65536;
+    // Keep zero-length allocations distinct, even at the end of a full chunk.
+    if (size != 0 && size <= kArenaChunk / 2 && align <= 4096) {
+      if (list.upload_cur != nullptr) {
+        const uptr cur = reinterpret_cast<uptr>(list.upload_cur);
+        const uptr aligned = (cur + (align - 1)) & ~(uptr{align} - 1);
+        const uptr end = reinterpret_cast<uptr>(list.upload_end);
+        if (aligned <= end && static_cast<usize>(end - aligned) >= size) at = reinterpret_cast<u8*>(aligned);
+      }
+      if (at == nullptr) {
+        Upload chunk(static_cast<u8*>(std::malloc(kArenaChunk)));
+        if (chunk == nullptr) return nullptr;
+        // Take ownership before publishing either cursor.
+        list.uploads.push_back(std::move(chunk));
+        u8* const base = list.uploads.back().get();
+        const uptr start = reinterpret_cast<uptr>(base);
+        const uptr aligned = (start + (align - 1)) & ~(uptr{align} - 1);
+        at = reinterpret_cast<u8*>(aligned);
+        list.upload_end = base + kArenaChunk;
+      }
+      list.upload_cur = at + size;
+      std::memset(at, 0, static_cast<usize>(size));
+    } else {
+      const usize len = static_cast<usize>(size) + align;
+      Upload block(static_cast<u8*>(std::calloc(len, 1)));
+      if (block == nullptr) return nullptr;
+      const uptr start = reinterpret_cast<uptr>(block.get());
+      at = block.get() + (((start + (align - 1)) & ~(uptr{align} - 1)) - start);
+      list.uploads.push_back(std::move(block));
+    }
   }
   with_state(self, [&](const HostList*, RecordState* s) {
     draw(hooks().draw_upload_block, s, reinterpret_cast<u64>(at), size);

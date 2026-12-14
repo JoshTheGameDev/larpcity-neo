@@ -170,7 +170,14 @@ static std::expected<void, WinError> execute_batch(Host& host, usize queue,
 }
 
 std::expected<u64, WinError> send_lists(Host& host, std::array<u64, 2>& submitted, usize queue,
-                                        std::span<ID3D12CommandList* const> lists) {
+                                        std::span<ID3D12CommandList* const> lists, bool ends_with_compare) {
+  // Adapted from iceboerg00/larp-amd 3b762b7, crates/larp-gpu/src/host.rs (check_at).
+  // A buffer promoted to COPY_DEST must decay before the compare reads it through a root SRV.
+  // Split only the final group, keeping its fence after both calls and every prior write mark intact.
+  if (ends_with_compare && lists.size() > 1) {
+    if (auto r = execute_batch(host, queue, lists.first(lists.size() - 1)); !r) return std::unexpected(r.error());
+    lists = lists.last(1);
+  }
   if (!lists.empty()) {
     if (auto r = execute_batch(host, queue, lists); !r) return std::unexpected(r.error());
   }
@@ -181,7 +188,7 @@ std::expected<u64, WinError> send_lists(Host& host, std::array<u64, 2>& submitte
 std::expected<std::pair<std::vector<u64>, u64>, WinError> send_groups(Host& host, std::array<u64, 2>& submitted,
                                                                       usize queue,
                                                                       std::span<ID3D12CommandList* const> lists,
-                                                                      std::span<const usize> ends) {
+                                                                      std::span<const usize> ends, bool ends_with_compare) {
   std::vector<u64> marks;
   marks.reserve(ends.size());
   usize start = 0;
@@ -194,7 +201,7 @@ std::expected<std::pair<std::vector<u64>, u64>, WinError> send_groups(Host& host
     queues::marked(queue);
     start = end;
   }
-  const auto last = send_lists(host, submitted, queue, lists.subspan(start));
+  const auto last = send_lists(host, submitted, queue, lists.subspan(start), ends_with_compare);
   if (!last) return std::unexpected(last.error());
   return std::pair{std::move(marks), *last};
 }

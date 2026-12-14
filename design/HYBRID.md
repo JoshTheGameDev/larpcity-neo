@@ -316,7 +316,7 @@ as the regular AMD build does.
 | Part | NVIDIA flavor (the release) | AMD flavor (the AMD line) | Where |
 |---|---|---|---|
 | `LARP_CORES` | `fast`, `title`, `free`; `fast` binds the title to one die of a symmetric processor of several | also `ccd`; `fast` takes such a processor's cores as all alike and binds nothing, `ccd` binds to the first die that holds the console's processors | `hle/modules/placement.h` (`parse_mode`, `one_domain`, `largest_cache_mask`) |
-| Settings table | 103 options | 104: `antilag2` (`LARP_ANTILAG2`, off or on, also 0 and 1) after `reflex`; `frame_rate` also takes 120 and 240 | `src/game/settings.cpp`, `src/hle/settings_win.cpp` |
+| Settings table | 103 options | 104: `antilag2` (`LARP_ANTILAG2`, off or on, also 0 and 1) after `reflex`; `frame_rate` also takes 120 and 240 | `src/game/settings.cpp`, `src/hle/settings.cpp` |
 | The layer's side of the settings | | `antilag::set`, and `frame::setting_rate` with the cap the title's settings block takes | `hle::settings::Layer` (`antilag_set`, `frame_setting_rate`), `apps/larp/imports.cpp` |
 | The tick hook | Reflex's markers | the Anti-Lag 2 update first, then Reflex's markers | `apps/larp/hooks.cpp` (`ingame_ticking`), `apps/larp/layer.h` |
 | A mip branch that is not transcribed | stops at once | waits 5 s first, so a lost device is logged by the thread that saw it | `apps/larp/mips.cpp` (`unreached`) |
@@ -519,7 +519,7 @@ Two things kept as the release has them, although they look like mistakes:
   `object_detail_distance` in the same release (the file reader still takes the old name and writes the new
   one), so no option carries that key and `lod_want` is never called: `lod_scale_once` runs every frame and
   returns at once, and the title's LOD start-up value stands. The option itself still reaches the title
-  through its settings block. The C++ (`src/hle/settings_win.cpp`) compares with `"lod_scale"` too, so both
+  through its settings block. The C++ (`src/hle/settings.cpp`) compares with `"lod_scale"` too, so both
   builds behave the same; when the release corrects the key, this is one word here.
 - **`DARNER_CONTROLS`** is read wherever `LARP_CONTROLS` is unset, an older name the release still takes
   (`gameinput/mouse.rs` `controls_mode`). The C++ reads the pair in the mouse engine and, through

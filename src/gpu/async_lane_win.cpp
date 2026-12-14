@@ -67,32 +67,101 @@ long execute(Lane& lane, std::span<ID3D12CommandList* const> batch) {
 
 Counts counts(const Lane& lane) { return lane.stats; }
 
-namespace {
-// Deliberately narrow. In particular never reinterpret a graphics-only
-// transition or split one barrier group across queues.
-bool supported(UINT n, const D3D12_RESOURCE_BARRIER* barriers) {
+namespace detail {
+bool compute_legacy_state_ok(unsigned int state) noexcept {
+  // Acceleration structures stay in their creation state. Do not mirror transitions into or out of it.
+  if (state == D3D12_RESOURCE_STATE_COPY_DEST || state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) return true;
+  constexpr UINT kComputeReads = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE |
+                                 D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+  return (state & ~kComputeReads) == 0;
+}
+
+bool compute_sync_ok(unsigned int sync) noexcept {
+  constexpr UINT kComputeSync =
+      D3D12_BARRIER_SYNC_ALL | D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_COPY |
+      D3D12_BARRIER_SYNC_EXECUTE_INDIRECT | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW |
+      D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE |
+      D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE |
+      D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
+  if (sync & D3D12_BARRIER_SYNC_ALL) return sync == D3D12_BARRIER_SYNC_ALL;
+  return (sync & ~kComputeSync) == 0;
+}
+
+bool compute_access_ok(unsigned int access) noexcept {
+  if (access == D3D12_BARRIER_ACCESS_NO_ACCESS) return true;
+  constexpr UINT kComputeAccess =
+      D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE |
+      D3D12_BARRIER_ACCESS_COPY_DEST | D3D12_BARRIER_ACCESS_COPY_SOURCE |
+      D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER |
+      D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ |
+      D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+  return (access & ~kComputeAccess) == 0;
+}
+
+bool compute_texture_layout_ok(unsigned int layout) noexcept {
+  // Both recordings must be legal. A later command can still force the entire group back to DIRECT.
+  switch (static_cast<D3D12_BARRIER_LAYOUT>(layout)) {
+    case D3D12_BARRIER_LAYOUT_UNDEFINED:
+    case D3D12_BARRIER_LAYOUT_COMMON:
+    case D3D12_BARRIER_LAYOUT_GENERIC_READ:
+    case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:
+    case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE:
+    case D3D12_BARRIER_LAYOUT_COPY_SOURCE:
+    case D3D12_BARRIER_LAYOUT_COPY_DEST:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Separate submissions can choose different queues, so neither half of a split transition can move.
+bool supported(UINT n, const D3D12_RESOURCE_BARRIER* barriers) noexcept {
+  if (n && !barriers) return false;
   for (UINT i = 0; i < n; ++i) {
-    if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_UAV) return false;
+    if (barriers[i].Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE) return false;
+    if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) continue;
+    if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) {
+      const auto& t = barriers[i].Transition;
+      if (compute_legacy_state_ok(t.StateBefore) && compute_legacy_state_ok(t.StateAfter)) continue;
+    }
+    return false;
   }
   return true;
 }
-bool supported(UINT n, const D3D12_BARRIER_GROUP* groups) {
-  constexpr UINT sync = D3D12_BARRIER_SYNC_ALL | D3D12_BARRIER_SYNC_COMPUTE_SHADING |
-                        D3D12_BARRIER_SYNC_COPY | D3D12_BARRIER_SYNC_EXECUTE_INDIRECT;
-  constexpr UINT access = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE |
-                          D3D12_BARRIER_ACCESS_COPY_DEST | D3D12_BARRIER_ACCESS_COPY_SOURCE |
-                          D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER;
+bool supported(UINT n, const D3D12_BARRIER_GROUP* groups) noexcept {
+  if (n && !groups) return false;
+  const auto side_ok = [](UINT sync, UINT access) {
+    return compute_sync_ok(sync) && compute_access_ok(access) &&
+           (sync != D3D12_BARRIER_SYNC_NONE || access == D3D12_BARRIER_ACCESS_NO_ACCESS);
+  };
+  const auto scopes_ok = [&](const auto& b) {
+    return side_ok(b.SyncBefore, b.AccessBefore) && side_ok(b.SyncAfter, b.AccessAfter);
+  };
   for (UINT i = 0; i < n; ++i) {
     const auto& g = groups[i];
-    if (g.Type != D3D12_BARRIER_TYPE_GLOBAL) return false;
-    for (UINT j = 0; j < g.NumBarriers; ++j) {
-      const auto& b = g.pGlobalBarriers[j];
-      if (((b.SyncBefore | b.SyncAfter) & ~sync) || ((b.AccessBefore | b.AccessAfter) & ~access)) return false;
+    if (g.Type == D3D12_BARRIER_TYPE_GLOBAL) {
+      if (g.NumBarriers && !g.pGlobalBarriers) return false;
+      for (UINT j = 0; j < g.NumBarriers; ++j)
+        if (!scopes_ok(g.pGlobalBarriers[j])) return false;
+    } else if (g.Type == D3D12_BARRIER_TYPE_BUFFER) {
+      if (g.NumBarriers && !g.pBufferBarriers) return false;
+      for (UINT j = 0; j < g.NumBarriers; ++j)
+        if (!scopes_ok(g.pBufferBarriers[j])) return false;
+    } else if (g.Type == D3D12_BARRIER_TYPE_TEXTURE) {
+      if (g.NumBarriers && !g.pTextureBarriers) return false;
+      for (UINT j = 0; j < g.NumBarriers; ++j) {
+        const auto& b = g.pTextureBarriers[j];
+        if (!scopes_ok(b) || !compute_texture_layout_ok(static_cast<unsigned int>(b.LayoutBefore)) ||
+            !compute_texture_layout_ok(static_cast<unsigned int>(b.LayoutAfter)))
+          return false;
+      }
+    } else {
+      return false;
     }
   }
   return true;
 }
-}  // namespace
+}  // namespace detail
 
 // A recording-only interface. No driver queue sees this object. All
 // commands still reach the original list, including after a refusal.
@@ -182,16 +251,19 @@ struct Recording final : ID3D12GraphicsCommandList7 {
   void STDMETHODCALLTYPE CopyBufferRegion(ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer,
       UINT64 SrcOffset, UINT64 NumBytes) override {
     direct->CopyBufferRegion(pDstBuffer, DstOffset, pSrcBuffer, SrcOffset, NumBytes);
+    work = true;
     if (eligible) compute->CopyBufferRegion(pDstBuffer, DstOffset, pSrcBuffer, SrcOffset, NumBytes);
   }
   void STDMETHODCALLTYPE CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION *pDst, UINT DstX, UINT DstY, UINT DstZ,
       const D3D12_TEXTURE_COPY_LOCATION *pSrc, const D3D12_BOX *pSrcBox) override {
     direct->CopyTextureRegion(pDst, DstX, DstY, DstZ, pSrc, pSrcBox);
-    eligible = false;
+    work = true;
+    if (eligible) compute->CopyTextureRegion(pDst, DstX, DstY, DstZ, pSrc, pSrcBox);
   }
   void STDMETHODCALLTYPE CopyResource(ID3D12Resource *pDstResource, ID3D12Resource *pSrcResource) override {
     direct->CopyResource(pDstResource, pSrcResource);
-    eligible = false;
+    work = true;
+    if (eligible) compute->CopyResource(pDstResource, pSrcResource);
   }
   void STDMETHODCALLTYPE CopyTiles(ID3D12Resource *pTiledResource, const D3D12_TILED_RESOURCE_COORDINATE
       *pTileRegionStartCoordinate, const D3D12_TILE_REGION_SIZE *pTileRegionSize, ID3D12Resource *pBuffer, UINT64
@@ -230,7 +302,7 @@ struct Recording final : ID3D12GraphicsCommandList7 {
   }
   void STDMETHODCALLTYPE ResourceBarrier(UINT NumBarriers, const D3D12_RESOURCE_BARRIER *pBarriers) override {
     direct->ResourceBarrier(NumBarriers, pBarriers);
-    if (eligible && !supported(NumBarriers, pBarriers)) eligible = false;
+    if (eligible && !detail::supported(NumBarriers, pBarriers)) eligible = false;
     if (eligible) compute->ResourceBarrier(NumBarriers, pBarriers);
   }
   void STDMETHODCALLTYPE ExecuteBundle(ID3D12GraphicsCommandList *pCommandList) override {
@@ -344,12 +416,14 @@ struct Recording final : ID3D12GraphicsCommandList7 {
       D3D12_CPU_DESCRIPTOR_HANDLE ViewCPUHandle, ID3D12Resource *pResource, const UINT Values[4], UINT NumRects,
       const D3D12_RECT *pRects) override {
     direct->ClearUnorderedAccessViewUint(ViewGPUHandleInCurrentHeap, ViewCPUHandle, pResource, Values, NumRects, pRects);
+    work = true;
     if (eligible) compute->ClearUnorderedAccessViewUint(ViewGPUHandleInCurrentHeap, ViewCPUHandle, pResource, Values, NumRects, pRects);
   }
   void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE ViewGPUHandleInCurrentHeap,
       D3D12_CPU_DESCRIPTOR_HANDLE ViewCPUHandle, ID3D12Resource *pResource, const FLOAT Values[4], UINT NumRects,
       const D3D12_RECT *pRects) override {
     direct->ClearUnorderedAccessViewFloat(ViewGPUHandleInCurrentHeap, ViewCPUHandle, pResource, Values, NumRects, pRects);
+    work = true;
     if (eligible) compute->ClearUnorderedAccessViewFloat(ViewGPUHandleInCurrentHeap, ViewCPUHandle, pResource, Values, NumRects, pRects);
   }
   void STDMETHODCALLTYPE DiscardResource(ID3D12Resource *pResource, const D3D12_DISCARD_REGION *pRegion) override {
@@ -428,6 +502,7 @@ struct Recording final : ID3D12GraphicsCommandList7 {
   void STDMETHODCALLTYPE WriteBufferImmediate(UINT Count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *pParams, const
       D3D12_WRITEBUFFERIMMEDIATE_MODE *pModes) override {
     direct->WriteBufferImmediate(Count, pParams, pModes);
+    // GraphicsCommandList2 alone does not imply OPTIONS3 support for this command on COMPUTE.
     eligible = false;
   }
   void STDMETHODCALLTYPE SetProtectedResourceSession(ID3D12ProtectedResourceSession *pProtectedResourceSession)
@@ -459,19 +534,22 @@ struct Recording final : ID3D12GraphicsCommandList7 {
       D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC *pDesc, UINT NumPostbuildInfoDescs, const
       D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *pPostbuildInfoDescs) override {
     direct->BuildRaytracingAccelerationStructure(pDesc, NumPostbuildInfoDescs, pPostbuildInfoDescs);
-    eligible = false;
+    work = true;
+    if (eligible) compute->BuildRaytracingAccelerationStructure(pDesc, NumPostbuildInfoDescs, pPostbuildInfoDescs);
   }
   void STDMETHODCALLTYPE EmitRaytracingAccelerationStructurePostbuildInfo(const
       D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *pDesc, UINT NumSourceAccelerationStructures,
       const D3D12_GPU_VIRTUAL_ADDRESS *pSourceAccelerationStructureData) override {
     direct->EmitRaytracingAccelerationStructurePostbuildInfo(pDesc, NumSourceAccelerationStructures, pSourceAccelerationStructureData);
-    eligible = false;
+    work = true;
+    if (eligible) compute->EmitRaytracingAccelerationStructurePostbuildInfo(pDesc, NumSourceAccelerationStructures, pSourceAccelerationStructureData);
   }
   void STDMETHODCALLTYPE CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS
       DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData,
       D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode) override {
     direct->CopyRaytracingAccelerationStructure(DestAccelerationStructureData, SourceAccelerationStructureData, Mode);
-    eligible = false;
+    work = true;
+    if (eligible) compute->CopyRaytracingAccelerationStructure(DestAccelerationStructureData, SourceAccelerationStructureData, Mode);
   }
   void STDMETHODCALLTYPE SetPipelineState1(ID3D12StateObject *pStateObject) override {
     direct->SetPipelineState1(pStateObject);
@@ -497,7 +575,7 @@ struct Recording final : ID3D12GraphicsCommandList7 {
   }
   void STDMETHODCALLTYPE Barrier(UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups) override {
     direct->Barrier(NumBarrierGroups, pBarrierGroups);
-    if (eligible && !supported(NumBarrierGroups, pBarrierGroups)) eligible = false;
+    if (eligible && !detail::supported(NumBarrierGroups, pBarrierGroups)) eligible = false;
     if (eligible) compute->Barrier(NumBarrierGroups, pBarrierGroups);
   }
 };

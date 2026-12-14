@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/host_order.h"
 #include "larp/gpu/host_retire.h"
 
 using namespace larp;
@@ -80,14 +81,14 @@ void stand_tables() {
   k.has_flights = [](ho::Host&, usize, u64) { return false; };
   k.one_queue = [] { return false; };
   k.send_groups = [](ho::Host&, std::array<u64, 2>&, usize, std::span<ID3D12CommandList* const> lists,
-                     std::span<const usize> ends) -> std::expected<std::pair<std::vector<u64>, u64>, ho::WinError> {
+                     std::span<const usize> ends, bool) -> std::expected<std::pair<std::vector<u64>, u64>, ho::WinError> {
     note(std::format("groups {} of {}", ends.size(), lists.size()));
     std::vector<u64> marks;
     for (usize i = 0; i < ends.size(); ++i) marks.push_back(20 + i);
     return std::pair{std::move(marks), u64{30}};
   };
   k.send_lists = [](ho::Host&, std::array<u64, 2>&, usize,
-                    std::span<ID3D12CommandList* const> lists) -> std::expected<u64, ho::WinError> {
+                    std::span<ID3D12CommandList* const> lists, bool) -> std::expected<u64, ho::WinError> {
     note(std::format("lists {}", lists.size()));
     if (g_bad) return std::unexpected(ho::error_from_hresult(static_cast<i32>(0x8007'0057)));
     return u64{5};
@@ -182,7 +183,100 @@ bool lock_free(ho::Host& host) {
   return free;
 }
 
+// Exercise the real group and fence code. Only the calls to D3D12 are stand-ins here.
+struct CompareSetup {
+  Saved saved;
+  ho::OrderCalls order = ho::order_calls();
+  ho::PlanCalls plan = ho::plan_calls();
+  explicit CompareSetup(ho::Host& host) {
+    stand_tables();
+    g_host = &host;
+    g_log.clear();
+    auto o = order;
+    o.sending = [](usize) {};
+    o.execute = [](void*, std::span<ID3D12CommandList* const> batch) {
+      std::string text = "execute";
+      for (const auto* list : batch) text += std::format(" {}", id(list));
+      note(text);
+    };
+    o.signal = [](void*, void*, u64 value) -> std::expected<void, ho::WinError> {
+      note(std::format("signal {}", value));
+      return {};
+    };
+    ho::set_order_calls(o);
+    auto p = plan;
+    p.release = [](void* list) { note(std::format("release {}", id(list))); };
+    ho::set_plan_calls(p);
+    auto k = ho::submit_calls();
+    k.send_groups = &ho::send_groups;
+    k.send_lists = &ho::send_lists;
+    k.card_before = [](ho::Host&, std::span<const ho::Declared>, bool) {
+      std::optional<ho::CardPlan> card(std::in_place);
+      card->check = ho::Held<ID3D12CommandList>(reinterpret_cast<ID3D12CommandList*>(usize{900}));
+      return card;
+    };
+    k.card_back = [](ho::Host&, const ho::CardPlan&, std::array<u64, 2>&) { note("card_back"); };
+    k.card_done = [](ho::CardPlan) { note("card_done"); };
+    ho::set_submit_calls(k);
+  }
+  ~CompareSetup() {
+    ho::set_plan_calls(plan);
+    ho::set_order_calls(order);
+    g_host = nullptr;
+  }
+};
+
 }  // namespace
+
+TEST(gpu_host_submit_compare_after_writes) {
+  ho::Host host;
+  const CompareSetup setup(host);
+  auto k = ho::submit_calls();
+  k.copyback_behind = [](Runs, u64, std::vector<usize>&) { return reinterpret_cast<ID3D12CommandList*>(usize{103}); };
+  ho::set_submit_calls(k);
+  {
+    const auto sent = ho::submit(host, lists(2), true, false, 1, {});
+    REQUIRE(sent.has_value());
+    CHECK(g_log == "execute 101\nsignal 1\nexecute 102 103\nexecute 900\nsignal 2\n");
+    const auto& s = sent->second;
+    CHECK(s.queue == 1 && s.fence == 2 && s.card && id(s.card->check.get()) == 900);
+    CHECK(s.writes.size() == 2 && s.writes[0].fence == 1 && s.writes[1].fence == 2);
+  }
+  CHECK(g_log.ends_with("signal 2\nrelease 900\n"));
+}
+
+TEST(gpu_host_submit_compare_existing_boundary) {
+  ho::Host host;
+  const CompareSetup setup(host);
+  const auto runs = lists(1);
+  // The first list already ends at a write. A second cut here would execute an empty batch.
+  CHECK(ho::submit(host, runs, true, false, 0, {}).has_value());
+  CHECK(g_log == "execute 101\nsignal 1\nexecute 900\nsignal 2\nrelease 900\n");
+  auto k = ho::submit_calls();
+  k.ends_at_write = [](const HostList&) { return false; };
+  k.released = [](const HostList&) { return true; };
+  ho::set_submit_calls(k);
+  g_log.clear();
+  CHECK(ho::submit(host, runs, true, false, 0, {}).has_value());
+  CHECK(g_log == "execute 900\nsignal 3\nrelease 900\n");
+  // A card plan without a compare still sends the whole group in one call.
+  k.released = [](const HostList&) { return false; };
+  k.card_before = [](ho::Host&, std::span<const ho::Declared>, bool) { return std::optional<ho::CardPlan>(std::in_place); };
+  ho::set_submit_calls(k);
+  g_log.clear();
+  CHECK(ho::submit(host, lists(2), true, false, 0, {}).has_value());
+  CHECK(g_log == "execute 101 102\nsignal 4\n");
+}
+
+TEST(gpu_host_submit_compare_waited_for) {
+  ho::Host host;
+  const CompareSetup setup(host);
+  CHECK(!ho::submit(host, lists(2), false, false, 0, {}).has_value());
+  CHECK(g_log ==
+        "settle 2\nexecute 101 102\nexecute 900\nsignal 1\nevent 1\nwait\ncard_back\nhand_back\ncard_done\nrelease 900\n"
+        "read_backs 1\nwrite 1 8\nread_backs 2\nwrite 2 8\nbury, lock free 1\n");
+  CHECK(ho::finished() == ho::started() && lock_free(host));
+}
 
 TEST(gpu_host_submit_sent_ahead) {
   const Saved saved;

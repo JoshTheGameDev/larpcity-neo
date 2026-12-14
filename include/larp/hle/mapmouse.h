@@ -3,7 +3,8 @@
 // `LARP_MAP_MOUSE=0` turns this part off). Port of larp-hle mapmouse.rs at
 // 06c7b857 (itself from Darner's mousehook.rs and gameinput.rs: the map
 // hooks and the map's share of its UI mouse state); implemented in
-// src/hle/mapmouse_win.cpp.
+// src/hle/mapmouse.cpp, with the window's side behind the os_* of
+// src/hle/mapmouse_store.h (mapmouse_win.cpp).
 //
 // While the map is open the mouse is let go (gameinput/mouse.h releases its
 // capture and takes it back when the map closes) and:
@@ -28,7 +29,7 @@
 // that centres the map's cursor (kept where the mouse is). Every hook and
 // helper waits for its prologue to match that build's bytes.
 //
-// Not here (seams, see mapmouse_win.cpp): the PlayStation touchpad's switch
+// Not here (seams, see mapmouse.cpp): the PlayStation touchpad's switch
 // (`gameinput::playstation_touchpad_map_enabled`, its module is not ported:
 // off) and the virtual HUD's hover-coordinate hook (it needs the GPU layer's
 // `hud_layout` and the native output size, which have no export yet).
@@ -102,6 +103,10 @@ enum class MapMouse : u8 {
   Full,
 };
 [[nodiscard]] MapMouse map_mouse(std::optional<std::string_view> value) noexcept;
+
+/// A client pixel (x, y) as a share of the window's client area, clamped to
+/// it; nullopt when the area is empty.
+[[nodiscard]] std::optional<std::array<float, 2>> client_norm(i32 x, i32 y, i32 width, i32 height) noexcept;
 
 /// The centred authored stage (3840 wide) as the map camera's output pixels.
 [[nodiscard]] std::array<float, 2> map_stage_to_output(std::array<float, 2> point, std::pair<u32, u32> stage,

@@ -13,6 +13,8 @@ option(LARP_TESTS "Build unit tests" ON)
 # vector's size) stay calls on the per-draw paths. /Ob2 lets it inline any function it judges worth it, as
 # Release builds do. LARP_INLINE_ANY=OFF keeps the flags as given.
 option(LARP_INLINE_ANY "Inline any suitable function in RelWithDebInfo (/Ob2 in place of /Ob1)" ON)
+option(LARP_GPU_LTCG "Optimize larp_gpu at link time with x64 MSVC in Release and RelWithDebInfo" OFF)
+option(LARP_AVX2 "Require an AVX2-capable CPU for x64 MSVC Release and RelWithDebInfo binaries" OFF)
 # (applied below, once C is enabled: before enable_language(C) the C flags are still empty, and the REPLACE
 # would leave C files with no optimization at all when the flags are not given on the command line)
 
@@ -195,6 +197,7 @@ target_sources(larp_gpu PRIVATE src/gpu/shader_cache.cpp
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_state_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_created_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_blobs_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/pso_pack_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_translate_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_host_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_make_win.cpp>
@@ -521,17 +524,24 @@ larp_library(larp_hle
   $<$<PLATFORM_ID:Windows>:src/hle/modules/files_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/placement_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/waits_win.cpp>
+  src/hle/modules/gameinput.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput_win.cpp>
+  src/hle/modules/gameinput/sdl.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput/sdl_win.cpp>
   src/hle/modules/gameinput/script.cpp
+  src/hle/modules/dstorage.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/dstorage_win.cpp>
+  src/hle/modules/dstorage/store.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/dstorage/store_win.cpp>
   src/hle/modules/gameinput/stats.cpp
+  src/hle/modules/gameinput/mouse.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput/mouse_win.cpp>
   src/hle/modules/gameinput/controls.cpp
   src/hle/modules/gameinput/actions.cpp
   src/hle/modules/gameinput/bound_keys.cpp
+  src/hle/mapmouse.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/mapmouse_win.cpp>
+  src/hle/mousehook.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/mousehook_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/vehicle_win.cpp>
   src/hle/inputnames.cpp
@@ -560,6 +570,7 @@ larp_library(larp_hle
   $<$<PLATFORM_ID:Windows>:src/hle/modules/d3d12x_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/xg_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/apu_win.cpp>
+  src/hle/settings.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/settings_win.cpp>
 )
 target_link_libraries(larp_hle PUBLIC larp_loader larp_pe larp_core larp_game larp_formats)
@@ -576,6 +587,26 @@ target_include_directories(larp_hle PRIVATE "${PROJECT_BINARY_DIR}/generated")
 if(WIN32)
   add_executable(larp apps/larp/main.cpp apps/larp/cli.cpp apps/larp/run.cpp apps/larp/gpu.cpp)
   target_link_libraries(larp PRIVATE larp_hle larp_gpu larp_loader larp_game larp_core)
+  # Use the compiler target even with Ninja, where the generator platform can be empty.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
+    set(_larp_optimized "$<CONFIG:Release,RelWithDebInfo>")
+    if(LARP_GPU_LTCG)
+      target_compile_options(larp_gpu PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:CXX>,${_larp_optimized}>:/GL>")
+      set_property(TARGET larp_gpu APPEND PROPERTY STATIC_LIBRARY_OPTIONS "$<${_larp_optimized}:/LTCG>")
+      # Every consumer of the /GL objects needs the matching link mode, including test executables.
+      target_link_options(larp_gpu INTERFACE "$<${_larp_optimized}:/LTCG;/INCREMENTAL:NO>")
+      target_link_options(larp PRIVATE "$<${_larp_optimized}:/OPT:REF;/OPT:ICF>")
+    endif()
+    if(LARP_AVX2)
+      # Compiler-generated instructions can run before runtime CPU feature selection.
+      foreach(t larp_gpu larp_shader larp_formats larp_core larp)
+        target_compile_options(${t} PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:CXX>,${_larp_optimized}>:/arch:AVX2>")
+      endforeach()
+    endif()
+    unset(_larp_optimized)
+  elseif(LARP_GPU_LTCG OR LARP_AVX2)
+    message(STATUS "LARP_GPU_LTCG and LARP_AVX2 apply only to x64 MSVC builds")
+  endif()
   # The title hooks of hooks.rs, pieces.rs and copyback.rs (apps/larp/hooks.h).
   target_sources(larp PRIVATE apps/larp/hooks.cpp apps/larp/pieces.cpp apps/larp/copyback.cpp)
   # The Opus decoder, the layer's options, the upscaler's and the ray-tracing builder's import hooks.
@@ -728,6 +759,7 @@ if(LARP_TESTS)
     tests/unit/gpu/residency_test.cpp
     tests/unit/gpu/record_priority_test.cpp
     tests/unit/gpu/queue_test.cpp
+    $<$<PLATFORM_ID:Windows>:tests/unit/gpu/async_lane_test.cpp>
     tests/unit/gpu/list_test.cpp
     tests/unit/gpu/pipeline_test.cpp
     tests/unit/gpu/query_test.cpp
@@ -845,6 +877,7 @@ if(LARP_TESTS)
   target_sources(larp_unit PRIVATE $<$<PLATFORM_ID:Windows>:tests/unit/gpu/pipeline_ahead_test.cpp>)
   target_sources(larp_unit PRIVATE $<$<PLATFORM_ID:Windows>:tests/unit/gpu/pipeline_async_test.cpp>)
   target_sources(larp_unit PRIVATE tests/unit/gpu/neo_blobs_test.cpp)
+  target_sources(larp_unit PRIVATE $<$<PLATFORM_ID:Windows>:tests/unit/gpu/pso_pack_test.cpp>)
   target_sources(larp_unit PRIVATE $<$<PLATFORM_ID:Windows>:tests/unit/gpu/samplers_places_test.cpp>)
   target_sources(larp_unit PRIVATE $<$<PLATFORM_ID:Windows>:tests/unit/gpu/manifest_neo_test.cpp>)
   target_sources(larp_unit PRIVATE tests/unit/gpu/neo_card_test.cpp)

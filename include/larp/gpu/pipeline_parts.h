@@ -940,6 +940,20 @@ struct HoldIdle {
   }
 };
 
+// AMD warmup policy adapted from iceboerg00/larp-amd 3b762b7. Limit speculative
+// claims before dequeue so the first two successful workers can drain every job.
+// A missing sample (including the end of the hold) restores all workers.
+struct WarmupCommit {
+  bool low = false;
+
+  [[nodiscard]] bool update(std::optional<u64> headroom) noexcept {
+    const u64 threshold = (low ? u64{6} : u64{4}) << 30;
+    const bool next = headroom && *headroom < threshold;
+    return std::exchange(low, next) != next;
+  }
+  [[nodiscard]] bool requested_only(usize rank) const noexcept { return low && rank >= 2; }
+};
+
 // The queue's lines: the asked-for ones go first, then the compute pipelines
 // (the slowest to make start with every worker free), then the rest; an entry
 // claimed or taken since it was pushed is passed over.
@@ -950,7 +964,7 @@ struct Queue {
   [[nodiscard]] std::optional<bool> push(const std::shared_ptr<Pending>& p, u8 priority);
   void push_front_requested(const std::shared_ptr<Pending>& p);
   // The next pipeline for worker `worker` to make, marked as being made by it.
-  [[nodiscard]] std::shared_ptr<Pending> pop(usize worker);
+  [[nodiscard]] std::shared_ptr<Pending> pop(usize worker, bool requested_only = false);
 };
 
 // How `ready` waits for a pipeline not made yet.

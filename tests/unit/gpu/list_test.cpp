@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <format>
@@ -652,6 +653,72 @@ TEST(gpu_list_objects_with_no_host) {
 
   CHECK(drop(signature) == 0 && drop(heap) == 0 && drop(buffer) == 0);
   CHECK(drop(list) == 0 && drop(allocator) == 0);
+}
+
+TEST(gpu_list_upload_arena) {
+  li::detail::reset();
+  g = {};
+  li::set_list_hooks(standin());
+  u32 version = gpu::device::kCheckedVersion;
+  ob::This newer_device = nullptr;
+  REQUIRE(gpu::device::create(nullptr, &version, &gpu::device::kLevelIids[8], &newer_device) == ob::kOk);
+  const ob::This allocator = make_allocator();
+  REQUIRE(allocator != nullptr);
+  const ob::This list = make_list(allocator);
+  REQUIRE(list != nullptr);
+  const auto upload = at<AllocateUpload>(list, 148);
+  const auto filled = [](const u8* p, usize n, u8 byte) {
+    return std::all_of(p, p + n, [byte](u8 b) { return b == byte; });
+  };
+
+  // A half-chunk fits. Empty, oversized and over-aligned requests must leave the cursor alone.
+  u8* const first = upload(list, 32768, 4096);
+  REQUIRE(first != nullptr);
+  CHECK(address_of(first) % 4096 == 0 && filled(first, 32768, 0));
+  std::memset(first, 0x11, 32768);
+  u8* const empty = upload(list, 0, 4096);
+  u8* const other = upload(list, 0, 4096);
+  REQUIRE(empty != nullptr && other != nullptr);
+  CHECK(empty != other && address_of(empty) % 4096 == 0 && address_of(other) % 4096 == 0);
+  u8* const large = upload(list, 32769, 64);
+  u8* const wide = upload(list, 16, 8192);
+  REQUIRE(large != nullptr && wide != nullptr);
+  CHECK(address_of(large) % 64 == 0 && filled(large, 32769, 0));
+  CHECK(address_of(wide) % 8192 == 0 && filled(wide, 16, 0));
+  std::memset(large, 0x22, 32769);
+  std::memset(wide, 0x33, 16);
+  u8* const next = upload(list, 128, 4096);
+  REQUIRE(next != nullptr);
+  CHECK(address_of(next) == address_of(first) + 32768 && next != empty && next != other);
+  CHECK(filled(next, 128, 0));
+  std::memset(next, 0x44, 128);
+
+  // This crosses 64 KiB. Keep both chunks and the standalone blocks alive with the submission.
+  u8* const fresh = upload(list, 32768, 4096);
+  REQUIRE(fresh != nullptr);
+  CHECK(address_of(fresh) % 4096 == 0 && filled(fresh, 32768, 0));
+  std::memset(fresh, 0x55, 32768);
+  CHECK(same(take(state_of(list)->log),
+             {"pipeline 0x0", "block 0 32768", "block 0 0", "block 0 0", "block 0 32769",
+              "block 0 16", "block 0 128", "block 0 32768"}));
+  CHECK(at<Plain>(list, 9)(list) == ob::kOk);
+  qu::Taken taken = li::detach(std::span(&list, 1));
+  REQUIRE(li::hosts_of(taken).size() == 1);
+  CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk);
+  u8* const again = upload(list, 128, 4096);
+  REQUIRE(again != nullptr);
+  CHECK(address_of(again) % 4096 == 0 && filled(again, 128, 0));
+  std::memset(again, 0x66, 128);
+  CHECK(filled(first, 32768, 0x11) && filled(large, 32769, 0x22) && filled(wide, 16, 0x33));
+  CHECK(filled(next, 128, 0x44) && filled(fresh, 32768, 0x55));
+  li::recycle(std::move(taken));
+  CHECK(filled(again, 128, 0x66));
+
+  CHECK(drop(list) == 0 && drop(allocator) == 0);
+  li::detail::reset();
+  li::set_list_hooks({});
+  gpu::device::detail::reset_newer();
+  drop(newer_device);
 }
 
 TEST(gpu_list_recording_cuts_and_submissions) {

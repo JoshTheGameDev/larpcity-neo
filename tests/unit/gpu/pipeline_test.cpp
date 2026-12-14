@@ -2285,6 +2285,58 @@ TEST(gpu_pipeline_family_selection_revisits_only_deferred_blobs) {
   CHECK(!r->deferred.load() && !r->warmed.load() && !r->needs_blob_only(false));
 }
 
+TEST(gpu_pipeline_amd_warmup_commit_hysteresis) {
+  pl::make::detail::WarmupCommit guard;
+  constexpr u64 low = u64{4} << 30;
+  constexpr u64 resume = u64{6} << 30;
+  CHECK(!guard.update(low) && !guard.requested_only(2));
+  CHECK(guard.update(low - 1) && guard.requested_only(2));
+  CHECK(!guard.requested_only(0) && !guard.requested_only(1));
+  CHECK(!guard.update(resume - 1) && guard.requested_only(2));
+  CHECK(guard.update(resume) && !guard.requested_only(2));
+  CHECK(!guard.update(low + 1) && !guard.requested_only(2));
+  CHECK(guard.update(0) && guard.requested_only(3));
+  // Sampling failed or the menu released. Workers can immediately take all lanes.
+  CHECK(guard.update(std::nullopt) && !guard.requested_only(3));
+  CHECK(!guard.update(std::nullopt));
+}
+
+TEST(gpu_pipeline_amd_warmup_low_commit_keeps_jobs_available) {
+  using namespace pl::make;
+  namespace d = pl::make::detail;
+  d::WarmupCommit guard;
+  REQUIRE(guard.update(u64{3} << 30));
+  d::Queue queue;
+  // Programs are interned by bytes. Distinct inputs keep their stages distinct.
+  const auto graphics = pending("vertex", "warmup-vs"), compute = pending("compute", "warmup-cs");
+  REQUIRE(!graphics->computes() && compute->computes());
+  const auto draw = pending("pixel", "asked");
+  for (const auto& p : {graphics, compute, draw}) REQUIRE(queue.push(p, kQueued) == std::optional(true));
+  // The first two slots fail, leaving twelve workers. Even if all ten
+  // extra workers ask first, no job is stranded with one of them.
+  std::vector<usize> active;
+  const auto started = d::start_workers(14, [&](usize slot, usize rank) {
+    if (slot < 2) return false;
+    if (guard.requested_only(rank))
+      CHECK(queue.pop(slot, guard.requested_only(rank)) == nullptr);
+    else
+      active.push_back(slot);
+    return true;
+  });
+  REQUIRE(started == 12 && (active == std::vector<usize>{2, 3}));
+  for (const auto& p : {graphics, compute, draw}) CHECK(p->queue_state.load() == kQueued && p->maker.load() == 0);
+
+  // A promotion still wakes an extra worker. A stale duplicate cannot
+  // let it claim speculative work behind the request.
+  REQUIRE(queue.push(draw, kRequested) == std::optional(false));
+  queue.push_front_requested(draw);
+  CHECK(queue.pop(4, guard.requested_only(2)) == draw && draw->maker.load() == 5);
+  CHECK(queue.pop(5, guard.requested_only(3)) == nullptr);
+  CHECK(queue.pop(active[0], guard.requested_only(0)) == compute);
+  CHECK(queue.pop(active[1], guard.requested_only(1)) == graphics);
+  CHECK(queue.pop(active[0]) == nullptr);
+}
+
 TEST(gpu_pipeline_make_queue_lanes_and_makers) {
   using namespace pl::make;
   namespace d = pl::make::detail;

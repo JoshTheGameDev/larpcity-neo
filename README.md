@@ -1,17 +1,56 @@
 # LarpCity Neo
 
-LarpCity Neo is an experimental C++ compatibility layer for Windows. Use your own game files. This repository includes no game content and has no affiliation with the game's developer or publisher.
+LarpCity Neo is an experimental C++ compatibility layer for Windows. Both editions include the Direct3D 12 renderer, shader translator, launcher and configuration tools.
 
-## Test 11
+## Test 12
 
-Choose the **Windows AMD** or **Windows NVIDIA** FULL package on the [releases page](https://github.com/larpcity/larpcity-neo/releases). Extract it into a new folder. Keep your existing saves and configuration backed up. Both packages use the C++ GPU layer and shader translator. Test 10 remains available for comparison.
+[**Download the Windows FULL packages**](https://github.com/larpcity/larpcity-neo/releases/tag/neo-t12) · [**Controls**](CONTROLS.md) · [**Features and settings**](FEATURES.md)
+
+Choose the edition for your adapter. Check the ZIP against its matching SHA-256 file, then extract it into a new folder. Keep a backup of your settings and data. Open `LarpNeo.exe`, choose an input mode and select **Play**. Updated shader metadata can add preparation time on the first run.
+
+| What changed | What to expect |
+| --- | --- |
+| NVIDIA memory | Cards with up to 8 GiB of dedicated memory use smaller buffer blocks. Tier 2 devices in this group share compact texture heaps. Neither setting lowers image quality. |
+| NVIDIA shader compatibility | Adapters with a maximum wave size of 32 now use SDK-compatible metadata. The 64-lane compatibility path remains available. |
+| AMD shader compatibility | Neo reads uniform pixel shader descriptor indices from the first active lane. On identified RDNA 2 adapters one compute shader keeps distinct indices for different lanes. |
+| AMD preparation | When available Windows commit falls below 4 GiB, at most two workers start speculative pipelines. Other workers can still serve immediate requests. Normal preparation resumes at 6 GiB of headroom. |
+| Both editions | Neo submits the final buffer comparison separately so preceding copies can finish their state transitions. The buffer allocator rechecks free space before keeping a new block. |
+
+**Verification still needed.** Device removal, driver hangs and visual artifacts remain under investigation. If the problem returns, follow the [diagnostics guide](FEATURES.md#troubleshooting-and-private-diagnostics) and add the build, adapter, driver and steps to [the matching issue](https://github.com/larpcity/larpcity-neo/issues). Review reports for personal information before sharing.
+
+Thanks to [iceboerg00 and the larp-amd contributors](https://github.com/iceboerg00/larp-amd) for the [pixel shader investigation](https://github.com/iceboerg00/larp-amd/commit/9fc9808c00c3ed28ab7eeccb53e10101b77e18b3) and [RDNA 2, preparation and queue-ordering work](https://github.com/iceboerg00/larp-amd/commit/3b762b79156dc5cef91aef785ef18b902bef998b). Neo adapts those findings to its C++ implementation. Thanks to everyone who shared crash reports and comparison runs.
+
+## Development after Test 12
+
+The changes below are on `main`. The Test 12 downloads above are unchanged.
+
+| Area | Change | Contributors |
+| --- | --- | --- |
+| Texture conversion | Optionally split large tiled surfaces into rows for up to three CPU helpers. | [mariocjun](https://github.com/mariocjun) [#336](https://github.com/larpcity/larpcity-neo/pull/336) |
+| GPU timing | Report the four sources of gaps between command lists separately for each queue. | [leixner](https://github.com/leixner) [#389](https://github.com/larpcity/larpcity-neo/pull/389) |
+| DirectStorage | Separate scheduling and cache policy from Windows file and thread operations. | [xXCrusaderXx](https://github.com/xXCrusaderXx) [#388](https://github.com/larpcity/larpcity-neo/pull/388) |
+| Core containers | Check ring capacity rounding and handle empty bitsets and invalid ranges. | [Assaf112](https://github.com/Assaf112) [#359](https://github.com/larpcity/larpcity-neo/pull/359) [#360](https://github.com/larpcity/larpcity-neo/pull/360) |
+| AMD shaders | Simplify empty branches and keep uniform and non-uniform heap indices distinct. | [IxMxAMAR](https://github.com/IxMxAMAR) [#19](https://github.com/larpcity/larpcity-neo/pull/19) |
+| Pipeline cache | Optionally group new pipeline blobs into a pack and share work on simultaneous requests for the same key. Existing loose files remain readable. | [mariocjun](https://github.com/mariocjun) [#344](https://github.com/larpcity/larpcity-neo/pull/344) |
+| Compute queue | Allow more eligible commands with the optional compute lane. Split transitions and unsupported operations stay on the direct queue. | [leixner](https://github.com/leixner) [#384](https://github.com/larpcity/larpcity-neo/pull/384) |
+| Uploads | Reuse space for small uploads in 64 KiB blocks. | [leixner](https://github.com/leixner) [#386](https://github.com/larpcity/larpcity-neo/pull/386) |
+| Settings and input | Separate platform-specific code from shared settings and input handling. | [xXCrusaderXx](https://github.com/xXCrusaderXx) [#382](https://github.com/larpcity/larpcity-neo/pull/382), [#383](https://github.com/larpcity/larpcity-neo/pull/383) |
+| Developer tools | Filter reports by draw range and compare C++ shader translations with the optional offline Rust reference. | [leixner](https://github.com/leixner) [#381](https://github.com/larpcity/larpcity-neo/pull/381), [DuckCaller](https://github.com/DuckCaller) [#378](https://github.com/larpcity/larpcity-neo/pull/378) |
+| Boundary checks | Cover cache flush timing limits and check output pointers, text encoding and buffer lengths in the optional Rust interface. | [Assaf112](https://github.com/Assaf112) [#371](https://github.com/larpcity/larpcity-neo/pull/371), [#372](https://github.com/larpcity/larpcity-neo/pull/372), [#373](https://github.com/larpcity/larpcity-neo/pull/373), [#374](https://github.com/larpcity/larpcity-neo/pull/374), [#375](https://github.com/larpcity/larpcity-neo/pull/375) |
+| Build options | Opt into link-time GPU optimization and AVX2 on supported x64 MSVC builds. Both options default to off. | [leixner](https://github.com/leixner) [#387](https://github.com/larpcity/larpcity-neo/pull/387) |
+
+The [launcher’s advanced settings](FEATURES.md#advanced-launcher-settings) now offer packed caching, audio workers, whole geometry buffers and NVIDIA Streamline. All four start at **default**. Test one change at a time.
+
+## Test 11 archive
+
+Choose the **Windows AMD** or **Windows NVIDIA** FULL package on the [Test 11 page](https://github.com/larpcity/larpcity-neo/releases/tag/neo-t11). Extract it into a new folder. Keep your existing saves and configuration backed up. Both packages use the C++ GPU layer and shader translator. Test 10 remains available for comparison.
 
 Test 11 includes fixes for pipeline preparation, buffer lifetime, input, audio decoding and frame generation. Some driver hangs and visual issues remain under investigation. If a problem persists, include the exact build, GPU and driver, how to reproduce it, and the log and crash text from the same run. Review files for personal information before sharing them. Keep memory dumps private.
 
 ### Changes since Test 10
 
 - **Controls.** Neo uses the [keyboard and mouse layout](config/controls.ini) when it finds no user file. To customize it, copy the template to the launcher folder as `controls.ini`. Keep your existing file if you have one. F10 shows whether keyboard driving is active and which settings the renderer can apply. On the Untested page, you can switch off five shadow effects together. This changes image quality and requires a manual selection.
-- **Launcher language.** The optional Windows launcher follows the Windows display language. It uses Simplified Chinese for zh-CN, zh-SG and zh-Hans, and English otherwise. Use `LarpNeo.exe --launcher-language zh-CN` or `--launcher-language en` to choose a language for one run. The default is `auto`. The game, F9 and F10 panels, release notes, raw diagnostic output and saved settings keep their original values.
+- **Launcher language.** The optional Windows launcher follows the Windows display language. It uses Simplified Chinese for zh-CN, zh-SG and zh-Hans, and English otherwise. Use `LarpNeo.exe --launcher-language zh-CN` or `--launcher-language en` to choose a language for one run. The default is `auto`. The F9 and F10 panels, release notes, raw diagnostic output and saved settings keep their original values.
 - **Pipeline preparation.** [Optional history reuse](tools/pipeline_seed.md) can prepare related mesh states before first use. The offline tool can also make a plan from an earlier wait log and matching local history. Prediction is off by default. It can add startup time and memory use and still miss a pipeline.
 - **First use of a pipeline.** Both packages set `pipeline_misses = wait` in `options.ini` so a missing graphics pipeline can hold the frame until it is ready. The optional `worker` setting can omit affected draws while the pipeline compiles during play. This can cause visible gaps. Use `wait` for a visual comparison.
 - **Texture sampling.** When a shader supplies a minimum mip level, the translator preserves it when deriving an explicit level from cube gradients or from vertex and mesh samples.
@@ -23,15 +62,18 @@ Test 11 includes fixes for pipeline preparation, buffer lifetime, input, audio d
 <details>
 <summary>Development settings for comparisons</summary>
 
-These settings apply to the development source. Change one setting at a time and record the GPU, driver and cache state. Leave the variable unset to restore its default.
+These settings apply to the current development source. Change one setting at a time and record the GPU, driver and cache state. Leave the variable unset to restore its default.
 
 | Environment setting | What to compare |
 | --- | --- |
 | `LARP_NEO_GEOMETRY_WHOLE=1` | Try whole streamed geometry buffers on cards with at least 14 GiB of dedicated memory. Neo checks the current budget and can fall back to tiled allocation. This can increase memory use. |
 | `LARP_SHADER_OPT=grouped` | Group translation retries for complex shaders. Compare preparation time with equivalent caches. |
-| `LARP_HEAP_FIRST_LANE=1` | On AMD only, try using one lane for uniform pixel shader descriptor indices. Check for missing textures, flicker and changes in frame time. |
+| `LARP_BUFFER_HEAP_MB=128` | NVIDIA adapters with up to 8 GiB use 32 MiB blocks by default. Select `32`, `64` or `128` to compare. Other adapters still default to 128 MiB. |
+| `LARP_COMPACT_TEXHEAPS=0` | NVIDIA adapters with up to 8 GiB and Tier 2 support now share compact texture heaps automatically. Use `0` for separate 64 MiB pools, `1` for compact separate pools or `shared` to request sharing on Tier 2. |
+| `LARP_HEAP_FIRST_LANE=0` | On AMD, Neo reads uniform pixel shader descriptor indices from the first active lane by default. Set this to `0` in `bin/neo-switches.txt` to compare with the earlier behavior. |
 | `LARP_D3D12_DRED=1` | Request Direct3D breadcrumbs and page fault information before device creation. Use this for a device loss report. Recording can affect performance. |
-| `LARP_DXIL_LAYOUT=original` | Compare the previous shader metadata on AMD, Intel or a device reporting NVIDIA with a maximum wave size of 64. |
+| `LARP_HEAP_NONUNIFORM=0` | Disable the [RX 6000 compute workaround](https://github.com/iceboerg00/larp-amd/issues/13) for comparison. It preserves per-lane descriptor selection in one compute shader on identified RDNA 2 cards. |
+| `LARP_DXIL_LAYOUT=original` | Compare the earlier shader metadata on AMD, Intel or an NVIDIA device reporting a maximum wave size of 32 or 64. |
 | `LARP_NO_LIVE_QUADS=all` | Discard pixels early. This is the default on native Windows with Intel graphics. Use `0` to disable it or a comma-separated list of 16-digit hexadecimal program hashes to target specific programs. Compare foliage and cutout edges. |
 | `LARP_COMMITTED_GUARD=1` | Read committed triangle data only for a triangle hit. Native Windows on Intel enables this by default. Use `0` to compare. |
 | `LARP_EXPOSURE_WAIT=1` | Order the histogram and metering passes. Intel defaults to both waits on native Windows and the histogram wait under Wine. Use `0` to disable both. |
@@ -42,7 +84,7 @@ These settings apply to the development source. Change one setting at a time and
 
 </details>
 
-### Contributors to this update
+### Test 11 contributors
 
 Thanks to the authors of these 42 pull requests. The table describes the changes we carried into the C++ implementation.
 
@@ -89,7 +131,7 @@ Thanks to the authors of these 42 pull requests. The table describes the changes
 | [#121](https://github.com/larpcity/larpcity-neo/pull/121) | [RedactedMule](https://github.com/RedactedMule) | Track candidate skin texture bindings for debug reports. This does not change how faces render. |
 | [#369](https://github.com/larpcity/larpcity-neo/pull/369) | [Assaf112](https://github.com/Assaf112) | Check flat map capacity arithmetic before growing. |
 | [#370](https://github.com/larpcity/larpcity-neo/pull/370) | [Assaf112](https://github.com/Assaf112) | Preserve descriptor table tracking at the address limit. |
-| [#377](https://github.com/larpcity/larpcity-neo/pull/377) | [popcoinm8-stack](https://github.com/popcoinm8-stack) | Wait for steady inputs before resuming Streamline frame generation after a gap. Independently identified the missing gameplay meter callbacks and supplied regression coverage. |
+| [#377](https://github.com/larpcity/larpcity-neo/pull/377) | [popcoinm8-stack](https://github.com/popcoinm8-stack) | Wait for steady inputs before resuming Streamline frame generation after a gap. Independently identified the missing meter callbacks and supplied regression coverage. |
 
 For two compute shaders that reuse the same lanes for different values, the translator now retries a refused conversion only when it can match the saved masks to their restores. This adapts work by Bruno Magalhães in [upstream #432](https://github.com/larpcity/larp/pull/432) and rufi in [upstream #5459](https://github.com/larpcity/larp/pull/5459).
 
@@ -99,7 +141,7 @@ The Intel changes adapt upstream work from MaxiMaster3557, gamingwithhomie and D
 
 [al-elessar](https://github.com/al-elessar) traced the startup behavior reported by Habluer in [#300](https://github.com/larpcity/larpcity-neo/issues/300) and vitalik6243 in [#304](https://github.com/larpcity/larpcity-neo/issues/304).
 
-The optional AMD pixel shader change adapts work by dana (upstream `e63f5f133`) and iceboerg00 (`larp-amd` commit `5d7f95f`).
+The AMD pixel shader workaround builds on dana's upstream `e63f5f133` and iceboerg00's [original shader change](https://github.com/iceboerg00/larp-amd/commit/5d7f95f) and [RX 6000 investigation](https://github.com/iceboerg00/larp-amd/commit/9fc9808). Neo keeps the first active lane read ahead of the heap clamp for uniform dynamic indices. Constant and per-lane indices retain their existing behavior.
 
 ### Earlier development merges
 
@@ -217,8 +259,8 @@ The AMD build uses AMD thread placement, device checks and matching replacement 
 
 ### Install Test 10
 
-1. Check the ZIP against its matching SHA-256 file. Extract into a new folder separate from earlier installs and your game files.
-2. Open `LarpNeo` and run `configure.cmd` to select your files.
+1. Check the ZIP against its matching SHA-256 file. Extract into a new folder separate from earlier installs.
+2. Open `LarpNeo` and run `configure.cmd` for setup.
 3. Start `LarpNeo.exe` or use `series-x.cmd` or `series-s.cmd`. Initial shader compilation can take 30 minutes or longer. Loading cached pipelines on later starts also takes time.
 
 Keep the original installation and saves. For regular releases see [LarpCity](https://github.com/larpcity/larp/releases).
@@ -244,6 +286,13 @@ ctest --test-dir build/amd --output-on-failure
 ```
 
 The historical `LARP_RUST_SRC=amd` selector also selects native AMD placement when the Rust backend is disabled. Use the corresponding FULL ZIP for runtime libraries, launch scripts and shader replacements.
+
+### Optional MSVC optimizations
+
+Both options default to off. For x64 MSVC builds in `Release` or `RelWithDebInfo`, add either option to the CMake configure command above. Use a separate build directory for each comparison.
+
+- `-DLARP_GPU_LTCG=ON` enables link-time optimization for the GPU library. Linking the runtime and tests can take longer and use more memory.
+- `-DLARP_AVX2=ON` requires a CPU and operating system with AVX2 support. The compiler can emit AVX2 instructions before CPU detection, so `LARP_CPU=baseline` cannot restore compatibility. Leave this off for general distribution.
 
 ## Reporting issues
 

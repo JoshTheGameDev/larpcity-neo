@@ -134,6 +134,26 @@ TEST(dstorage_factory_and_unknown_interface) {
   CHECK(factory() != nullptr);
 }
 
+TEST(dstorage_factory_opens_unicode_names_and_preserves_missing_file_error) {
+  void* f = factory();
+  const auto dir = test_dir();
+  const auto path = dir / L"source-\u03a9-\u8bfb.bin";
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.put('x');
+    CHECK(out.good());
+  }
+  void* file = open_file(f, path);
+  CHECK(file != nullptr);
+  release(file);
+
+  const auto missing = dir / L"missing-\u8bfb.bin";
+  using Fn = Hresult (*)(void*, const wchar_t*, const ds::Guid*, void**);
+  void* out = nullptr;
+  CHECK(slot<Fn>(f, 4)(f, missing.c_str(), nullptr, &out) == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+  CHECK(out == nullptr);
+}
+
 TEST(dstorage_reads_files_and_memory_with_zlib_in_queue_order) {
   void* f = factory();
   const auto dir = test_dir();

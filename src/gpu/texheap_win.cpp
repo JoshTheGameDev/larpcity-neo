@@ -41,27 +41,10 @@ constexpr GUID kPiece = {0x5c2e8e1b, 0x93f4, 0x4b0c, {0xa6, 0xd1, 0x3e, 0x7f, 0x
 
 // Use the same block size for pool creation and budget checks. Keeping
 // 48 MiB in the main pools avoids a dedicated heap for every 36 MiB image.
-enum class Layout { Default, Compact, Shared };
-
-Layout layout() noexcept {
-  static const Layout chosen = [] {
-    char value[8]{};
-    const DWORD count = GetEnvironmentVariableA("LARP_COMPACT_TEXHEAPS", value, sizeof value);
-    if (count == 1 && value[0] == '1') return Layout::Compact;
-    if (count == 6 && std::string_view(value, count) == "shared") return Layout::Shared;
-    return Layout::Default;
-  }();
-  return chosen;
-}
-
-bool compact_heaps() noexcept { return layout() != Layout::Default; }
+using detail::Layout;
 
 u64 pool_bytes(int pool, u64 normal) noexcept {
-  return pool >= 2 && (compact_heaps() || packed()) ? kPackedBlock : normal;
-}
-
-constexpr bool share_targets(Layout requested, D3D12_RESOURCE_HEAP_TIER tier) {
-  return requested == Layout::Shared && tier >= D3D12_RESOURCE_HEAP_TIER_2;
+  return pool >= 2 && (normal == kCompactBlock || packed()) ? kPackedBlock : normal;
 }
 
 constexpr int select_pool(bool target, bool small_alignment, bool shared, bool pack, u64 size) {
@@ -70,10 +53,6 @@ constexpr int select_pool(bool target, bool small_alignment, bool shared, bool p
   return pack && size <= kPackedBlock / 2 ? 3 : 0;
 }
 
-static_assert(!share_targets(Layout::Shared, D3D12_RESOURCE_HEAP_TIER_1));
-static_assert(!share_targets(Layout::Compact, D3D12_RESOURCE_HEAP_TIER_2));
-static_assert(!share_targets(Layout::Default, D3D12_RESOURCE_HEAP_TIER_2));
-static_assert(share_targets(Layout::Shared, D3D12_RESOURCE_HEAP_TIER_2));
 static_assert(select_pool(true, false, true, true, 65536) == 0);
 static_assert(select_pool(true, false, false, true, 65536) == 1);
 static_assert(select_pool(false, true, true, true, 4096) == 2);
@@ -97,7 +76,7 @@ constexpr D3D12_RESOURCE_FLAGS kTargetFlags =
     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
 
 // The allocator and its pools of heaps of `block` bytes.
-HRESULT create(ID3D12Device* device, IDXGIAdapter* adapter, u64 block, Heaps** heaps) {
+HRESULT create(ID3D12Device* device, IDXGIAdapter* adapter, Heaps** heaps) {
   *heaps = nullptr;
   D3D12MA::ALLOCATOR_DESC desc = {};
   desc.pDevice = device;
@@ -106,25 +85,41 @@ HRESULT create(ID3D12Device* device, IDXGIAdapter* adapter, u64 block, Heaps** h
   // before it held anyway.
   desc.Flags = D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
   Heaps made;
-  made.block = block;
   HRESULT hr = D3D12MA::CreateAllocator(&desc, &made.allocator);
   if (FAILED(hr)) return hr;
-  // Tier 1 forbids targets and ordinary textures in the same heap.
-  made.shared = share_targets(layout(), made.allocator->GetD3D12Options().ResourceHeapTier);
-  for (int i = 0; SUCCEEDED(hr) && i < (packed() ? 4 : 3); ++i) {
-    if (made.shared && i == 1) continue;
-    D3D12MA::POOL_DESC pool = {};
-    pool.HeapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
-    const auto flags = made.shared && i == 0 ? D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES : holds(i == 1);
-    pool.HeapFlags = flags | D3D12MA_RECOMMENDED_HEAP_FLAGS;
-    pool.BlockSize = pool_bytes(i, block);
-    hr = made.allocator->CreatePool(&pool, &made.pools[i]);
-  }
-  if (FAILED(hr)) {
-    for (D3D12MA::Pool* pool : made.pools)
-      if (pool != nullptr) pool->Release();
-    if (made.allocator != nullptr) made.allocator->Release();
-    return hr;
+  // Read the adapter matched to this device's LUID, never the first
+  // adapter in the system. Tier 1 cannot mix the two texture classes.
+  DXGI_ADAPTER_DESC gpu{};
+  if (FAILED(adapter->GetDesc(&gpu))) gpu = {};
+  const bool tier2 = made.allocator->GetD3D12Options().ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
+  char value[8]{};
+  const DWORD n = GetEnvironmentVariableA("LARP_COMPACT_TEXHEAPS", value, sizeof value);
+  const std::string_view setting = n < sizeof value ? std::string_view(value, n) : "0";
+  auto layout = detail::choose_layout(setting, gpu.VendorId, gpu.DedicatedVideoMemory, tier2);
+  for (;;) {
+    made.block = layout == Layout::Default ? kBlock : kCompactBlock;
+    made.shared = layout == Layout::Shared;
+    for (int i = 0; i < (packed() ? 4 : 3); ++i) {
+      if (made.shared && i == 1) continue;
+      D3D12MA::POOL_DESC pool = {};
+      pool.HeapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
+      const auto flags = made.shared && i == 0 ? D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES : holds(i == 1);
+      pool.HeapFlags = flags | D3D12MA_RECOMMENDED_HEAP_FLAGS;
+      pool.BlockSize = pool_bytes(i, made.block);
+      hr = made.allocator->CreatePool(&pool, &made.pools[i]);
+      if (FAILED(hr)) break;
+    }
+    if (SUCCEEDED(hr)) break;
+    for (auto& pool : made.pools) {
+      if (pool) pool->Release();
+      pool = nullptr;
+    }
+    if (!setting.empty() || !made.shared) {
+      made.allocator->Release();
+      return hr;
+    }
+    log_text(Level::Warn, kModule, "placed textures: automatic shared pool unavailable, retrying separate pools");
+    layout = Layout::Default;
   }
   *heaps = new Heaps(made);
   return S_OK;
@@ -182,7 +177,7 @@ HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* des
     const int pool = select_pool(target, on_small, heaps->shared, packed(), info->SizeInBytes);
     in.CustomPool = heaps->pools[pool];
     const bool grow = cardmem::may_grow(pool_bytes(pool, heaps->block));
-    const auto strategy = compact_heaps() && !heaps->shared
+    const auto strategy = heaps->block == kCompactBlock && !heaps->shared
                               ? D3D12MA::ALLOCATION_FLAG_STRATEGY_MIN_MEMORY
                               : D3D12MA::ALLOCATION_FLAG_NONE;
     in.Flags = grow ? strategy : static_cast<D3D12MA::ALLOCATION_FLAGS>(
@@ -278,7 +273,7 @@ HRESULT make_allocator(ID3D12Device* device, Heaps** out) {
   factory->Release();
   if (FAILED(hr)) return hr;
   // The allocator holds the device and the adapter it is given.
-  hr = create(device, adapter, compact_heaps() ? (u64{48} << 20) : kBlock, out);
+  hr = create(device, adapter, out);
   adapter->Release();
   return hr;
 }
@@ -291,10 +286,8 @@ Heaps* allocator(ID3D12Device* device) {
       log_text(Level::Info, kModule,
                std::format("placed textures: host textures cut from D3D12 Memory Allocator's heaps of {} MB in the "
                            "layer's pools, a heap made while the card's budget allows",
-                           compact_heaps() ? "8 or 48" : (packed() ? "8 or 64" : "64")));
-      if (layout() == Layout::Shared)
-        log_text(Level::Info, kModule, made->shared ? "placed textures: shared Tier 2 pool"
-                                                  : "placed textures: separate pools required by device");
+                           made->block == kCompactBlock ? "8 or 48" : (packed() ? "8 or 64" : "64")));
+      if (made->shared) log_text(Level::Info, kModule, "placed textures: shared Tier 2 pool");
       g_allocator.store(made, std::memory_order_release);
     } else {
       log_text(Level::Error, kModule,
@@ -350,6 +343,13 @@ std::optional<std::array<u64, 2>> bytes() {
   u64 all = 0, taken = 0;
   heap_bytes(heaps, &all, &taken);
   return std::array<u64, 2>{all, taken};
+}
+
+std::optional<detail::Layout> detail::active_layout() noexcept {
+  Heaps* const heaps = g_allocator.load(std::memory_order_acquire);
+  if (heaps == nullptr) return std::nullopt;
+  if (heaps->shared) return Layout::Shared;
+  return heaps->block == kCompactBlock ? Layout::Compact : Layout::Default;
 }
 
 std::optional<std::array<u64, 3>> blocks() {

@@ -349,7 +349,7 @@ TEST(translation_native_half) {
   CHECK(translate(min16, {}) == translate(min16, kNative));
 }
 
-constexpr u32 kOptRelMask = 128u;
+using em::kOptRelMask;
 
 struct ScopedRelMask {
   explicit ScopedRelMask(u32 extra) noexcept { em::bitcode::opt::set_extra_passes_for_test(extra); }
@@ -522,6 +522,32 @@ TEST(opt_relmask_float_nan_and_signed_zero) {
   }
 }
 
+TEST(opt_relmask_subnormals_do_not_narrow_against_zero) {
+  namespace bc = em::bitcode;
+  for (const u32 tiny : {1u, 0x007fffffu, 0x80000001u, 0x807fffffu}) {
+    for (const bool swap : {false, true}) {
+      bc::Module m;
+      const auto word = m.int_ty(32), fp = m.float_ty(), empty = m.void_ty();
+      m.function("main", m.func_ty(empty, {}), std::nullopt, true);
+      const auto input = m.function("input", m.func_ty(fp, {}), bc::Attr::NoUnwind, false);
+      const auto output = m.function("output", m.func_ty(empty, {word}), bc::Attr::NoUnwind, false);
+      const auto start = m.new_block(), taken = m.new_block(), done = m.new_block();
+      const auto x = m.call(start, input, {});
+      const auto zero = m.f32_const(0), subnormal = m.f32_const(tiny);
+      m.terminate(start, bc::Term::cond_br(m.cmp(start, bc::pred::kOeq, x, swap ? subnormal : zero), taken, done));
+      const auto test = m.cmp(taken, bc::pred::kOeq, x, swap ? zero : subnormal);
+      m.call(taken, output, {m.cast(taken, bc::Cast::ZExt, test, word)});
+      m.terminate(taken, bc::Term::br(done));
+      m.terminate(done, bc::Term::ret());
+      auto baseline = m;
+      baseline.optimise(bc::opt::kModule);
+      m.optimise(bc::opt::kModule | kOptRelMask);
+      REQUIRE(baseline.write().has_value());
+      CHECK(m.write() == baseline.write());
+    }
+  }
+}
+
 TEST(opt_relmask_signed_unsigned_coupling_and_vrp) {
   namespace bc = em::bitcode;
   bc::Module m;
@@ -571,7 +597,10 @@ TEST(opt_relmask_signed_unsigned_coupling_and_vrp) {
   m.terminate(out_of_range, bc::Term::br(exit));
   m.terminate(exit, bc::Term::ret());
 
+  auto fuse_only = m;
   (void)bc::opt::take_facts_cmp_folds_for_test();
+  fuse_only.optimise(bc::opt::kModule | em::kOptFuse);
+  CHECK(bc::opt::take_facts_cmp_folds_for_test() == 0);
   m.optimise(bc::opt::kModule | kOptRelMask);
   CHECK(bc::opt::take_facts_cmp_folds_for_test() == 5);
   CHECK(m.write().has_value());

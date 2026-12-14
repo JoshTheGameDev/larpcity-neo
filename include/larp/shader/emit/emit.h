@@ -226,6 +226,8 @@ inline constexpr u32 kOptDead = 1, kOptFold = 2, kOptReuse = 4, kOptFacts = 8, k
                      kOptFixed = 64;
 // LARP_SHADER_OPT=fuse opts into repeated-branch fusion alongside the normal passes.
 inline constexpr u32 kOptFuse = 128;
+// Keep the environment-controlled range analysis independent of fusion.
+inline constexpr u32 kOptRelMask = 1u << 30;
 // LARP_SHADER_OPT=guards also shares predicates across nested selections.
 inline constexpr u32 kOptGuards = 256;
 // LARP_SHADER_OPT=sift searches smaller decision diagrams for large pixel masks.

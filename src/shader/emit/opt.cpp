@@ -75,9 +75,8 @@ static_assert(opt::kDead == kOptDead && opt::kFold == kOptFold && opt::kReuse ==
               opt::kFirst == kOptFirst && opt::kAll == kOptAll);
 
 namespace opt {
-// Pass bit past kAll (127) enabling the Order-Theory RelMask (F4 x S3 x U3)
-// product lattice and IntRange/FloatRange value-range narrowing in kFacts.
-inline constexpr u32 kRelMask = 128;
+inline constexpr u32 kRelMask = kOptRelMask;
+static_assert((kRelMask & (kAll | kOptFuse)) == 0);
 
 void set_extra_passes_for_test(u32 extra) noexcept;
 [[nodiscard]] u64 take_facts_cmp_folds_for_test() noexcept;
@@ -1528,7 +1527,12 @@ struct Optimiser {
     if (v.kind != V::Const) return std::nullopt;
     const auto& [ty, c] = at(m.consts_, v.index);
     if (c.kind != Const::Float || at(m.types_, ty.id).kind != TypeDef::Float) return std::nullopt;
-    return static_cast<u32>(static_cast<u64>(c.value));
+    // The host and shader may disagree on whether a subnormal compares
+    // equal to zero. Never use it as an ordered bound or query constant.
+    const u32 bits = static_cast<u32>(static_cast<u64>(c.value));
+    const u32 magnitude = bits & 0x7fff'ffffu;
+    if (magnitude && magnitude < 0x0080'0000u) return std::nullopt;
+    return bits;
   }
 
   [[nodiscard]] std::optional<bool> bit_value_of(V v, const Facts& facts) const {

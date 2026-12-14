@@ -497,6 +497,7 @@ void Lower::valu_op(const ir::Inst& inst, std::optional<V> guard) {
   }
   if (name == "v_cvt_i32_f32" || name == "v_cvt_u32_f32" || name == "v_cvt_flr_i32_f32" ||
       name == "v_cvt_rpi_i32_f32") {
+    trace::record_rule(trace::RuleId::LowerValuFloat);
     V a = f(0);
     if (name == "v_cvt_rpi_i32_f32") {
       const V h = s_.m.f32_const(std::bit_cast<u32>(0.5f));

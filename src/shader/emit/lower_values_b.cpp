@@ -166,6 +166,7 @@ void Lower::write_f(const ir::Inst& inst, V f, std::optional<V> guard) {
 }
 
 void Lower::write_i(const ir::Inst& inst, V x, std::optional<V> guard) {
+  trace::record_rule(trace::RuleId::LowerValuInt);
   const auto* v = std::get_if<gfx10::Valu>(&inst.fields);
   if (v == nullptr) panic("unreachable");
   if (v->clamp || v->omod != 0) fail("integer output modifiers");

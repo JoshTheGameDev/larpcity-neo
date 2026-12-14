@@ -138,7 +138,8 @@ inline constexpr usize kKeyed = 32 + 1 + 1 + 32;
 // Verifying-trace converters (`VTR1` payload).
 inline constexpr std::string_view kTraceConverter = "shader.trace.dxil";
 inline constexpr std::string_view kTraceQuadConverter = "shader-quad-mask.trace.dxil";
-inline constexpr u32 kTraceVersion = 1;
+// Earlier traces omitted integer writes and lacked a header digest.
+inline constexpr u32 kTraceVersion = 2;
 
 namespace detail {
 // Little-endian words and length-prefixed lists (`VSH1`).

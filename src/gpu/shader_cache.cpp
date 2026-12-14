@@ -453,7 +453,7 @@ bool parse_trace_cache_switch(std::optional<std::string_view> value) noexcept { 
 std::vector<u8> encode_vtr1(std::span<const shader::trace::RulePair> pairs, const std::array<u8, 32>& rules_for_digest,
                             const std::array<u8, 32>& host_shader_id, std::span<const u8> vsh1_bytes) {
   std::vector<u8> out;
-  out.reserve(4 + 2 + pairs.size() * 4 + 32 + 32 + vsh1_bytes.size());
+  out.reserve(4 + 2 + pairs.size() * 4 + 32 + 32 + 32 + vsh1_bytes.size());
   out.insert(out.end(), kTraceMagic.begin(), kTraceMagic.end());
   half_word(out, static_cast<u16>(pairs.size()));
   for (const auto& p : pairs) {
@@ -462,6 +462,9 @@ std::vector<u8> encode_vtr1(std::span<const shader::trace::RulePair> pairs, cons
   }
   out.insert(out.end(), rules_for_digest.begin(), rules_for_digest.end());
   out.insert(out.end(), host_shader_id.begin(), host_shader_id.end());
+  // A valid but incorrect rule ID can otherwise suppress later invalidation.
+  const auto header = blake3_256(out);
+  out.insert(out.end(), header.begin(), header.end());
   out.insert(out.end(), vsh1_bytes.begin(), vsh1_bytes.end());
   return out;
 }
@@ -483,6 +486,10 @@ std::optional<Vtr1View> decode_vtr1(std::span<const u8> bytes) noexcept {
   }
   const auto rules_span = r.take(32);
   const auto id_span = r.take(32);
+  if (!r.ok) return std::nullopt;
+  const auto header = blake3_256(bytes.first(bytes.size() - r.rest.size()));
+  const auto stored_header = r.take(header.size());
+  if (!r.ok || !std::ranges::equal(header, stored_header)) return std::nullopt;
   if (!r.ok || r.rest.size() < 4) return std::nullopt;
   std::memcpy(view.rules_for_digest.data(), rules_span.data(), 32);
   std::memcpy(view.host_shader_id.data(), id_span.data(), 32);

@@ -348,14 +348,16 @@ std::array<u8, 32> switch_on_detail::variant_environment_digest() {
   struct VariantTarget {
     TargetInputs target;
     u32 table_cbvs;
+    bool direct_words;
     bool operator==(const VariantTarget&) const = default;
   };
-  const VariantTarget key{current_target_inputs(options), em::table_cbv_limit()};
+  const VariantTarget key{current_target_inputs(options), em::table_cbv_limit(), options.direct_words};
   const auto build = [&] {
     Blake3 hash;
     hash_target_and_switch_inputs(hash, key.target, options, em::loop_limit(), /*log_settings=*/false);
     hash.pod(static_cast<u8>(em::loop_report()));
     hash.pod(key.table_cbvs);
+    hash.pod(static_cast<u8>(key.direct_words));
     hash.pod(em::corner_index_mask());
     return hash.finish256();
   };

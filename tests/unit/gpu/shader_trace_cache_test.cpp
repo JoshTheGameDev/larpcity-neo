@@ -416,6 +416,20 @@ TEST(shader_trace_cache_legacy_vsh1_parity_and_switch_adherence) {
 
 // (c) Selective invalidation: bumping `LowerBvhRayQuery` invalidates ONLY shaders whose trace
 // recorded `LowerBvhRayQuery`, yielding 100% cache hits (`0` re-translations) on pure ALU/pixel shaders.
+TEST(shader_trace_cache_checks_rule_header) {
+  const std::array<tr::RulePair, 1> pairs{{{1, 1}}};
+  const std::array<u8, 32> rules{};
+  const auto data = sc::detail::encode(gpu::HostShader{});
+  const auto original = sc::detail::encode_vtr1(pairs, rules, blake3_256(data), data);
+  REQUIRE(sc::detail::decode_vtr1(original).has_value());
+  auto changed = original;
+  changed.at(6) = 2;  // Also a valid single rule ID.
+  CHECK(!sc::detail::decode_vtr1(changed).has_value());
+  changed = original;
+  changed.at(10) ^= 1;  // rules_for digest
+  CHECK(!sc::detail::decode_vtr1(changed).has_value());
+}
+
 TEST(shader_trace_cache_selective_invalidation_bvh_vs_alu) {
   TraceTestGuard guard;
   set_trace_env("LARP_NEO_TRACE_CACHE=1");
@@ -898,6 +912,17 @@ gpu::HostShader emit_target_sensitive_shader() {
 }
 
 }  // namespace
+
+TEST(shader_trace_cache_direct_words_retry_key) {
+  const auto regular = em::translation_options();
+  const auto initial = gpu::switch_on_detail::variant_environment_digest();
+  const auto retry = em::with_table_cbv_limit(0, [] {
+    CHECK(!em::translation_options().direct_words);
+    return gpu::switch_on_detail::variant_environment_digest();
+  });
+  if (regular.direct_words) CHECK(initial != retry);
+  CHECK(initial == gpu::switch_on_detail::variant_environment_digest());
+}
 
 // Warm-cache verification across individual target-specific inputs shared between
 // `build_digest()` and `variant_environment_digest()`: vendor, wave profile, Intel forms,

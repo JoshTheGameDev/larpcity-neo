@@ -12,6 +12,7 @@
 #include "larp/shader/emit/lower.h"
 #include "larp/shader/emit/shader.h"
 #include "larp/shader/emit/validator.h"
+#include "larp/shader/rule_trace.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -76,6 +77,20 @@ std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 t
   }
 #endif
   return out->dxil;
+}
+
+TEST(trace_valu_integer_writes) {
+  using sh::trace::RuleId;
+  const auto recorded = [](u64 bits, RuleId rule) { return (bits & (u64{1} << static_cast<u16>(rule))) != 0; };
+  // v_mov_b32, v_ffbh_u32 and v_cvt_i32_f32. Each reads v0 and writes v2.
+  for (u32 inst : {0x7e04'0300u, 0x7e04'7300u, 0x7e04'1100u}) {
+    sh::trace::TraceScope trace;
+    const auto dxil = translate({inst}, {});
+    REQUIRE(!dxil.empty());
+    const auto bits = trace.fired_mask();
+    CHECK(recorded(bits, RuleId::LowerValuInt));
+    if (inst == 0x7e04'1100u) CHECK(recorded(bits, RuleId::LowerValuFloat));
+  }
 }
 
 // Compare the relevant instructions as well as the complete container hashes.

@@ -548,6 +548,61 @@ TEST(opt_relmask_subnormals_do_not_narrow_against_zero) {
   }
 }
 
+TEST(opt_relmask_guarded_reads_require_contradictory_bounds) {
+  namespace bc = em::bitcode;
+  const auto verify = [](bc::Module& m, usize taken, usize done, bc::V output, bc::V test, bool impossible) {
+    const auto finish = [&](bc::Module& mod, bc::V value) {
+      mod.call(taken, output, {mod.cast(taken, bc::Cast::ZExt, value, mod.int_ty(32))});
+      mod.terminate(taken, bc::Term::br(done));
+      mod.terminate(done, bc::Term::ret());
+    };
+    // Intern the same literal in both modules before comparing serialized bytecode.
+    const auto zero = m.bool_const(false);
+    auto expected = m;
+    finish(expected, impossible ? zero : test);
+    expected.optimise(bc::opt::kModule);
+    finish(m, test);
+    (void)bc::opt::take_facts_cmp_folds_for_test();
+    m.optimise(bc::opt::kModule | kOptRelMask);
+    CHECK(bc::opt::take_facts_cmp_folds_for_test() == (impossible ? 1u : 0u));
+    REQUIRE(expected.write().has_value());
+    CHECK(m.write() == expected.write());
+  };
+  // In the false branch of select(0 > x, flag, true), x must be negative.
+  // The true branch gives no such guarantee. Non-strict bounds can meet at either zero.
+  for (const bool strict : {false, true}) {
+    for (const bool on_false : {false, true}) {
+      bc::Module m;
+      const auto word = m.int_ty(32), fp = m.float_ty(), empty = m.void_ty();
+      m.function("main", m.func_ty(empty, {}), std::nullopt, true);
+      const auto input = m.function("input", m.func_ty(fp, {}), bc::Attr::NoUnwind, false);
+      const auto flag = m.function("flag", m.func_ty(m.int_ty(1), {}), bc::Attr::NoUnwind, false);
+      const auto output = m.function("output", m.func_ty(empty, {word}), bc::Attr::NoUnwind, false);
+      const auto start = m.new_block(), taken = m.new_block(), done = m.new_block();
+      const auto x = m.call(start, input, {}), bit = m.call(start, flag, {});
+      const auto sign = m.cmp(start, strict ? bc::pred::kOgt : bc::pred::kOge, m.f32_const(0), x);
+      const auto guard = m.select(start, sign, bit, m.bool_const(true));
+      m.terminate(start, bc::Term::cond_br(guard, on_false ? done : taken, on_false ? taken : done));
+      const auto test = m.cmp(taken, bc::pred::kOle, m.f32_const(0x80000000u), x);
+      verify(m, taken, done, output, test, strict && on_false);
+    }
+  }
+  // Only the false edge of x != 0 makes x == 2 impossible.
+  for (const bool on_false : {false, true}) {
+    bc::Module m;
+    const auto word = m.int_ty(32), empty = m.void_ty();
+    m.function("main", m.func_ty(empty, {}), std::nullopt, true);
+    const auto input = m.function("input", m.func_ty(word, {}), bc::Attr::NoUnwind, false);
+    const auto output = m.function("output", m.func_ty(empty, {word}), bc::Attr::NoUnwind, false);
+    const auto start = m.new_block(), taken = m.new_block(), done = m.new_block();
+    const auto x = m.call(start, input, {});
+    const auto guard = m.cmp(start, bc::pred::kNe, m.i32_const(0), x);
+    m.terminate(start, bc::Term::cond_br(guard, on_false ? done : taken, on_false ? taken : done));
+    const auto test = m.cmp(taken, bc::pred::kEq, m.i32_const(2), x);
+    verify(m, taken, done, output, test, on_false);
+  }
+}
+
 TEST(opt_relmask_signed_unsigned_coupling_and_vrp) {
   namespace bc = em::bitcode;
   bc::Module m;

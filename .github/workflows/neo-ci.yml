@@ -19,7 +19,7 @@ concurrency:
 jobs:
   python:
     name: Python tools
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +37,7 @@ jobs:
 
   windows:
     name: Windows x64 (${{ matrix.profile }})
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -58,10 +58,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          # Match the MSVC 14.44 toolset used for both native profiles.
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'MSVC x64 tools are required' }
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44'
 
           # Require DXC so CMake registers both shader probes even on a CPU-only runner.
           $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\dxc.exe" |
@@ -75,9 +76,10 @@ jobs:
           cmake -S . -B build -G Ninja @options
           cmake --build build --parallel 4 --target all mesh_pack pipeline_index larp_bench larp_hle_bench
       - name: Run CTest including launcher and shader tests
+        id: ctest
         run: ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 -j 1 --output-junit results.xml
       - name: Report CTest totals and skipped probes
-        if: always() && hashFiles('build/results.xml') != ''
+        if: "!cancelled() && steps.ctest.outcome != 'skipped'"
         shell: pwsh
         run: |
           [xml]$report = Get-Content build/results.xml -Raw
@@ -85,9 +87,19 @@ jobs:
           "### ${{ matrix.profile }} CTest" >> $env:GITHUB_STEP_SUMMARY
           "$($suite.tests) tests, $($suite.failures) failed, $($suite.skipped) skipped" >> $env:GITHUB_STEP_SUMMARY
           foreach ($test in $suite.testcase) {
-            if ($test.status -ne 'run') { "$($test.name) - $($test.status)" >> $env:GITHUB_STEP_SUMMARY }
+            if ($test.status -eq 'notrun') { "- Skipped $($test.name)" >> $env:GITHUB_STEP_SUMMARY }
+            if ($null -eq $test.failure) { continue }
+            "- Failed $($test.name)" >> $env:GITHUB_STEP_SUMMARY
+            if ($test.name -match '^refdiff_([a-z0-9_]+)$') {
+              $gold = "tests/unit/$($Matches[1])_golden.txt"
+              $out = "build/$($Matches[1])_out.txt"
+              if ((Test-Path $gold) -and (Test-Path $out)) {
+                git diff --no-index --ignore-cr-at-eol -U0 -- $gold $out | Select-Object -First 14
+              }
+            }
           }
       - name: Check unit test order independence
+        if: "!cancelled() && steps.ctest.outcome != 'skipped'"
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

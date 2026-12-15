@@ -24,10 +24,12 @@
 #include <bit>
 #include <cstring>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -39,6 +41,7 @@
 
 struct ID3D12Device;
 struct ID3D12DescriptorHeap;
+struct ID3D12GraphicsCommandList;
 struct ID3D12Resource;
 struct D3D12_SHADER_RESOURCE_VIEW_DESC;
 struct D3D12_UNORDERED_ACCESS_VIEW_DESC;
@@ -528,6 +531,8 @@ class Stripes {
 inline constexpr u8 kNullKindOther = 0, kNullKindCbv = 1, kNullKindBufSrv = 2, kNullKindBufUav = 3,
                     kNullKindDefaultSrv = 4, kNullKindBufUavRaw = 5, kNullKindBufUavFloat = 6;
 [[nodiscard]] u8 null_kind_for(const View& view);
+// Full null kind classification including texture SRV/UAV dimensions (for GPU CopyDescriptors).
+[[nodiscard]] u8 null_kind_for_view(const View& view);
 // The null kind of a null unordered buffer view: a raw one, a typed one of
 // float channels and a typed one of unsigned channels are different nulls.
 [[nodiscard]] u8 null_kind_buf_uav(const View& view);
@@ -709,10 +714,18 @@ class HostHeap {
     return mirror_by(index, handle, for_draw ? By::Draw : By::Write);
   }
 
+  // The dynamic slots' GPU-timeline null-copy queue (descriptor_host_win.cpp).
+  struct GpuCopyQueue;
+  void return_dynamic_offsets(const u32* offsets, usize count) const;
+
  private:
   struct Slot;
   HostHeap() = default;
   void fill_null(i32 kind, u32 total) const;
+  void fill_null_prototypes() const;
+  friend u32 flush_gpu_descriptor_copies(ID3D12GraphicsCommandList* prelude_list, const HostHeap& heap);
+  friend bool enqueue_gpu_null_batch(ID3D12DescriptorHeap* heap, std::span<const std::pair<u32, u8>> slot_kinds,
+                                     std::function<void()> on_done);
   void unmake(u32 index) const;
   void remember_dynamic(u32 index, u8 kind) const noexcept;
   [[nodiscard]] std::mutex& made_lock(u32 index) const noexcept;
@@ -785,6 +798,7 @@ class HostHeap {
   std::shared_ptr<Shifts> shifts_;
   // Title slots holding buffer views, and of those and of the slots that
   // left the set the ones written since buffer_changes last took them.
+  std::shared_ptr<GpuCopyQueue> gpu_queue_;
   mutable std::mutex buffers_mu_;
   mutable std::set<u32> buffers_;
   // A bit per slot, set while the slot is in `buffers_`, read with no lock:
@@ -793,6 +807,22 @@ class HostHeap {
   mutable std::mutex changed_mu_;
   mutable std::unordered_set<u32> changed_;
 };
+
+// Queued GPU-timeline descriptor copy (prototype null -> retired slot).
+struct PendingDescriptorCopy {
+  u32 src_slot = 0;
+  u32 dst_slot = 0;
+  u32 count = 1;
+};
+
+// Records queued shader-visible descriptor copies + D3D12_BARRIER_TYPE_DESCRIPTOR_HEAP
+// onto `prelude_list` before draw lists execute. Returns number of ranges recorded.
+[[nodiscard]] u32 flush_gpu_descriptor_copies(ID3D12GraphicsCommandList* prelude_list, const HostHeap& heap);
+[[nodiscard]] bool has_pending_gpu_descriptor_copies() noexcept;
+[[nodiscard]] u32 flush_all_gpu_descriptor_copies(ID3D12GraphicsCommandList* prelude_list);
+[[nodiscard]] bool has_gpu_null_prototype(u8 kind) noexcept;
+[[nodiscard]] bool enqueue_gpu_null_batch(ID3D12DescriptorHeap* heap, std::span<const std::pair<u32, u8>> slot_kinds,
+                                          std::function<void()> on_done);
 
 // HostSide over HostHeap: what descriptor.h's heaps reach their host heap by.
 [[nodiscard]] HostSide side() noexcept;

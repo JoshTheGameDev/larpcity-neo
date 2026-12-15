@@ -12,10 +12,13 @@
 #include <shared_mutex>
 #include <span>
 #include <string>
+#include <unordered_set>
 
 #include "larp/core/containers/flat_map.h"
 #include "larp/core/log.h"
 #include "larp/gpu/frame.h"
+#include "larp/gpu/host_device.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/resource.h"
 
 namespace larp::gpu::descriptor::stage {
@@ -193,15 +196,64 @@ class Ended {
     g_sets[2].fetch_add(1, std::memory_order_relaxed);
     g_sets[3].fetch_add(inner.slots.size(), std::memory_order_relaxed);
     if (Heap* const h = heap(); h != nullptr && !inner.slots.empty()) {
-      for (const std::shared_ptr<Framed>& f : inner.framed) {
-        // As ~KeptView. (These views are of placed memory, described in the
-        // view itself: no title object is asked.)
-        host::null_for(f->view, cpu(*h, f->slot));
-        host::write_shift(h->shifts.get(), f->index, 0);
-        h->framed[f->slot].store(nullptr, std::memory_order_relaxed);
+      const bool gpu_clear = perf_flags::opt_gpu_copy_descriptors() &&
+                             gpu::host::cached_agility_caps().gpu_copy_descriptors;
+      if (gpu_clear) {
+        std::vector<std::pair<u32, u8>> gpu_pairs;
+        std::vector<u32> gpu_slots;
+        std::vector<u32> cpu_slots;
+        std::vector<const Framed*> gpu_framed;
+        std::unordered_set<u32> gpu_slot_set;
+        gpu_pairs.reserve(inner.framed.size());
+        gpu_slots.reserve(inner.slots.size());
+        cpu_slots.reserve(inner.slots.size());
+        gpu_framed.reserve(inner.framed.size());
+        gpu_slot_set.reserve(inner.framed.size());
+        for (const std::shared_ptr<Framed>& f : inner.framed) {
+          host::write_shift(h->shifts.get(), f->index, 0);
+          h->framed[f->slot].store(nullptr, std::memory_order_relaxed);
+          const u8 kind = host::null_kind_for_view(f->view);
+          if (host::has_gpu_null_prototype(kind)) {
+            gpu_pairs.emplace_back(f->index, kind);
+            gpu_framed.push_back(f.get());
+            gpu_slot_set.insert(f->slot);
+          } else {
+            host::null_for(f->view, cpu(*h, f->slot));
+          }
+        }
+        for (const u32 slot : inner.slots) {
+          if (gpu_slot_set.contains(slot))
+            gpu_slots.push_back(slot);
+          else
+            cpu_slots.push_back(slot);
+        }
+        if (!gpu_pairs.empty() &&
+            host::enqueue_gpu_null_batch(h->heap, gpu_pairs, [expected = h, slots = std::move(gpu_slots)]() mutable {
+              if (Heap* const cur = heap(); cur == expected && cur != nullptr) {
+                const std::lock_guard lock(cur->free_mu);
+                cur->free.insert(cur->free.end(), slots.begin(), slots.end());
+              }
+            })) {
+          if (!cpu_slots.empty()) {
+            const std::lock_guard lock(h->free_mu);
+            h->free.insert(h->free.end(), cpu_slots.begin(), cpu_slots.end());
+          }
+        } else {
+          for (const Framed* f : gpu_framed) host::null_for(f->view, cpu(*h, f->slot));
+          const std::lock_guard lock(h->free_mu);
+          h->free.insert(h->free.end(), inner.slots.begin(), inner.slots.end());
+        }
+      } else {
+        for (const std::shared_ptr<Framed>& f : inner.framed) {
+          // As ~KeptView. (These views are of placed memory, described in the
+          // view itself: no title object is asked.)
+          host::null_for(f->view, cpu(*h, f->slot));
+          host::write_shift(h->shifts.get(), f->index, 0);
+          h->framed[f->slot].store(nullptr, std::memory_order_relaxed);
+        }
+        const std::lock_guard lock(h->free_mu);
+        h->free.insert(h->free.end(), inner.slots.begin(), inner.slots.end());
       }
-      const std::lock_guard lock(h->free_mu);
-      h->free.insert(h->free.end(), inner.slots.begin(), inner.slots.end());
     }
     inner.framed.clear();
     // A running submission may still read them.

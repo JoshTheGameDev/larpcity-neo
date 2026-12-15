@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 #include "larp/gpu/allocators.h"
@@ -90,6 +91,140 @@ std::optional<Small> readback_up(Host& host, std::span<const shadow::OwnedSend> 
   return out;
 }
 
+using Local = std::array<u64, 2 * kCopyClasses>;
+
+template <class InfoFn>
+void emit_copy_run(ID3D12GraphicsCommandList* list, copy_stream::Runs& runs, usize k, std::span<const CopyRef> copies,
+                   const InfoFn& info, bool opt, Local& local) {
+  const auto async_fn = c().copy_regions_async;
+  if (async_fn == nullptr) {
+    runs.emit(k, info, opt, [&](usize i, u64 len) {
+      const CopyRef& x = copies[i];
+      // The list is open and the caller keeps both buffers alive; emission joins only contiguous ranges in the
+      // same pair of buffers.
+      c().copy_region(list, x.to, x.at, x.from, x.offset, len);
+      local[2 * static_cast<usize>(x.class_)] += 1;
+      local[2 * static_cast<usize>(x.class_) + 1] += len;
+    });
+    return;
+  }
+  thread_local std::vector<BufferCopyRegion> batch;
+  batch.clear();
+  bool safe_batch = true;
+  ID3D12Resource* first_dst = nullptr;
+  bool multi_dst = false;
+  runs.emit(k, info, opt, [&](usize i, u64 len) {
+    const CopyRef& x = copies[i];
+    if (x.to == x.from) safe_batch = false;
+    if (first_dst == nullptr) {
+      first_dst = x.to;
+    } else if (x.to != first_dst) {
+      multi_dst = true;
+    }
+    batch.push_back(BufferCopyRegion{x.to, x.at, x.from, x.offset, len});
+    local[2 * static_cast<usize>(x.class_)] += 1;
+    local[2 * static_cast<usize>(x.class_) + 1] += len;
+  });
+  if (safe_batch && batch.size() > 1 && multi_dst) {
+    thread_local std::unordered_set<ID3D12Resource*> dst_set;
+    dst_set.clear();
+    dst_set.reserve(batch.size());
+    for (const BufferCopyRegion& e : batch) dst_set.insert(e.dst);
+    for (const BufferCopyRegion& e : batch) {
+      if (dst_set.contains(e.src)) {
+        safe_batch = false;
+        break;
+      }
+    }
+  }
+  if (safe_batch && batch.size() > 1 && async_fn(list, batch)) return;
+  for (const BufferCopyRegion& e : batch) c().copy_region(list, e.dst, e.dst_offset, e.src, e.src_offset, e.bytes);
+}
+
+#ifdef _WIN32
+void copy_send_refs_with_list(Host& host, u64 number, std::span<const CopyRef> copies, std::optional<Small> first_list);
+
+bool record_copy_and_scatter(Host& host, u64 number, std::span<const CopyRef> native_copies,
+                             std::span<const CopyRef> heap_copies) {
+  const usize min_count = scatter::min_copies();
+  if (native_copies.empty() || heap_copies.size() < min_count || heap_copies.size() > 65535) return false;
+  ID3D12Resource* const heap_dst = heap_copies.front().to;
+  if (!heap_dst) return false;
+  for (const CopyRef& x : native_copies) {
+    if (x.to == heap_dst) return false;
+  }
+  for (const CopyRef& h : heap_copies) {
+    if (h.class_ != CopyClass::Heap || h.to != heap_dst || !h.from || h.from == heap_dst ||
+        !scatter::fits(h.offset, h.at, h.len)) {
+      return false;
+    }
+  }
+  auto make_info = [](std::span<const CopyRef> src) {
+    return [src](usize i) {
+      const CopyRef& x = src[i];
+      return copy_stream::Info{reinterpret_cast<usize>(x.to), reinterpret_cast<usize>(x.from), x.at, x.offset, x.len,
+                               static_cast<usize>(x.class_)};
+    };
+  };
+  auto prepare_runs = [&](std::span<const CopyRef> src) {
+    return copy_stream::prepare(src.size(), make_info(src), [src] {
+      return copy_runs_core(src.size(), [src](usize i) {
+        return std::tuple{reinterpret_cast<usize>(src[i].to), src[i].at, src[i].len};
+      });
+    });
+  };
+  copy_stream::Runs native_runs = prepare_runs(native_copies);
+  copy_stream::Runs heap_runs = prepare_runs(heap_copies);
+  const usize native_count = native_runs.len();
+  const bool opt = c().opt_copy_batch();
+  if (native_count == 0 || heap_runs.len() == 0 || (native_count > 1 && !opt)) return false;
+  std::optional<Small> got = copy_list(host);
+  if (!got) {
+    c().fail("no list for the copy queue");
+    return true;
+  }
+  ID3D12GraphicsCommandList7* barrier_list = nullptr;
+  if (native_count > 1) {
+    if (auto list7 = l().cast7(got->list.get())) barrier_list = *list7;
+  }
+  Local local{};
+  u64 heap_records = 0;
+  u64 heap_bytes = 0;
+  if ((native_count <= 1 || barrier_list != nullptr) &&
+      scatter_heap(host.device, *got, heap_copies, heap_runs, heap_records, heap_bytes)) {
+    local[0] = heap_records;
+    local[1] = heap_bytes;
+    const auto native_info = make_info(native_copies);
+    auto sent = submitzones::host([&]() -> std::expected<void, WinError> {
+      for (usize r = 0; r < native_count; ++r) {
+        if (r > 0) c().copy_barrier(barrier_list);
+        emit_copy_run(got->list.get(), native_runs, r, native_copies, native_info, opt, local);
+      }
+      return close_and_execute(host.copy_queue, got->list.get());
+    });
+    if (barrier_list != nullptr) l().release(barrier_list);
+    if (!sent) {
+      c().fail(std::format("scatter submission failed ({})", error_text(sent.error())));
+      return true;
+    }
+    ListPools& p = list_pools();
+    p.scatter_records.fetch_add(heap_records, RX);
+    p.scatter_lists.fetch_add(1, RX);
+    keep_copy(number, std::move(*got));
+    for (usize idx = 0; idx < local.size(); ++idx) {
+      if (local[idx] != 0) p.copy_counts[idx].fetch_add(local[idx], RX);
+    }
+    p.copy_counts[kCopyListCount].fetch_add(1, RX);
+    p.copies_unsignalled.store(true, RX);
+    return true;
+  }
+  if (barrier_list != nullptr) l().release(barrier_list);
+  copy_send_refs_with_list(host, number, native_copies, std::move(got));
+  copy_send_refs(host, number, heap_copies);
+  return true;
+}
+#endif
+
 }  // namespace
 
 const SendCalls& send_calls() noexcept { return g_calls; }
@@ -122,7 +257,15 @@ void set_send_calls(const SendCalls& calls) noexcept {
   fill(g_calls.release_sent, real.release_sent);
   fill(g_calls.uav_barrier, real.uav_barrier);
   fill(g_calls.copy_region, real.copy_region);
+  if (calls.copy_regions_async == nullptr && calls.copy_region == nullptr) {
+    g_calls.copy_regions_async = real.copy_regions_async;
+  }
   fill(g_calls.copy_barrier, real.copy_barrier);
+  if (calls.copy_barrier == nullptr) {
+    fill(g_calls.copy_barrier_fence, real.copy_barrier_fence);
+    fill(g_calls.signal_copy_barrier, real.signal_copy_barrier);
+    fill(g_calls.wait_copy_barrier, real.wait_copy_barrier);
+  }
   fill(g_calls.execute, real.execute);
   fill(g_calls.signal, real.signal);
   fill(g_calls.wait, real.wait);
@@ -164,12 +307,21 @@ void small_and_heap_send(Host& host, u64 number) {
         copies.push_back(CopyRef{CopyClass::Heap, heap->second.get(), q.buffer.get(), q.offset, q.at, q.len});
       }
     }
-    // Keep the fed heap in its own submission for implicit buffer state decay.
-    // Other classes use the original copies and cannot target the fed heap.
-    if (scatter::enabled() && heap && heap->first.size() >= 64 && total > heap->first.size()) {
+    // Keep the fed heap in its own scatter dispatch; on compute copy queues, combine
+    // disjoint native copies + scatter into one command list when possible.
+    if (scatter::enabled() && heap && heap->first.size() >= scatter::min_copies() && total > heap->first.size()) {
       const auto span = std::span<const CopyRef>(copies);
-      copy_send_refs(host, number, span.first(total - heap->first.size()));
-      copy_send_refs(host, number, span.last(heap->first.size()));
+      const auto native_span = span.first(total - heap->first.size());
+      const auto heap_span = span.last(heap->first.size());
+#ifdef _WIN32
+      if (!record_copy_and_scatter(host, number, native_span, heap_span)) {
+        copy_send_refs(host, number, native_span);
+        copy_send_refs(host, number, heap_span);
+      }
+#else
+      copy_send_refs(host, number, native_span);
+      copy_send_refs(host, number, heap_span);
+#endif
     } else {
       copy_send_refs(host, number, copies);
     }
@@ -316,11 +468,38 @@ void copy_send(Host& host, u64 number, std::span<const CopyUp> copies) {
   copy_send_refs(host, number, copies);
 }
 
-static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, std::span<const CopyRef> tail);
+static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, std::span<const CopyRef> tail,
+                       std::optional<Small> first_list = std::nullopt);
+
+namespace {
+#ifdef _WIN32
+void copy_send_refs_with_list(Host& host, u64 number, std::span<const CopyRef> copies, std::optional<Small> first_list) {
+  if (copies.empty()) return;
+  const usize min_count = scatter::min_copies();
+  if (scatter::enabled() && copies.size() > min_count && copies.size() <= 65535 &&
+      copies.front().class_ == CopyClass::Heap) {
+    std::vector<CopyRef> gpu, native;
+    if (scatter::split(copies, gpu, native) && std::ranges::all_of(copies, [&](const CopyRef& x) {
+          return x.class_ == CopyClass::Heap && x.to == copies.front().to && x.from != x.to;
+        })) {
+      if (scatter::independent_tail<CopyRef>(native)) {
+        copy_batch(host, number, gpu, native, std::move(first_list));
+      } else {
+        copy_batch(host, number, gpu, {}, std::move(first_list));
+        copy_batch(host, number, native, {});
+      }
+      return;
+    }
+  }
+  copy_batch(host, number, copies, {}, std::move(first_list));
+}
+#endif
+}  // namespace
 
 void copy_send_refs(Host& host, u64 number, std::span<const CopyRef> copies) {
   if (copies.empty()) return;
-  if (scatter::enabled() && copies.size() > 64 && copies.size() <= 65535 &&
+  const usize min_count = scatter::min_copies();
+  if (scatter::enabled() && copies.size() > min_count && copies.size() <= 65535 &&
       copies.front().class_ == CopyClass::Heap) {
     std::vector<CopyRef> gpu, native;
     if (scatter::split(copies, gpu, native) && std::ranges::all_of(copies, [&](const CopyRef& x) {
@@ -338,7 +517,8 @@ void copy_send_refs(Host& host, u64 number, std::span<const CopyRef> copies) {
   copy_batch(host, number, copies, {});
 }
 
-static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, std::span<const CopyRef> tail) {
+static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, std::span<const CopyRef> tail,
+                       std::optional<Small> first_list) {
   const bool opt = c().opt_copy_batch();
   auto info = [copies](usize i) {
     const CopyRef& x = copies[i];
@@ -353,16 +533,8 @@ static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, 
     });
   };
   copy_stream::Runs runs;
-  using Local = std::array<u64, 2 * kCopyClasses>;
   auto emit_run = [&](ID3D12GraphicsCommandList* list, usize k, Local& local) {
-    runs.emit(k, info, opt, [&](usize i, u64 len) {
-      const CopyRef& x = copies[i];
-      // The list is open and the caller keeps both buffers alive; emission joins only contiguous ranges in the
-      // same pair of buffers.
-      c().copy_region(list, x.to, x.at, x.from, x.offset, len);
-      local[2 * static_cast<usize>(x.class_)] += 1;
-      local[2 * static_cast<usize>(x.class_) + 1] += len;
-    });
+    emit_copy_run(list, runs, k, copies, info, opt, local);
   };
   ListPools& p = list_pools();
   auto counted = [&p](const Local& local) {
@@ -372,10 +544,10 @@ static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, 
     p.copy_counts[kCopyListCount].fetch_add(1, RX);
     p.copies_unsignalled.store(true, RX);
   };
-  std::optional<Small> first_list;
 #ifdef _WIN32
-  if (scatter::enabled() && copies.size() >= 64 && copies.front().class_ == CopyClass::Heap) {
-    first_list = copy_list(host);
+  const usize min_count = scatter::min_copies();
+  if (scatter::enabled() && copies.size() >= min_count && copies.front().class_ == CopyClass::Heap) {
+    if (!first_list) first_list = copy_list(host);
     Local local{};
     std::vector<CopyRef> flat;
     const bool trimmed = std::ranges::all_of(copies, [](const CopyRef& x) { return x.class_ == CopyClass::Heap; }) &&

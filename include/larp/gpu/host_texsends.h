@@ -38,6 +38,7 @@
 #include "larp/gpu/resource.h"
 #include "larp/gpu/texevents.h"
 
+struct ID3D12CommandList;
 struct ID3D12GraphicsCommandList;
 struct ID3D12Resource;
 
@@ -45,6 +46,13 @@ namespace larp::gpu::host {
 
 using HostedRef = std::shared_ptr<texevents::Hosted>;
 using Footprint = texevents::PlacedFootprint;
+
+struct TextureBufferCopy {
+  ID3D12Resource* dst_texture = nullptr;
+  u32 dst_subresource = 0;
+  ID3D12Resource* src_buffer = nullptr;
+  Footprint src_footprint{};
+};
 
 // What the texture sends reach outside this file, host_lists' and host_sends'. Unset entries: the real ones
 // (host_texsends_win.cpp).
@@ -99,6 +107,8 @@ struct TexSendCalls {
   void (*transitions)(ID3D12GraphicsCommandList* list, std::span<const Transition> barriers) = nullptr;
   void (*copy_from_buffer)(ID3D12GraphicsCommandList* list, ID3D12Resource* texture, u32 sub, ID3D12Resource* buffer,
                            const Footprint& footprint) = nullptr;
+  // Returns true if emitted via ID3D12GraphicsCommandList12::CopyTextureRegions; false falls back to copy_from_buffer.
+  bool (*copy_textures_async)(ID3D12GraphicsCommandList* list, std::span<const TextureBufferCopy> copies) = nullptr;
   void (*copy_texture)(ID3D12GraphicsCommandList* list, ID3D12Resource* to, u32 to_sub, ID3D12Resource* from,
                        u32 from_sub) = nullptr;
   // ---- held until the submission finished: host::retire ----
@@ -133,6 +143,27 @@ void mips_send(Host& host, u64 number);
 void object_send(Host& host, u64 number);
 // Host::card_ready: whether the host has what copies in the card's memory need, made at the first ask (CARD_WORK).
 [[nodiscard]] bool card_ready(Host& host);
+
+// Deferred texture/mip prelude lists collected during late graphics submit() so
+// they execute in a single ExecuteCommandLists batch ahead of title lists.
+struct PendingPreludeLists {
+  std::vector<ID3D12CommandList*> raw;
+  PendingPreludeLists() = default;
+  PendingPreludeLists(const PendingPreludeLists&) = delete;
+  PendingPreludeLists& operator=(const PendingPreludeLists&) = delete;
+  ~PendingPreludeLists();
+};
+
+class ScopedPreludeLists {
+ public:
+  explicit ScopedPreludeLists(PendingPreludeLists* pending) noexcept;
+  ~ScopedPreludeLists();
+  ScopedPreludeLists(const ScopedPreludeLists&) = delete;
+  ScopedPreludeLists& operator=(const ScopedPreludeLists&) = delete;
+
+ private:
+  PendingPreludeLists* prev_ = nullptr;
+};
 
 // Sets shadow's LookupHooks::card_ready to the Host's (host()); every other entry kept. Nothing of the running
 // program calls it yet (host-21's install will).

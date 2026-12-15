@@ -243,3 +243,12 @@ TEST(agility_raw_padding_and_zero_virtual_size_sections_follow_pe_bounds) {
   put32(padded, 0x200 + 0x28, 0x1060);
   CHECK(!ag::exported_sdk_version(padded).has_value());
 }
+
+TEST(agility_preview_722_version_is_accepted) {
+  std::vector<u8> dll = synthetic_pe(0x1000, 0x60);
+  put32(dll, 0x200 + 0x42, 722);
+  CHECK(ag::exported_sdk_version(dll) == 722u);
+  const std::vector<u8> ver = fixed(1, 722);
+  add_second_section(dll, ver);
+  CHECK(ag::agility_version(dll) == 722u);
+}

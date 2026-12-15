@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <tuple>
 
@@ -27,6 +28,90 @@ u32 div_ceil(u32 a, u32 b) noexcept { return a / b + (a % b != 0 ? 1 : 0); }
 
 HostRef make_buffer(u64 size, u32 state, const char* what) {
   return g_calls.buffer != nullptr ? g_calls.buffer(size, state, what) : HostRef{};
+}
+
+constexpr usize kMaxScratchPool = 12;
+
+struct ScratchEntry {
+  HostRef buffer;
+  u64 capacity = 0;
+};
+
+struct ScratchPool {
+  std::mutex lock;
+  std::vector<ScratchEntry> idle;
+  HostRef (*last_buffer_fn)(u64, u32, const char*) = nullptr;
+  u64 generation = 0;
+};
+
+ScratchPool& scratch_pool() noexcept {
+  static ScratchPool* const pool = new ScratchPool;
+  return *pool;
+}
+
+u64 scratch_alloc_size(u64 bytes) noexcept {
+  const u64 min_bytes = std::max<u64>(bytes, 65536ull);
+  const u64 aligned = next_multiple(min_bytes, 256ull);
+  if (aligned > (u64{1} << 62)) return aligned;
+  return std::bit_ceil(aligned);
+}
+
+struct ScratchReturn {
+  HostRef buffer;
+  u64 capacity = 0;
+  u64 gen = 0;
+
+  ~ScratchReturn() {
+    if (!buffer) return;
+    ScratchPool& pool = scratch_pool();
+    const std::scoped_lock held(pool.lock);
+    if (pool.generation != gen) return;
+    pool.idle.push_back(ScratchEntry{std::move(buffer), capacity});
+    if (pool.idle.size() > kMaxScratchPool) {
+      const auto smallest = std::ranges::min_element(
+          pool.idle, [](const ScratchEntry& a, const ScratchEntry& b) { return a.capacity < b.capacity; });
+      if (smallest != pool.idle.end()) {
+        *smallest = std::move(pool.idle.back());
+        pool.idle.pop_back();
+      }
+    }
+  }
+};
+
+std::pair<HostRef, std::shared_ptr<void>> acquire_uav_buffer(u64 bytes, const char* what) {
+  // Allocate in COMMON when pooled so buffers decay cleanly back to COMMON after ExecuteCommandLists
+  // and implicitly promote to UNORDERED_ACCESS on reuse in subsequent lists.
+  if (g_calls.hold_scratch == nullptr) {
+    return {make_buffer(bytes, kStateUnorderedAccess, what), nullptr};
+  }
+  ScratchPool& pool = scratch_pool();
+  ScratchEntry entry;
+  u64 gen = 0;
+  {
+    const std::scoped_lock held(pool.lock);
+    gen = pool.generation;
+    usize best = pool.idle.size();
+    for (usize i = 0; i < pool.idle.size(); ++i) {
+      if (pool.idle[i].capacity >= bytes &&
+          (best == pool.idle.size() || pool.idle[i].capacity < pool.idle[best].capacity)) {
+        best = i;
+      }
+    }
+    if (best < pool.idle.size()) {
+      entry = std::move(pool.idle[best]);
+      pool.idle[best] = std::move(pool.idle.back());
+      pool.idle.pop_back();
+    }
+  }
+  if (!entry.buffer) {
+    const u64 alloc = scratch_alloc_size(bytes);
+    HostRef buf = make_buffer(alloc, kStateCommon, what);
+    if (!buf) return {};
+    entry = ScratchEntry{std::move(buf), alloc};
+  }
+  HostRef ref = entry.buffer;
+  auto token = std::make_shared<ScratchReturn>(std::move(entry.buffer), entry.capacity, gen);
+  return {std::move(ref), std::move(token)};
 }
 u64 gpu_of(const HostRef& b) { return g_calls.gpu != nullptr ? g_calls.gpu(b) : 0; }
 
@@ -126,7 +211,16 @@ struct Placed {
 }  // namespace
 
 const RecordCalls& record_calls() noexcept { return g_calls; }
-void set_record_calls(const RecordCalls& calls) noexcept { g_calls = calls; }
+void set_record_calls(const RecordCalls& calls) noexcept {
+  ScratchPool& pool = scratch_pool();
+  const std::scoped_lock held(pool.lock);
+  if (calls.buffer != pool.last_buffer_fn) {
+    pool.idle.clear();
+    pool.last_buffer_fn = calls.buffer;
+    pool.generation += 1;
+  }
+  g_calls = calls;
+}
 
 std::atomic<u64>& scratch_most() noexcept { return g_scratch_most; }
 std::mutex& arrays_lock() noexcept { return g_arrays_lock; }
@@ -203,7 +297,14 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
   }
   bool passes = false;
   std::vector<HostRef> written;
-  const HostRef out = decoded > 0 ? make_buffer(decoded, kStateUnorderedAccess, "ray tracing decoded inputs") : HostRef{};
+  std::vector<std::shared_ptr<void>> written_tokens;
+  HostRef out;
+  std::shared_ptr<void> out_token;
+  if (decoded > 0) {
+    auto [buf, tok] = acquire_uav_buffer(decoded, "ray tracing decoded inputs");
+    out = std::move(buf);
+    out_token = std::move(tok);
+  }
   if (decoded > 0 && out) {
     const u64 base = gpu_of(out);
     u64 at = 0;
@@ -237,6 +338,7 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
     }
     passes = true;
     written.push_back(out);
+    if (out_token) written_tokens.push_back(std::move(out_token));
   } else if (decoded > 0) {
     // No buffer: the structures with packed indices or quantised positions get none.
     std::vector<Job> kept;
@@ -263,7 +365,7 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
     const std::shared_ptr<Range> array = job.array;
     // No room for its instance array: the top level gets no host structure.
     if (!array) continue;
-    const HostRef inst = make_buffer(u64{job.count} * 64, kStateUnorderedAccess, "ray tracing instances");
+    auto [inst, inst_token] = acquire_uav_buffer(u64{job.count} * 64, "ray tracing instances");
     if (!inst) continue;
     const std::shared_ptr<Live> lv = live();
     const std::vector<u64>& table = lv->table;
@@ -298,6 +400,7 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
     passes = true;
     tables.emplace_back(k, InstanceTable{inst, holds, ranges});
     written.push_back(inst);
+    if (inst_token) written_tokens.push_back(std::move(inst_token));
   }
   if (!written.empty()) {
     std::vector<Barrier> b;
@@ -307,6 +410,11 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
     for (const HostRef& w : written) b.push_back(transition_barrier(w, kStateUnorderedAccess, kStateNonPixelShaderResource));
     list_barriers(l, b);
     for (const HostRef& w : written) keep(l, w);
+    if (g_calls.hold_scratch != nullptr) {
+      for (auto& tok : written_tokens) {
+        if (tok) g_calls.hold_scratch(l, std::move(tok));
+      }
+    }
   }
   // The builds.
   std::vector<BuildEntry> descs;
@@ -510,8 +618,11 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
     }
   }
   HostRef scratch_buffer;
+  std::shared_ptr<void> scratch_token;
   if (scratch_len != 0) {
-    scratch_buffer = make_buffer(scratch_len, kStateUnorderedAccess, "ray tracing scratch");
+    auto [sb, st] = acquire_uav_buffer(scratch_len, "ray tracing scratch");
+    scratch_buffer = std::move(sb);
+    scratch_token = std::move(st);
     if (!scratch_buffer) {
       // The structures stay mapped but unbuilt this time: they are taken out.
       with_map([&](std::optional<Map>& m) {
@@ -559,6 +670,7 @@ bool record_jobs(const Ready& ready, const list::HostList* l, std::vector<Job> j
   }
   give_sizes(l, post, jobs, descs);
   if (scratch_buffer) keep(l, scratch_buffer);
+  if (scratch_token && g_calls.hold_scratch != nullptr) g_calls.hold_scratch(l, std::move(scratch_token));
   return passes;
 }
 
@@ -577,12 +689,19 @@ std::shared_ptr<PostBuild> post_build(u64 qwords) {
 
 void give_sizes(const list::HostList* l, const std::shared_ptr<PostBuild>& post, std::span<const Job> jobs,
                 std::span<const BuildEntry> descs) {
+  const bool pooled = g_calls.hold_scratch != nullptr;
   if (post) {
-    const std::array<Barrier, 2> b{transition_barrier(post->resource, kStateUnorderedAccess, kStateCopySource),
-                                   uav_barrier()};
-    list_barriers(l, b);
+    if (pooled) {
+      const std::array<Barrier, 1> b{transition_barrier(post->resource, kStateUnorderedAccess, kStateCopySource)};
+      list_barriers(l, b);
+    } else {
+      const std::array<Barrier, 2> b{transition_barrier(post->resource, kStateUnorderedAccess, kStateCopySource),
+                                     uav_barrier()};
+      list_barriers(l, b);
+    }
     keep(l, post->resource);
   }
+  bool any_gpu_copy = false;
   for (const BuildEntry& e : descs) {
     const Job& job = jobs[e.job];
     if (job.posts.empty()) continue;
@@ -625,12 +744,15 @@ void give_sizes(const list::HostList* l, const std::shared_ptr<PostBuild>& post,
       if (g_calls.copy_region != nullptr) {
         const HostRef buffer = g_calls.copy_buffer != nullptr ? g_calls.copy_buffer(*copy) : HostRef{};
         g_calls.copy_region(l, buffer, dest - copy->start, post->resource, 8 * u64{slot}, 8);
+        any_gpu_copy = true;
       }
       add(kCPostGiven);
     }
   }
-  const std::array<Barrier, 1> b{uav_barrier()};
-  list_barriers(l, b);
+  if (!pooled || any_gpu_copy) {
+    const std::array<Barrier, 1> b{uav_barrier()};
+    list_barriers(l, b);
+  }
 }
 
 void arrays_end(u64 at, u64 len) {

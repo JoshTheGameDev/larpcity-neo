@@ -3,11 +3,49 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <vector>
 #include <string_view>
 
 namespace larp::gpu::scatter {
+
+namespace detail {
+inline std::size_t parse_min_copies(std::optional<std::string_view> value) noexcept {
+  constexpr std::size_t kDefault = 16;
+  constexpr std::size_t kMin = 8;
+  constexpr std::size_t kMax = 256;
+  if (!value) return kDefault;
+  std::string_view v = *value;
+  auto blank = [](char c) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+  while (!v.empty() && blank(v.front())) v.remove_prefix(1);
+  while (!v.empty() && blank(v.back())) v.remove_suffix(1);
+  if (v.empty()) return kDefault;
+  std::size_t parsed = 0;
+  for (char c : v) {
+    if (c < '0' || c > '9') return kDefault;
+    const std::size_t digit = static_cast<std::size_t>(c - '0');
+    if (parsed > kMax) {
+      parsed = kMax;
+    } else {
+      parsed = parsed * 10 + digit;
+    }
+  }
+  return std::clamp(parsed, kMin, kMax);
+}
+}  // namespace detail
+
+inline std::size_t min_copies() {
+#ifdef _WIN32
+  static const std::size_t count = [] {
+    const char* value = std::getenv("LARP_HEAP_SCATTER_MIN");
+    return detail::parse_min_copies(value ? std::optional<std::string_view>(value) : std::nullopt);
+  }();
+  return count;
+#else
+  return 16;
+#endif
+}
 
 inline bool enabled() {
 #ifdef _WIN32
@@ -54,7 +92,7 @@ bool split(std::span<const Copy> input, std::vector<Copy>& gpu, std::vector<Copy
       index[count++] = i;
     }
   }
-  if (input.size() - count < 64) return false;
+  if (input.size() - count < min_copies()) return false;
   std::sort(index.begin(), index.begin() + static_cast<std::ptrdiff_t>(count));
   gpu.reserve(input.size() - count);
   native.reserve(count);
@@ -76,7 +114,7 @@ bool split(std::span<const Copy> input, std::vector<Copy>& gpu, std::vector<Copy
 template<class Copy>
 bool partition_uploads(std::span<const Copy> input, std::vector<Copy>& output) {
   using Offset = unsigned long long;
-  if (!output.empty() || input.size() < 64 || input.size() > 65535 || !input.front().to) return false;
+  if (!output.empty() || input.size() < min_copies() || input.size() > 65535 || !input.front().to) return false;
   struct Entry { Offset begin; unsigned index; };
   std::vector<Entry> order;
   order.reserve(input.size());
@@ -128,7 +166,7 @@ bool partition_uploads(std::span<const Copy> input, std::vector<Copy>& output) {
     }
     i = j;
   }
-  if (parts.size() < 64 || parts.size() > 65535) return false;
+  if (parts.size() < min_copies() || parts.size() > 65535) return false;
   output.reserve(parts.size());
   for (unsigned i = 0; i < input.size(); ++i) {
     for (unsigned h = head[i]; h; ) {

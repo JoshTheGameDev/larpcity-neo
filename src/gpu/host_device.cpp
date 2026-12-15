@@ -225,6 +225,16 @@ bool depth_bounds_of(ID3D12Device* device) {
   return supported;
 }
 
+DepthStencilUavCaps depth_stencil_uav_of(ID3D12Device* device) {
+  Features options;
+  const i32 asked = device_calls().check_feature(device, Feature::UavOfDepthStencil, &options);
+  if (asked < 0) (void)error_from_thread(asked);
+  const DepthStencilUavCaps caps{asked >= 0 && options.depth_stencil_uav, asked >= 0 && options.d32s8_interleaved};
+  say(Level::Info, std::format("host device: depth/stencil UAV supported={} d32s8_interleaved={}", caps.supported,
+                               caps.d32s8_interleaved));
+  return caps;
+}
+
 std::expected<void, WinError> enhanced_barriers(ID3D12Device* device) {
   const DeviceCalls& c = device_calls();
   Features options;

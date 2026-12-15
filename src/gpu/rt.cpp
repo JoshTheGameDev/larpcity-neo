@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "larp/gpu/bvh.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/rt_jobs.h"
 #include "larp/gpu/rt_record.h"
 #include "larp/gpu/rt_map.h"
@@ -133,6 +134,11 @@ std::expected<Described, Refusal> describe(u64 g, u64 stand_in) {
 }
 
 Inputs host_inputs(bool top, u32 flags, u32 count, std::span<const GeometryDesc> geometries, u64 instances) noexcept {
+  if (top && perf_flags::opt_rt_tlas_fast_build()) {
+    // Clear D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE (0x4)
+    // and set _PREFER_FAST_BUILD (0x8) consistently for both prebuild and build.
+    flags = (flags & ~u32{0x4}) | u32{0x8};
+  }
   Inputs in;
   in.type = top ? 0 : 1;
   in.flags = static_cast<i32>(flags);

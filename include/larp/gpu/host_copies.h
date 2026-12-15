@@ -53,6 +53,7 @@ namespace detail {
 // (destination, start, end, index): whether each destination is written in
 // ascending, disjoint spans (at most 8 destinations, interleaved or not).
 [[nodiscard]] bool ordered_copies(std::span<const std::tuple<usize, u64, u64, u32>> items);
+[[nodiscard]] std::vector<CopyAt>& copy_at_scratch() noexcept;
 }  // namespace detail
 
 // The copies' runs: indices into `copies`, in order.
@@ -60,7 +61,7 @@ namespace detail {
 
 template <class Get>
 [[nodiscard]] std::vector<std::vector<usize>> copy_runs_core(usize n, const Get& get) {
-  std::vector<CopyAt> copies;
+  std::vector<CopyAt>& copies = detail::copy_at_scratch();
   copies.reserve(n);
   for (usize i = 0; i < n; ++i) {
     const auto [to, at, len] = get(i);
@@ -144,6 +145,8 @@ struct Count {
   }
   bool operator==(const Count& o) const noexcept = default;
 };
+
+[[nodiscard]] std::vector<std::pair<std::tuple<usize, usize, u64>, usize>>& emit_key_scratch() noexcept;
 }  // namespace detail
 
 // The runs: the input itself (`direct`, its count) or the planner's runs.
@@ -165,7 +168,7 @@ struct Runs {
     }
     std::vector<usize>& run = indexed[k];
     if (batch && run.size() > 2) {
-      std::vector<std::pair<std::tuple<usize, usize, u64>, usize>> keyed;
+      auto& keyed = detail::emit_key_scratch();
       keyed.reserve(run.size());
       for (const usize i : run) {
         const Info c = info(i);

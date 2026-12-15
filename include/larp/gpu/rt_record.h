@@ -129,6 +129,7 @@ struct RecordCalls {
   void (*hold_range)(const list::HostList* list, std::shared_ptr<Range> range) = nullptr;
   void (*hold_lease)(const list::HostList* list, std::shared_ptr<Lease> lease) = nullptr;
   void (*hold_ranges)(const list::HostList* list, std::shared_ptr<std::vector<std::shared_ptr<Range>>> ranges) = nullptr;
+  void (*hold_scratch)(const list::HostList* list, std::shared_ptr<void> token) = nullptr;
   // rt-3's Lease::take (null: none), range_at's bytes given (none: none); rt-5b's shown_built.
   std::shared_ptr<Lease> (*lease_take)(u64 size) = nullptr;
   // Recheck the title allocation for a queued build. Zero for an expired or replaced block.

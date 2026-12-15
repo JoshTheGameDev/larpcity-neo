@@ -48,6 +48,8 @@ struct ID3D12CommandList;
 
 namespace larp::gpu::host {
 
+struct PendingPreludeLists;
+
 // What Host::submit calls outside host_submit.cpp. Unset: the real ones (host_submit_win.cpp).
 struct SubmitCalls {
   using Runs = std::span<const list::HostList* const>;
@@ -89,6 +91,7 @@ struct SubmitCalls {
   // host_texsends.h's object_send and texture_send; host_sends.h's pieces_send, small_send, small_and_heap_send,
   // signal_copies, behind_copies and card_sent.
   void (*object_send)(Host& host, u64 number) = nullptr;
+  void (*descriptor_prelude)(Host& host, u64 number, PendingPreludeLists* prelude) = nullptr;
   void (*texture_send)(Host& host, u64 number) = nullptr;
   void (*pieces_send)(Host& host, u64 number) = nullptr;
   void (*small_send)(Host& host, u64 number) = nullptr;

@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/cardzones.h"
+#include "larp/gpu/host_report.h"
 
 using namespace larp;
 namespace ho = larp::gpu::host;
@@ -242,4 +244,59 @@ TEST(gpu_host_meter_release_patches_0207_0208) {
   }
   CK(reflex < priority && priority < zones);
   ho::set_meter_calls(saved);
+}
+
+TEST(gpu_host_meter_submit_phase_breakdown_logged_when_cardzones_on) {
+  struct Guard {
+    ho::MeterCalls saved = ho::meter_calls();
+    ~Guard() {
+      ho::set_meter_calls(saved);
+      larp::gpu::cardzones::set_cardzones_calls({});
+      larp::gpu::cardzones::detail::forget_env();
+      for (auto& v : ho::report_counters().submit_phase_us) v.store(0, std::memory_order_relaxed);
+    }
+  } guard;
+
+  ho::set_meter_calls(stand_ins());
+  reset();
+  auto& phases = ho::report_counters().submit_phase_us;
+  const auto seed_phases = [&] {
+    for (usize i = 0; i < phases.size(); ++i) phases[i].store((i + 1) * 1000, std::memory_order_relaxed);
+  };
+
+  // Case A: cardzones::on() == false -> breakdown is neither logged nor drained.
+  larp::gpu::cardzones::CardzonesCalls cz_off;
+  cz_off.env = [](const char*) -> std::optional<std::string> { return std::nullopt; };
+  larp::gpu::cardzones::set_cardzones_calls(cz_off);
+  larp::gpu::cardzones::detail::forget_env();
+  seed_phases();
+  ho::Meter meter = ho::Meter::make();
+  second(meter, true);
+  for (const std::string& l : g_lines) {
+    CK(!l.starts_with("submit preparing breakdown"));
+  }
+  CK(phases[0].load(std::memory_order_relaxed) == 1000);
+
+  // Case B: cardzones::on() == true -> breakdown line logged per frame (10 frames) and counters drained.
+  g_lines.clear();
+  larp::gpu::cardzones::CardzonesCalls cz_on;
+  cz_on.env = [](const char* name) -> std::optional<std::string> {
+    if (std::string_view(name) == "LARP_CARD_TIMES") return std::string("1");
+    return std::nullopt;
+  };
+  larp::gpu::cardzones::set_cardzones_calls(cz_on);
+  larp::gpu::cardzones::detail::forget_env();
+  seed_phases();
+  second(meter, true);
+  const std::string expected =
+      "submit preparing breakdown (LARP_CARD_TIMES), ms/frame: ask_once 0.10, steps 0.20, preludes 0.30, flush 0.40, "
+      "snapshots 0.50, tex_send 0.60, small_heap_send 0.70, card_before 0.80";
+  bool found = false;
+  for (const std::string& l : g_lines) {
+    if (l == expected) found = true;
+  }
+  CK(found);
+  for (const auto& v : phases) {
+    CK(v.load(std::memory_order_relaxed) == 0);
+  }
 }

@@ -260,6 +260,10 @@ std::optional<u64> kept_cap() {
   return cap;
 }
 
+std::atomic<u64> g_trim_frame{~u64{0}};
+std::atomic<u64> g_kept_count{0};
+std::atomic<bool> g_over_budget{false};
+
 // Every complete mip texture on the card by its name. Under the handles'
 // lock.
 struct Store {
@@ -271,6 +275,11 @@ struct Store {
   std::deque<Going> going;
   std::optional<u64> looked;
   u64 limit = 0;
+
+  void sync_trim_state() const noexcept {
+    g_kept_count.store(kept.size(), std::memory_order_release);
+    g_over_budget.store(!kept.empty() && (limit == 0 || kept_bytes > limit), std::memory_order_release);
+  }
 
   // The texture of `name` for a change of a handle of description `key`,
   // now one of its users; null: not on the card.
@@ -290,6 +299,7 @@ struct Store {
     if (s.users == 0) {
       kept.erase(s.since);
       kept_bytes = kept_bytes > s.bytes ? kept_bytes - s.bytes : 0;
+      sync_trim_state();
     }
     s.users += 1;
     return s.hosted;
@@ -303,6 +313,7 @@ struct Store {
       if (it->second.users > 0) return false;
       kept.erase(it->second.since);
       kept_bytes = kept_bytes > it->second.bytes ? kept_bytes - it->second.bytes : 0;
+      sync_trim_state();
     }
     by_name[name] = Stored{hosted, key, 1, 0, 0};
     return true;
@@ -326,6 +337,7 @@ struct Store {
     s.bytes = *bytes;
     kept[tick] = name;
     kept_bytes += *bytes;
+    sync_trim_state();
     trim();
   }
 
@@ -333,10 +345,15 @@ struct Store {
   // heaps have the free space the card's budget asks for. With no budget
   // reported, nothing is kept. The card is queried once a frame.
   void trim() {
-    if (kept.empty()) return;
+    if (kept.empty()) {
+      sync_trim_state();
+      return;
+    }
     const u64 frame = frame::current();
     if (looked == frame) {
       trim_to_limit(frame);
+      g_trim_frame.store(frame, std::memory_order_release);
+      sync_trim_state();
       return;
     }
     looked = frame;
@@ -350,6 +367,8 @@ struct Store {
       });
       limit = kept_limit(std::nullopt, kept_cap());
       trim_to_limit(frame);
+      g_trim_frame.store(frame, std::memory_order_release);
+      sync_trim_state();
       return;
     }
     limit = kept_limit(f.target, kept_cap());
@@ -360,15 +379,25 @@ struct Store {
     for (const Going& g : going) gone += g.bytes;
     const u64 sum = f.used + f.reserve < f.used ? ~u64{0} : f.used + f.reserve;
     const u64 asked = sum > f.target ? sum - f.target : 0;
-    if (asked == 0) return;
+    if (asked == 0) {
+      g_trim_frame.store(frame, std::memory_order_release);
+      sync_trim_state();
+      return;
+    }
     u64 heaps = 0, taken = 0;
-    if (g_hooks.texheap_bytes == nullptr || !g_hooks.texheap_bytes(&heaps, &taken)) return;
+    if (g_hooks.texheap_bytes == nullptr || !g_hooks.texheap_bytes(&heaps, &taken)) {
+      g_trim_frame.store(frame, std::memory_order_release);
+      sync_trim_state();
+      return;
+    }
     u64 space = (heaps > taken ? heaps - taken : 0) + gone;
     while (space < asked) {
       const std::optional<u64> bytes = drop_oldest(frame);
       if (!bytes) break;
       space += *bytes;
     }
+    g_trim_frame.store(frame, std::memory_order_release);
+    sync_trim_state();
   }
 
   void trim_to_limit(u64 frame) {
@@ -383,12 +412,16 @@ struct Store {
     const Name name = kept.begin()->second;
     kept.erase(kept.begin());
     const auto it = by_name.find(name);
-    if (it == by_name.end()) return std::nullopt;
+    if (it == by_name.end()) {
+      sync_trim_state();
+      return std::nullopt;
+    }
     const u64 bytes = it->second.bytes;
     // (The texture goes outside nothing: Hosted's end retires it.)
     by_name.erase(it);
     kept_bytes = kept_bytes > bytes ? kept_bytes - bytes : 0;
     going.push_back(Going{host_started(), frame, bytes});
+    sync_trim_state();
     if (g_hooks.cardmem_kept_dropped != nullptr) g_hooks.cardmem_kept_dropped(bytes);
     return bytes;
   }
@@ -1107,6 +1140,9 @@ void reset() {
     Mips& m = mips_locked();
     m = Mips{};
     g_buffers.store(0, std::memory_order_relaxed);
+    g_trim_frame.store(~u64{0}, std::memory_order_relaxed);
+    g_kept_count.store(0, std::memory_order_relaxed);
+    g_over_budget.store(false, std::memory_order_relaxed);
   }
   {
     const std::lock_guard lock(g_ops_mu);
@@ -1466,14 +1502,16 @@ void landed(Destination into, bool ok) {
   // its memory with it, which the memory outlives while a request still
   // holds it.
   w.buffer = Buffer{};
+  if (d.upload) {
+    premake(d.upload->into);
+    premake(d.upload->from);
+  }
   const std::lock_guard lock(g_mu);
   Mips& m = mips_locked();
   Record* const r = record_in(m.slots, handle, nullptr);
   if (r == nullptr) return;
   // Queued under the handles' lock, before a completion it allows.
   if (d.upload) {
-    premake(d.upload->into);
-    premake(d.upload->from);
     const std::lock_guard ops(g_ops_mu);
     g_ops.push_back(std::move(*d.upload));
   }
@@ -1505,7 +1543,13 @@ u64 kept_bytes() {
 }
 
 void submission() {
-  const std::lock_guard lock(g_mu);
+  if (g_kept_count.load(std::memory_order_acquire) == 0) return;
+  const u64 frame = frame::current();
+  if (!g_over_budget.load(std::memory_order_acquire) && g_trim_frame.load(std::memory_order_acquire) == frame) {
+    return;
+  }
+  std::unique_lock lock(g_mu, std::try_to_lock);
+  if (!lock.owns_lock()) return;
   mips_locked().store.trim();
 }
 
@@ -1557,6 +1601,7 @@ u64 hand_out_loaded(const Loaded& l) {
                  l.texture);
     });
   }
+  if (!ops.empty()) premake_ops(ops);
   u64 handle = 0;
   {
     const std::lock_guard lock(g_mu);
@@ -1567,7 +1612,6 @@ u64 hand_out_loaded(const Loaded& l) {
     // completion: a drain takes both or neither.
     if (!ops.empty()) {
       ops.back().handle = handle;
-      premake_ops(ops);
       const std::lock_guard queue(g_ops_mu);
       texevents::handle_shows(handle, key, 0, shape, hosted);
       for (Op& op : ops) g_ops.push_back(std::move(op));

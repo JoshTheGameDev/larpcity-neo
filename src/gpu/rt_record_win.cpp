@@ -85,6 +85,7 @@ RecordCalls real_record_calls() noexcept {
   c.hold_ranges = [](const list::HostList* l, std::shared_ptr<std::vector<std::shared_ptr<Range>>> ranges) {
     l->hold(std::move(ranges));
   };
+  c.hold_scratch = [](const list::HostList* l, std::shared_ptr<void> token) { l->hold(std::move(token)); };
   c.lease_take = [](u64 size) -> std::shared_ptr<Lease> {
     std::optional<Lease> lease = Lease::take(size);
     return lease ? std::make_shared<Lease>(std::move(*lease)) : nullptr;

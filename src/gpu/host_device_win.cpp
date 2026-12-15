@@ -13,9 +13,12 @@
 #include <restrictederrorinfo.h>
 
 #include <chrono>
+#include <format>
+#include <mutex>
 
 #include "larp/gpu/allocators.h"
 #include "larp/gpu/mfg.h"
+#include "larp/gpu/perf_flags.h"
 
 namespace larp::gpu::host {
 
@@ -167,7 +170,50 @@ bool real_adapter_desc(void* adapter, AdapterInfo* out) {
   return true;
 }
 
+void maybe_enable_experimental_features() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    wchar_t value[16]{};
+    const DWORD n = GetEnvironmentVariableW(L"LARP_AGILITY_EXPERIMENTAL", value, 16);
+    if (n == 0 || n >= 16) return;
+    std::string utf8(n, '\0');
+    for (DWORD i = 0; i < n; ++i) utf8[i] = value[i] < 0x80 ? static_cast<char>(value[i]) : '?';
+    if (!perf_flags::opted_in(utf8)) return;
+#ifdef DIRECT3D_PREVIEW_BUILD
+    using EnableFn = HRESULT(WINAPI*)(UINT, const IID*, void*, UINT*);
+    static const EnableFn enable =
+        system_entry<EnableFn>(L"d3d12.dll", "D3D12EnableExperimentalFeatures");
+    if (enable == nullptr) {
+      log_text(Level::Warn, "larp_gpu::host",
+               "agility experimental features: D3D12EnableExperimentalFeatures not found in d3d12.dll");
+      return;
+    }
+    const IID features[] = {D3D12ExperimentalShaderModels, D3D12RaytracingPreview};
+    const HRESULT hr = enable(static_cast<UINT>(std::size(features)), features, nullptr, nullptr);
+    log_text(SUCCEEDED(hr) ? Level::Info : Level::Warn, "larp_gpu::host",
+             std::format("agility experimental features (LARP_AGILITY_EXPERIMENTAL=1): hr={}",
+                         hresult_text(static_cast<i32>(hr))));
+    if (FAILED(hr)) {
+      const std::pair<const char*, IID> single[] = {
+          {"D3D12ExperimentalShaderModels", D3D12ExperimentalShaderModels},
+          {"D3D12RaytracingPreview", D3D12RaytracingPreview},
+      };
+      for (const auto& [label, guid] : single) {
+        const HRESULT single_hr = enable(1, &guid, nullptr, nullptr);
+        log_text(SUCCEEDED(single_hr) ? Level::Info : Level::Warn, "larp_gpu::host",
+                 std::format("agility experimental feature {}: hr={}", label,
+                             hresult_text(static_cast<i32>(single_hr))));
+      }
+    }
+#else
+    log_text(Level::Warn, "larp_gpu::host",
+             "agility experimental features: built without preview SDK headers");
+#endif
+  });
+}
+
 i32 real_create_device(void* adapter, u32 level, ID3D12Device** device) {
+  maybe_enable_experimental_features();
   static const PFN_D3D12_CREATE_DEVICE create = system_entry<PFN_D3D12_CREATE_DEVICE>(L"d3d12.dll", "D3D12CreateDevice");
   if (create == nullptr) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
   return create(static_cast<IUnknown*>(adapter), static_cast<D3D_FEATURE_LEVEL>(level), __uuidof(ID3D12Device),
@@ -219,6 +265,34 @@ i32 real_check_feature(ID3D12Device* device, Feature feature, Features* io) {
       io->enhanced_barriers = o.EnhancedBarriersSupported != FALSE;
       io->relaxed_casting = o.RelaxedFormatCastingSupported != FALSE;
       return hr;
+    }
+    case Feature::UavOfDepthStencil: {
+      struct UavOfDepthStencilData {
+        BOOL supported = FALSE;
+        BOOL d32s8_interleaved = FALSE;
+      } o{};
+#ifdef DIRECT3D_PREVIEW_BUILD
+      D3D12_FEATURE_DATA_D3D12_OPTIONS_PREVIEW preview{};
+      HRESULT hr = device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS_PREVIEW, &preview, sizeof preview);
+      if (SUCCEEDED(hr)) {
+        io->depth_stencil_uav = preview.UAVOfDepthStencilSupported != FALSE;
+        io->d32s8_interleaved = preview.D32S8Interleaved != FALSE;
+        return hr;
+      }
+      hr = device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(81), &o, sizeof o);
+      if (SUCCEEDED(hr)) {
+        io->depth_stencil_uav = o.supported != FALSE;
+        io->d32s8_interleaved = o.d32s8_interleaved != FALSE;
+      }
+      return hr;
+#else
+      const HRESULT hr = device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(81), &o, sizeof o);
+      if (SUCCEEDED(hr)) {
+        io->depth_stencil_uav = o.supported != FALSE;
+        io->d32s8_interleaved = o.d32s8_interleaved != FALSE;
+      }
+      return hr;
+#endif
     }
   }
   return E_INVALIDARG;
@@ -309,6 +383,139 @@ DeviceCalls real_device_calls() noexcept {
     c.device_memory = real_device_memory;
   SetLastError(last_error);
   return c;
+}
+
+namespace {
+std::mutex g_caps_mu;
+AgilityPreviewCaps g_cached_caps{};
+}  // namespace
+
+AgilityPreviewCaps probe_agility_caps(ID3D12Device* device) {
+  AgilityPreviewCaps caps{};
+  if (const HMODULE exe = GetModuleHandleW(nullptr)) {
+    if (const auto* ver = reinterpret_cast<const UINT*>(GetProcAddress(exe, "D3D12SDKVersion"))) {
+      caps.sdk_version = *ver;
+    }
+  }
+  if (device == nullptr) return caps;
+
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS opts{};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &opts, sizeof opts))) {
+      caps.resource_binding_tier = static_cast<u32>(opts.ResourceBindingTier);
+    }
+  }
+  {
+    struct AsyncData {
+      u32 impl = 0;
+    } async{};
+    if (SUCCEEDED(device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(63), &async, sizeof async))) {
+      caps.async_commands_impl = async.impl;
+    }
+  }
+  {
+    struct FenceBarriersData {
+      UINT node_index = 0;
+      D3D12_COMMAND_LIST_TYPE list_type = D3D12_COMMAND_LIST_TYPE_COPY;
+      u32 tier = 0;
+      u32 flags = 0;
+    } fb{};
+    if (SUCCEEDED(device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(59), &fb, sizeof fb))) {
+      caps.fence_barriers_tier = fb.tier;
+    } else {
+      fb = {};
+      fb.list_type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+      if (SUCCEEDED(device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(59), &fb, sizeof fb))) {
+        caps.fence_barriers_tier = fb.tier;
+      }
+    }
+  }
+  {
+    constexpr u32 kModels[] = {0x6A, 0x69, 0x68, 0x67, 0x66, 0x65, 0x60};
+    for (const u32 sm : kModels) {
+      D3D12_FEATURE_DATA_SHADER_MODEL data{static_cast<D3D_SHADER_MODEL>(sm)};
+      if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &data, sizeof data))) {
+        caps.highest_shader_model = static_cast<u32>(data.HighestShaderModel);
+        break;
+      }
+    }
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 opts5{};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &opts5, sizeof opts5))) {
+      caps.raytracing_tier = static_cast<u32>(opts5.RaytracingTier);
+    }
+  }
+  {
+    Features f{};
+    if (real_check_feature(device, Feature::UavOfDepthStencil, &f) >= 0) {
+      caps.depth_stencil_uav = f.depth_stencil_uav;
+    }
+  }
+  {
+    i32 opts22[4] = {};
+    if (SUCCEEDED(device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(65), opts22, sizeof opts22))) {
+      caps.ser_reorders = opts22[0] != 0;
+      caps.byte_offset_views = opts22[1] != 0;
+    }
+  }
+  bool rt2_supported = false;
+#ifdef DIRECT3D_PREVIEW_BUILD
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS_RAYTRACING2 rt2{};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS_RAYTRACING2, &rt2, sizeof rt2))) {
+      rt2_supported = rt2.ClustersAndPTLASSupported != FALSE;
+    }
+  }
+#endif
+  bool has_gpu_copy_desc = false;
+  bool has_rt2_list = false;
+  if (auto list = allocators::closed_list(allocators::kDirect, device); list && *list != nullptr) {
+#ifdef __ID3D12CommandListGpuCopyDescriptors_INTERFACE_DEFINED__
+    ID3D12CommandListGpuCopyDescriptors* copy_desc = nullptr;
+    if (SUCCEEDED((*list)->QueryInterface(__uuidof(ID3D12CommandListGpuCopyDescriptors),
+                                          reinterpret_cast<void**>(&copy_desc))) &&
+        copy_desc != nullptr) {
+      has_gpu_copy_desc = true;
+      copy_desc->Release();
+    }
+#endif
+#ifdef __ID3D12CommandListRaytracing2_INTERFACE_DEFINED__
+    ID3D12CommandListRaytracing2* rt2_list = nullptr;
+    if (SUCCEEDED((*list)->QueryInterface(__uuidof(ID3D12CommandListRaytracing2),
+                                          reinterpret_cast<void**>(&rt2_list))) &&
+        rt2_list != nullptr) {
+      has_rt2_list = true;
+      rt2_list->Release();
+    }
+#endif
+    (*list)->Release();
+  }
+  caps.gpu_copy_descriptors = caps.resource_binding_tier >= 4 && has_gpu_copy_desc;
+  caps.indirect_rtas = rt2_supported && has_rt2_list;
+
+  {
+    const std::lock_guard lock(g_caps_mu);
+    g_cached_caps = caps;
+  }
+  return caps;
+}
+
+AgilityPreviewCaps cached_agility_caps() noexcept {
+  const std::lock_guard lock(g_caps_mu);
+  return g_cached_caps;
+}
+
+void log_agility_caps(const AgilityPreviewCaps& caps) {
+  log_text(Level::Info, "larp_gpu::host",
+           std::format("agility caps: sdk_version={} resource_binding_tier={} async_commands_impl={} "
+                       "fence_barriers_tier={} highest_shader_model=0x{:x} raytracing_tier={} "
+                       "depth_stencil_uav={} ser_reorders={} byte_offset_views={} "
+                       "gpu_copy_descriptors={} indirect_rtas={}",
+                       caps.sdk_version, caps.resource_binding_tier, caps.async_commands_impl,
+                       caps.fence_barriers_tier, caps.highest_shader_model, caps.raytracing_tier,
+                       caps.depth_stencil_uav, caps.ser_reorders, caps.byte_offset_views,
+                       caps.gpu_copy_descriptors, caps.indirect_rtas));
 }
 
 }  // namespace larp::gpu::host

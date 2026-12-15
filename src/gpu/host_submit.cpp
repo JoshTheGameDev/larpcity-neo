@@ -7,16 +7,19 @@
 #include "larp/gpu/async_route.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "larp/gpu/cardzones.h"
 #include "larp/gpu/host_cardwork.h"
 #include "larp/gpu/host_removal.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/host_settle.h"
+#include "larp/gpu/host_texsends.h"
 #include "larp/gpu/queues.h"
 #include "larp/gpu/submitzones.h"
 
@@ -56,6 +59,7 @@ SubmitCalls filled(const SubmitCalls& calls) {
   fill(r.send_groups, real.send_groups);
   fill(r.send_lists, real.send_lists);
   fill(r.object_send, real.object_send);
+  fill(r.descriptor_prelude, real.descriptor_prelude);
   fill(r.texture_send, real.texture_send);
   fill(r.pieces_send, real.pieces_send);
   fill(r.small_send, real.small_send);
@@ -254,8 +258,14 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
     k.order(host, queues::kGraphics, submitted[queues::kCompute], queues::kWhySetup);
   }
   // Uploads into title texture objects at the title's events (the video planes): on the queue ahead of every list
-  // of this submission.
+  // of this submission. When late on graphics, collect prelude lists to batch with the submission's ExecuteCommandLists.
+  PendingPreludeLists prelude_lists;
+  std::optional<ScopedPreludeLists> prelude_scope;
+  if (late && queue == queues::kGraphics) prelude_scope.emplace(&prelude_lists);
   k.object_send(host, number);
+  if (queue == queues::kGraphics && k.descriptor_prelude != nullptr) {
+    k.descriptor_prelude(host, number, late ? &prelude_lists : nullptr);
+  }
   // The ranges shaders write are counted for it (with the relay).
   k.preparing(number);
   const u64 started = k.now_us();
@@ -274,6 +284,13 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   // The time a settle of flights takes inside this preparing: the wait for the card and the copy-back have their own
   // places on the frame line.
   u64 settled = 0;
+  const bool time_phases = cardzones::on();
+  std::array<u64, static_cast<usize>(SubmitPhase::Count)> phase_us{};
+  u64 phase_t = time_phases ? started : 0;
+  const auto add_phase = [&](SubmitPhase p, u64 dt) noexcept {
+    phase_us[static_cast<usize>(p)] += dt;
+  };
+  const u64 ask_settled = settled;
   submitzones::to(Place::AskOnce);
   // One write-watch asking for everything the submission refreshes: per copy, the span of its refreshed ranges.
   {
@@ -331,6 +348,11 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       k.ask_once(ranges);
     }
   }
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::AskOnce, saturating_sub(saturating_sub(now, phase_t), settled - ask_settled));
+    phase_t = now;
+  }
   list::PreludeNotes noted;
   // Where groups of `lists` end (send_groups), and per run the group its list is in.
   thread_local std::vector<usize> ends_pool;
@@ -343,6 +365,12 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
                                      [](const auto& p) { return p.second.kind == Planned::Kind::Wait; });
   for (usize i = 0; i < runs.size(); ++i) {
     const list::HostList& list = *runs[i];
+    if (time_phases && i > 0) {
+      const u64 now = k.now_us();
+      add_phase(SubmitPhase::Preludes, saturating_sub(now, phase_t));
+      phase_t = now;
+    }
+    const u64 step_settled = settled;
     submitzones::to(Place::Steps);
     // Fills of this list to be done on the CPU once the flights that write their bytes have landed (fill_late):
     // waited for here, with no list's steps under way.
@@ -372,6 +400,11 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       }
     }
     const bool had_deferred = k.run_deferred(list, batch);
+    if (time_phases) {
+      const u64 now = k.now_us();
+      add_phase(SubmitPhase::Steps, saturating_sub(saturating_sub(now, phase_t), settled - step_settled));
+      phase_t = now;
+    }
     submitzones::to(Place::Preludes);
     const list::Repeat repeat = k.repeat(list);
     if (repeat.again && repeat.syncs) {
@@ -419,9 +452,20 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   if (!own) {
     if (ID3D12CommandList* copies = k.copyback_behind(runs, number, noted.moves)) lists.push_back(copies);
   }
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::Preludes, saturating_sub(now, phase_t));
+    phase_t = now;
+  }
   submitzones::to(Place::Flush);
   k.flush(batch);
   batch_pool = std::move(batch);
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::Flush, saturating_sub(now, phase_t));
+    phase_t = now;
+  }
+  const u64 snap_settled = settled;
   submitzones::to(Place::Snapshots);
   k.ask_once_end();
   // The snapshots of the ranges shaders may write, left for now: the refreshes are done, the lists have not gone to
@@ -443,8 +487,14 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   }
   // Textures of the title's events (texevents.h): their copies ahead of this submission's lists, then the slots the
   // events wrote.
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::Snapshots, saturating_sub(saturating_sub(now, phase_t), settled - snap_settled));
+    phase_t = now;
+  }
   submitzones::to(Place::TextureSend);
   k.texture_send(host, number);
+  prelude_scope.reset();
   // A buffer object a list used under an open write lock: the title wrote the bytes the list reads before it
   // recorded the use, and the close that would send them up has not come or comes later. Its bytes as they are now go
   // up ahead of this submission, as the console's GPU reads them when the list runs; each object once a submission
@@ -459,6 +509,11 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
     }
   }
   // Taken buffers' and buffer objects' bytes: up ahead of everything.
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::TextureSend, saturating_sub(now, phase_t));
+    phase_t = now;
+  }
   submitzones::to(Place::SmallSend);
   if (k.opt_copy_batch()) {
     k.small_and_heap_send(host, number);
@@ -474,6 +529,11 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   // Tile mappings of reserved buffers (sparse.h): the memory of what the lists of this submission and later ones
   // use, on the graphics queue ahead of them.
   k.sparse_send();
+  if (time_phases) {
+    const u64 now = k.now_us();
+    add_phase(SubmitPhase::SmallSend, saturating_sub(now, phase_t));
+    phase_t = now;
+  }
   submitzones::to(Place::CardBefore);
   std::vector<Declared> back = k.declared_writes(runs);
   std::optional<CardPlan> card = k.card_before(host, back, flown);
@@ -481,6 +541,14 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   if (ends_with_compare) lists.push_back(card->check.get());
   k.sends_signal(host, submitted, late);
   const u64 prepared = k.now_us();
+  if (time_phases) add_phase(SubmitPhase::CardBefore, saturating_sub(prepared, phase_t));
+  const auto commit_phases = [&] {
+    if (!time_phases) return;
+    auto& dst = report_counters().submit_phase_us;
+    for (usize p = 0; p < dst.size(); ++p) {
+      if (phase_us[p] != 0) dst[p].fetch_add(phase_us[p], std::memory_order_relaxed);
+    }
+  };
   // What the lists touch, kept with the flight for the other queue's work while they may run; the lists behind the
   // other queue's flights they need. (Every signal of a host queue is made under the submission lock: the next on
   // `queue` is this submission's first.)
@@ -523,6 +591,11 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
         one = std::unique_lock(queue_order().mu);
         k.behind_fetch(host);
       }
+      if (!prelude_lists.raw.empty()) {
+        const usize prelude_count = prelude_lists.raw.size();
+        lists.insert(lists.begin(), prelude_lists.raw.begin(), prelude_lists.raw.end());
+        for (usize& end : ends) end += prelude_count;
+      }
       // A group that would end with the submission's last list is the submission itself.
       std::erase_if(ends, [&](usize end) { return end >= lists.size(); });
       // Behind every copy the copy queue was sent so far, whichever thread queued it: the lists may read what any of
@@ -539,6 +612,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       return std::nullopt;
     }
     const auto& [marks, fence] = *signalled;
+    if (!prelude_lists.raw.empty()) host.sends_at.store(fence, std::memory_order_release);
     Sent sent;
     for (usize r = 0; r < runs.size(); ++r) {
       const list::HostList& list = *runs[r];
@@ -565,6 +639,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
     }
     report_counters().submission_us[0].fetch_add(saturating_sub(saturating_sub(prepared, started), settled),
                                                  std::memory_order_relaxed);
+    commit_phases();
     k.submitting(0, 0);
     sent.number = number;
     sent.queue = queue;
@@ -620,6 +695,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   const u64 gpu = since(prepared);
   report_counters().submission_us[0].fetch_add(saturating_sub(prepared, started), std::memory_order_relaxed);
   report_counters().submission_us[1].fetch_add(gpu, std::memory_order_relaxed);
+  commit_phases();
   // The host resets a device whose submission runs for about 2 s.
   if (gpu > 250'000) {
     std::set<std::string, std::less<>> names;

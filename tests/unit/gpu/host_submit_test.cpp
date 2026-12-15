@@ -15,8 +15,11 @@
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/cardzones.h"
 #include "larp/gpu/host_order.h"
+#include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
+#include "larp/gpu/host_texsends.h"
 
 using namespace larp;
 namespace gp = larp::gpu;
@@ -478,4 +481,229 @@ TEST(gpu_host_submit_compute_groups) {
       }
     }
   }
+}
+
+TEST(gpu_host_submit_phase_breakdown_gated_by_cardzones) {
+  const Saved saved;
+  struct Guard {
+    ~Guard() {
+      gp::cardzones::set_cardzones_calls({});
+      gp::cardzones::detail::forget_env();
+      for (auto& v : ho::report_counters().submit_phase_us) v.store(0, std::memory_order_relaxed);
+    }
+  } guard;
+
+  stand_tables();
+  ho::Host host;
+  g_host = &host;
+  static u64 clock_us = 0;
+  auto k = ho::submit_calls();
+  k.now_us = [] { return clock_us; };
+  k.ask_once = [](std::span<const std::pair<usize, usize>>) { clock_us += 11; };
+  k.run_deferred = [](const HostList&, ho::Batch&) {
+    clock_us += 23;
+    return true;
+  };
+  k.prelude = [](const HostList&, gp::list::PreludeNotes&) -> ID3D12CommandList* {
+    clock_us += 37;
+    return nullptr;
+  };
+  k.flush = [](ho::Batch&) { clock_us += 41; };
+  k.take_snapshots = [] { clock_us += 53; };
+  k.texture_send = [](ho::Host&, u64) { clock_us += 67; };
+  k.signal_copies = [](ho::Host&) { clock_us += 79; };
+  k.card_before = [](ho::Host&, std::span<const ho::Declared>, bool) {
+    clock_us += 89;
+    return std::optional<ho::CardPlan>();
+  };
+  ho::set_submit_calls(k);
+
+  const auto zero_phases = [] {
+    for (auto& v : ho::report_counters().submit_phase_us) v.store(0, std::memory_order_relaxed);
+  };
+  const auto phase = [](ho::SubmitPhase p) {
+    return ho::report_counters().submit_phase_us[static_cast<usize>(p)].load(std::memory_order_relaxed);
+  };
+  const std::vector<const HostList*> runs = lists(2);
+
+  // Case A: LARP_CARD_TIMES unset (cardzones::on() == false) -> zero breakdown recorded.
+  gp::cardzones::CardzonesCalls cz_off;
+  cz_off.env = [](const char*) -> std::optional<std::string> { return std::nullopt; };
+  gp::cardzones::set_cardzones_calls(cz_off);
+  gp::cardzones::detail::forget_env();
+  zero_phases();
+  clock_us = 1000;
+  CHECK(ho::submit(host, runs, true, false, 0, {}).has_value());
+  for (usize i = 0; i < static_cast<usize>(ho::SubmitPhase::Count); ++i) {
+    CHECK(ho::report_counters().submit_phase_us[i].load(std::memory_order_relaxed) == 0);
+  }
+
+  // Case B: LARP_CARD_TIMES=1 (cardzones::on() == true) -> exact per-phase microsecond deltas recorded.
+  gp::cardzones::CardzonesCalls cz_on;
+  cz_on.env = [](const char* name) -> std::optional<std::string> {
+    if (std::string_view(name) == "LARP_CARD_TIMES") return std::string("1");
+    return std::nullopt;
+  };
+  gp::cardzones::set_cardzones_calls(cz_on);
+  gp::cardzones::detail::forget_env();
+  zero_phases();
+  clock_us = 1000;
+  CHECK(ho::submit(host, runs, true, false, 0, {}).has_value());
+  CHECK(phase(ho::SubmitPhase::AskOnce) == 11);
+  CHECK(phase(ho::SubmitPhase::Steps) == 46);
+  CHECK(phase(ho::SubmitPhase::Preludes) == 74);
+  CHECK(phase(ho::SubmitPhase::Flush) == 41);
+  CHECK(phase(ho::SubmitPhase::Snapshots) == 53);
+  CHECK(phase(ho::SubmitPhase::TextureSend) == 67);
+  CHECK(phase(ho::SubmitPhase::SmallSend) == 79);
+  CHECK(phase(ho::SubmitPhase::CardBefore) == 89);
+
+  g_host = nullptr;
+}
+
+TEST(gpu_host_submit_defers_prelude_lists_on_late_graphics) {
+  const ho::ListsCalls saved_lists = ho::lists_calls();
+  const ho::SendCalls saved_sends = ho::send_calls();
+  const ho::TexSendCalls saved_tex = ho::texsend_calls();
+  ho::Host host;
+  static std::string g_gfx = "G", g_cmp = "K";
+  host.queues = {&g_gfx, &g_cmp};
+  const CompareSetup setup(host);
+
+  static int g_next_list = 500;
+  static std::vector<std::unique_ptr<std::string>> g_owned_lists;
+  static bool g_has_obj = false;
+  static bool g_has_tex = false;
+  static int g_dummy_tex = 0;
+  static int g_dummy_buf = 0;
+  g_next_list = 500;
+  g_owned_lists.clear();
+
+  struct Lease final : gp::list::HeldLease {
+    void closed() noexcept override {}
+  };
+  ho::ListsCalls lc = saved_lists;
+  lc.closed_list = [](usize, ID3D12Device*) -> std::expected<ID3D12GraphicsCommandList*, ho::WinError> {
+    const int n = g_next_list++;
+    g_owned_lists.push_back(std::make_unique<std::string>(std::to_string(n)));
+    return reinterpret_cast<ID3D12GraphicsCommandList*>(static_cast<usize>(n));
+  };
+  lc.open = [](usize, ID3D12GraphicsCommandList*) -> std::expected<std::unique_ptr<gp::list::HeldLease>, ho::WinError> {
+    return std::make_unique<Lease>();
+  };
+  lc.close = [](ID3D12GraphicsCommandList*) -> std::expected<void, ho::WinError> { return {}; };
+  lc.create_fence = [](ID3D12Device*) -> ID3D12Fence* { return nullptr; };
+  lc.cast_command_list = [](ID3D12GraphicsCommandList* l) -> std::expected<ID3D12CommandList*, ho::WinError> {
+    return reinterpret_cast<ID3D12CommandList*>(l);
+  };
+  lc.layer = [](ID3D12GraphicsCommandList*, bool, const char*) {};
+  lc.layer_close = [](ID3D12GraphicsCommandList*) {};
+  lc.release = [](void* p) { note(std::format("rel_prelude {}", id(p))); };
+  lc.log = [](Level, std::string_view) {};
+  ho::set_lists_calls(lc);
+
+  ho::SendCalls sc = saved_sends;
+  sc.graphics_send = [](ho::Host&, usize, const std::function<bool(const ho::Touch&)>&) {};
+  sc.execute = [](void*, ID3D12CommandList* l) { note(std::format("exec_standalone {}", id(l))); };
+  sc.now = [] { return u64{0}; };
+  sc.fail = [](std::string what) { note("send_fail " + what); };
+  ho::set_send_calls(sc);
+
+  ho::TexSendCalls tc = saved_tex;
+  tc.take_objects = [] {
+    std::vector<gp::texevents::ObjectUpload> out;
+    if (g_has_obj) {
+      g_has_obj = false;
+      gp::texevents::ObjectUpload u;
+      u.host = std::shared_ptr<gp::resource::HostTexture>(
+          reinterpret_cast<gp::resource::HostTexture*>(&g_dummy_tex), [](gp::resource::HostTexture*) {});
+      u.buffer = gp::texevents::ResourceRef::adopt(reinterpret_cast<ID3D12Resource*>(&g_dummy_buf));
+      out.push_back(std::move(u));
+    }
+    return out;
+  };
+  tc.bracket = [](const gp::resource::HostTexture&) {
+    return std::pair<std::vector<gp::barriers::Texture>, std::vector<gp::barriers::Texture>>{};
+  };
+  tc.record_textures = [](ID3D12GraphicsCommandList*, std::span<const gp::barriers::Texture>) {};
+  tc.retire_buffer = [](gp::texevents::ResourceRef b) { (void)b.take(); };
+  tc.retire_host = [](std::shared_ptr<gp::resource::HostTexture>) {};
+  tc.mips_submission = [] {};
+  tc.mips_take = [] { return std::vector<gp::mips::Op>{}; };
+  tc.tex_take = []() -> std::optional<gp::texevents::Drained> {
+    if (!g_has_tex) return std::nullopt;
+    g_has_tex = false;
+    gp::texevents::Drained d;
+    gp::texevents::Upload u;
+    u.hosted = ho::HostedRef(reinterpret_cast<gp::texevents::Hosted*>(&g_dummy_tex), [](gp::texevents::Hosted*) {});
+    d.uploads.push_back(std::move(u));
+    return d;
+  };
+  tc.tex_due = [] { return std::vector<u64>{}; };
+  tc.lingered = [](u64) { return std::vector<std::pair<u64, ho::HostedRef>>{}; };
+  tc.shader_read = []() -> u32 { return 0xc0; };
+  tc.hosted_texture = [](const ho::HostedRef&) { return reinterpret_cast<ID3D12Resource*>(&g_dummy_tex); };
+  tc.hosted_made = [](const ho::HostedRef&) { return reinterpret_cast<ID3D12Resource*>(&g_dummy_tex); };
+  tc.hosted_ready = [](const ho::HostedRef&) { return true; };
+  tc.hosted_set_sent = [](const ho::HostedRef&, u64) {};
+  tc.upload_copies = [](const gp::texevents::Upload&) -> std::optional<std::vector<std::pair<u32, ho::Footprint>>> {
+    return std::vector<std::pair<u32, ho::Footprint>>{};
+  };
+  tc.transitions = [](ID3D12GraphicsCommandList*, std::span<const ho::Transition>) {};
+  ho::set_texsend_calls(tc);
+
+  auto k = ho::submit_calls();
+  k.object_send = &ho::object_send;
+  k.texture_send = &ho::texture_send;
+  ho::set_submit_calls(k);
+
+  {
+    ho::ListPools& p = ho::list_pools();
+    std::vector<ho::SmallList> kept = std::move(p.small_lists);
+    p.small_lists.clear();
+  }
+  const u64 saved_finished = ho::retirement().finished.load();
+  ho::retirement().finished.store(ho::started());
+
+  // Late graphics submission: prelude lists 500, 501 are prepended, ends shifts by 2, sends_at updates to fence 2.
+  g_has_obj = true;
+  g_has_tex = true;
+  host.sends_at.store(0);
+  g_log.clear();
+  {
+    const auto sent = ho::submit(host, lists(2), true, false, 0, {});
+    REQUIRE(sent.has_value());
+  }
+  CHECK(host.sends_at.load() == 2);
+  CHECK(g_log == "execute 500 501 101\nsignal 1\nexecute 102\nexecute 900\nsignal 2\nrel_prelude 500\nrel_prelude 501\nrelease 900\n");
+
+  // Synchronous submission (late=false): prelude lists execute standalone ahead of submit's lists.
+  g_has_obj = true;
+  g_has_tex = true;
+  g_log.clear();
+  CHECK(!ho::submit(host, lists(2), false, false, 0, {}).has_value());
+  CHECK(g_log.starts_with("settle 2\nexec_standalone 502\nrel_prelude 502\nexec_standalone 503\nrel_prelude 503\nexecute 101 102\n"));
+
+  // Late compute submission (queue=1): prelude lists execute standalone on graphics (reusing 500, 503 via swap-and-pop), not batched onto compute.
+  g_has_obj = true;
+  g_has_tex = true;
+  g_log.clear();
+  {
+    const auto sent = ho::submit(host, lists(2), true, false, 1, {});
+    REQUIRE(sent.has_value());
+  }
+  CHECK(g_log.starts_with("exec_standalone 500\nrel_prelude 500\nexec_standalone 503\nrel_prelude 503\nexecute 101\nsignal 1\nexecute 102\n"));
+
+  ho::retirement().finished.store(saved_finished);
+
+  {
+    ho::ListPools& p = ho::list_pools();
+    std::vector<ho::SmallList> kept = std::move(p.small_lists);
+    p.small_lists.clear();
+  }
+  ho::set_texsend_calls(saved_tex);
+  ho::set_send_calls(saved_sends);
+  ho::set_lists_calls(saved_lists);
+  host.queues = {nullptr, nullptr};
+  g_owned_lists.clear();
 }

@@ -7,13 +7,17 @@
 #include <d3d12.h>
 
 #include <array>
+#include <format>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "larp/core/log.h"
 #include "larp/gpu/descriptor.h"
 #include "larp/gpu/host_relay.h"
 #include "larp/gpu/host_retire.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/slotfree.h"
 #include "larp/gpu/texevents_slots.h"
 
@@ -32,6 +36,84 @@ D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint_of(const Footprint& f) noexcept {
   d.Footprint.Depth = f.depth;
   d.Footprint.RowPitch = f.row_pitch;
   return d;
+}
+
+bool async_texture_copy_supported(ID3D12GraphicsCommandList* list) {
+#ifdef __ID3D12GraphicsCommandList12_INTERFACE_DEFINED__
+  if (list == nullptr || !perf_flags::opt_async_copy_batch()) return false;
+  ID3D12Device* dev = nullptr;
+  if (FAILED(list->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+    return false;
+  }
+  static std::mutex mu;
+  static ID3D12Device* cached_dev = nullptr;
+  static bool cached_supported = false;
+  {
+    const std::lock_guard lock(mu);
+    if (cached_dev == dev) {
+      const bool out = cached_supported;
+      dev->Release();
+      return out;
+    }
+  }
+  struct AsyncCommandsData {
+    u32 impl = 0;
+  } data{};
+  const HRESULT feat_hr = dev->CheckFeatureSupport(static_cast<D3D12_FEATURE>(63), &data, sizeof data);
+  ID3D12GraphicsCommandList12* list12 = nullptr;
+  const HRESULT qi_hr = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
+  const bool has_list12 = SUCCEEDED(qi_hr) && list12 != nullptr;
+  if (list12 != nullptr) list12->Release();
+  const bool supported = SUCCEEDED(feat_hr) && data.impl == 2 && has_list12;
+  {
+    const std::lock_guard lock(mu);
+    cached_dev = dev;
+    cached_supported = supported;
+  }
+  dev->Release();
+  log_text(Level::Info, "larp_gpu::host",
+           std::format("async texture copy batch (ID3D12GraphicsCommandList12::CopyTextureRegions): enabled={} "
+                       "impl={} list12={}",
+                       supported, data.impl, has_list12));
+  return supported;
+#else
+  (void)list;
+  return false;
+#endif
+}
+
+bool real_copy_textures_async(ID3D12GraphicsCommandList* list, std::span<const TextureBufferCopy> copies) {
+#ifdef __ID3D12GraphicsCommandList12_INTERFACE_DEFINED__
+  if (list == nullptr || copies.size() <= 1 || copies.size() > 0xffff'ffffu ||
+      !async_texture_copy_supported(list)) {
+    return false;
+  }
+  ID3D12GraphicsCommandList12* list12 = nullptr;
+  const HRESULT qi = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
+  if (FAILED(qi) || list12 == nullptr) return false;
+  static constexpr D3D12_TEXTURE_COPY_REGION kFullSubresourceRegion{0, 0, 0, nullptr};
+  thread_local std::vector<D3D12_TEXTURE_COPY_DESC> descs;
+  descs.clear();
+  descs.reserve(copies.size());
+  for (const TextureBufferCopy& copy : copies) {
+    D3D12_TEXTURE_COPY_DESC desc{};
+    desc.Type = D3D12_TEXTURE_COPY_DESC_TYPE_BUFFER_TO_TEXTURE;
+    desc.NumRegions = 1;
+    desc.pCopyRegions = &kFullSubresourceRegion;
+    desc.BufferTextureCopy.pBuffer = copy.src_buffer;
+    desc.BufferTextureCopy.pTexture = copy.dst_texture;
+    desc.BufferTextureCopy.SubresourceIndex = copy.dst_subresource;
+    desc.BufferTextureCopy.PlacedFootprint = footprint_of(copy.src_footprint);
+    descs.push_back(desc);
+  }
+  list12->CopyTextureRegions(static_cast<UINT>(descs.size()), descs.data());
+  list12->Release();
+  return true;
+#else
+  (void)list;
+  (void)copies;
+  return false;
+#endif
 }
 
 }  // namespace
@@ -99,6 +181,7 @@ TexSendCalls real_texsend_calls() noexcept {
     from.PlacedFootprint = footprint_of(footprint);
     list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
   };
+  c.copy_textures_async = &real_copy_textures_async;
   c.copy_texture = [](ID3D12GraphicsCommandList* list, ID3D12Resource* to_texture, u32 to_sub,
                       ID3D12Resource* from_texture, u32 from_sub) {
     D3D12_TEXTURE_COPY_LOCATION to{};

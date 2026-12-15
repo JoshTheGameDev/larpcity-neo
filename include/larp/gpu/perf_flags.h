@@ -38,6 +38,19 @@ namespace larp::gpu::perf_flags {
 // amortize moving the backlog when the feeder takes a prefix.
 [[nodiscard]] bool opt_early_copy_signal();
 [[nodiscard]] bool opt_feed_cursor();
+// LARP_OPT_COPY_COALESCE_GAP: max gap in bytes (0..4096, default 0) to bridge
+// between adjacent fed-heap copies during drain.
+[[nodiscard]] u32 copy_coalesce_gap();
+// Opt-in (1 or on): prefer FAST_BUILD over FAST_TRACE for RT top-level acceleration structures.
+[[nodiscard]] bool opt_rt_tlas_fast_build();
+// Opt-in (1 or on): batch disjoint copy-queue buffer copies via ID3D12GraphicsCommandList12::CopyBufferRegions.
+[[nodiscard]] bool opt_async_copy_batch();
+// Opt-in (1 or on): native depth/stencil UAVs (Agility 1.621) to skip depth colour twins.
+[[nodiscard]] bool opt_native_depth_uav();
+// Opt-in (1 or on): GPU timeline CopyDescriptors (Agility 1.722 preview, ResourceBindingTier >= 4).
+[[nodiscard]] bool opt_gpu_copy_descriptors();
+// Opt-in (1 or on): ID3D12GraphicsCommandList11 SignalBarrier/WaitBarrier on copy-queue lists.
+[[nodiscard]] bool opt_fence_barriers();
 [[nodiscard]] bool opted_in(std::optional<std::string_view> value) noexcept;
 
 // For tests: a switch's answer whatever the environment says (0 off, 1 on;
@@ -52,10 +65,16 @@ enum class Flag : u8 {
   OptCopyFeeder,
   OptEarlyCopySignal,
   OptFeedCursor,
+  OptRtTlasFastBuild,
+  OptAsyncCopyBatch,
+  OptNativeDepthUav,
+  OptGpuCopyDescriptors,
+  OptFenceBarriers,
   Count,
 };
 namespace detail {
 void force(Flag flag, std::optional<bool> on) noexcept;
+void force_copy_coalesce_gap(std::optional<u32> gap) noexcept;
 }
 
 }  // namespace larp::gpu::perf_flags

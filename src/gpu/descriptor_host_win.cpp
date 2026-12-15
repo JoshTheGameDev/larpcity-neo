@@ -17,7 +17,9 @@
 #include "larp/gpu/formats.h"
 #include "larp/gpu/frame.h"
 #include "larp/gpu/host.h"
+#include "larp/gpu/host_device.h"
 #include "larp/gpu/host_memory.h"
+#include "larp/gpu/host_retire.h"
 #include "larp/gpu/perf_flags.h"
 #include "larp/gpu/sampler.h"
 
@@ -58,7 +60,8 @@ bool aniso_point_mip(ID3D12Device* dev) {
   return ask(false);
 }
 
-static_assert(sizeof(D3D12_SHADER_RESOURCE_VIEW_DESC) == 40 && sizeof(D3D12_UNORDERED_ACCESS_VIEW_DESC) == 40);
+static_assert(sizeof(D3D12_SHADER_RESOURCE_VIEW_DESC) == 40 && sizeof(D3D12_UNORDERED_ACCESS_VIEW_DESC) >= 40);
+static_assert(offsetof(D3D12_UNORDERED_ACCESS_VIEW_DESC, Buffer) == 8);
 static_assert(sizeof(D3D12_SAMPLER_DESC) == sizeof(std::array<u32, 13>));
 static_assert(sizeof(D3D12_SAMPLER_DESC) == sizeof(sampler::HostDesc));
 
@@ -106,14 +109,14 @@ std::array<u32, 10> first_ten(const std::array<u32, 16>& desc) noexcept {
 // A view description from its words, with the format as the host has it.
 D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc(std::array<u32, 10> words) noexcept {
   words[0] = formats::pc_format(words[0]);
-  D3D12_SHADER_RESOURCE_VIEW_DESC desc;
-  std::memcpy(&desc, words.data(), sizeof desc);
+  D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+  std::memcpy(&desc, words.data(), sizeof words);
   return desc;
 }
 D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc(std::array<u32, 10> words) noexcept {
   words[0] = formats::pc_format(words[0]);
-  D3D12_UNORDERED_ACCESS_VIEW_DESC desc;
-  std::memcpy(&desc, words.data(), sizeof desc);
+  D3D12_UNORDERED_ACCESS_VIEW_DESC desc{};
+  std::memcpy(&desc, words.data(), sizeof words);
   return desc;
 }
 
@@ -573,6 +576,29 @@ std::optional<D3D12_UNORDERED_ACCESS_VIEW_DESC> twin_uav(ID3D12Resource* twin,
   return desc;
 }
 
+D3D12_UNORDERED_ACCESS_VIEW_DESC native_depth_uav_desc(ID3D12Resource* texture,
+                                                       const D3D12_UNORDERED_ACCESS_VIEW_DESC* title) {
+  const D3D12_RESOURCE_DESC d = texture->GetDesc();
+  D3D12_UNORDERED_ACCESS_VIEW_DESC desc{};
+  if (title != nullptr) {
+    desc = *title;
+  } else {
+    desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    if (d.DepthOrArraySize > 1) {
+      desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray = {};
+      desc.Texture2DArray.ArraySize = d.DepthOrArraySize;
+    }
+  }
+  const u32 own = static_cast<u32>(d.Format);
+  const u32 view = static_cast<u32>(desc.Format);
+  if (own == 53 && (view == 0 || view == 53 || view == 55))
+    desc.Format = static_cast<DXGI_FORMAT>(56);
+  else if (own == 39 && (view == 0 || view == 39 || view == 40))
+    desc.Format = static_cast<DXGI_FORMAT>(41);
+  return desc;
+}
+
 // buffer_srv on `shadow`, the copy of the title buffer [address, address +
 // len): the buffer of the host's on the element grid it was made on instead
 // of the copy's own (a typed view off the copy's elements,
@@ -922,6 +948,38 @@ u8 null_kind_for(const View& v) {
   if (const auto* const u = std::get_if<Unordered>(&v))
     return buffer_object(u->resource) || (u->desc && (*u->desc)[1] == 1) ? null_kind_buf_uav(v) : kNullKindOther;
   return kNullKindOther;
+}
+
+u8 null_kind_for_view(const View& v) {
+  const u8 basic = null_kind_for(v);
+  if (basic != kNullKindOther) return basic;
+  const auto buffer_object = [](usize r) { return resource::buffer_bytes(object_of(r)).has_value(); };
+  auto uav_kind_of = [&](std::optional<u32> dim) -> u8 {
+    if (!dim) return static_cast<u8>((null_uav_format(unordered_format(v)) == DXGI_FORMAT_R32_FLOAT ? kUavFloat : kUavUint) |
+                                     D3D12_UAV_DIMENSION_TEXTURE2D);
+    const D3D12_UNORDERED_ACCESS_VIEW_DESC d = null_uav_desc(dim, unordered_format(v));
+    return uav_kind(d);
+  };
+  if (const auto* const p = std::get_if<Placed>(&v)) {
+    if (!p->unordered) {
+      const u8 k = srv_kind(p->desc[1]);
+      return k != kNullKindOther ? k : kNullKindDefaultSrv;
+    }
+    return uav_kind_of(p->desc[1]);
+  }
+  if (const auto* const s = std::get_if<Shader>(&v)) {
+    if (buffer_object(s->resource) || (s->desc && (*s->desc)[1] == 1)) return kNullKindBufSrv;
+    if (s->desc) {
+      const u8 k = srv_kind((*s->desc)[1]);
+      if (k != kNullKindOther) return k;
+    }
+    return kNullKindDefaultSrv;
+  }
+  if (const auto* const u = std::get_if<Unordered>(&v)) {
+    if (buffer_object(u->resource) || (u->desc && (*u->desc)[1] == 1)) return null_kind_buf_uav(v);
+    return uav_kind_of(u->desc ? std::optional<u32>((*u->desc)[1]) : std::nullopt);
+  }
+  return kNullKindDefaultSrv;
 }
 
 std::array<u32, 10> null_uav_buffer_words(const View& v) { return view_words(null_uav_buffer_desc(v)); }
@@ -1388,6 +1446,8 @@ std::optional<MadeView> make(const View& v, usize at, BufferCopy* owner) {
     if (twin_view) {
       desc = twin_view;
       texture = twin;
+    } else if (resource::native_depth_uav(named)) {
+      desc = native_depth_uav_desc(texture, desc ? &*desc : nullptr);
     }
     if (!fits(texture, desc ? &desc->Format : nullptr, true, {})) return std::nullopt;
     if (desc && !in_texture(texture, view_words(*desc), 2, true)) return std::nullopt;
@@ -1567,6 +1627,105 @@ struct SlotLock {
   SRWLOCK& lock;
 };
 
+constexpr u32 kNullProtoCount = 32;
+
+std::optional<u32> null_proto_index(u8 kind) noexcept {
+  switch (kind) {
+    case kNullKindDefaultSrv: return 0u;
+    case kNullKindCbv: return 1u;
+    case kNullKindBufSrv: return 2u;
+    case kNullKindBufUavRaw: return 3u;
+    case kNullKindBufUav: return 4u;
+    case kNullKindBufUavFloat: return 5u;
+    default: break;
+  }
+  const u8 hi = static_cast<u8>(kind & 0xF0);
+  const u8 dim = static_cast<u8>(kind & 15);
+  if (hi == kSrvTexture && dim >= 2 && dim <= 10) return 6u + static_cast<u32>(dim - 2);
+  if (hi == kUavUint || hi == kUavFloat) {
+    const u32 base = hi == kUavUint ? 15u : 20u;
+    switch (dim) {
+      case 2: return base + 0u;
+      case 3: return base + 1u;
+      case 4: return base + 2u;
+      case 5: return base + 3u;
+      case 8: return base + 4u;
+      default: return std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+
+std::mutex g_view_heaps_mu;
+std::vector<std::weak_ptr<HostHeap::GpuCopyQueue>> g_view_heaps;
+std::atomic<u64> g_pending_gpu_copy_count{0};
+
+struct HeapRef {
+  ID3D12DescriptorHeap* ptr = nullptr;
+  HeapRef() = default;
+  explicit HeapRef(ID3D12DescriptorHeap* p) noexcept : ptr(p) {
+    if (ptr != nullptr) ptr->AddRef();
+  }
+  HeapRef(HeapRef&& o) noexcept : ptr(std::exchange(o.ptr, nullptr)) {}
+  HeapRef& operator=(HeapRef&& o) noexcept {
+    if (this != &o) {
+      if (ptr != nullptr) ptr->Release();
+      ptr = std::exchange(o.ptr, nullptr);
+    }
+    return *this;
+  }
+  HeapRef(const HeapRef&) = delete;
+  HeapRef& operator=(const HeapRef&) = delete;
+  ~HeapRef() {
+    if (ptr != nullptr) ptr->Release();
+  }
+};
+
+}  // namespace
+
+struct HostHeap::GpuCopyQueue {
+  std::mutex mu;
+  bool alive = true;
+  const HostHeap* owner = nullptr;
+  ID3D12DescriptorHeap* heap = nullptr;  // borrowed from owner while alive == true
+  u64 gpu_base = 0;
+  usize cpu_base = 0;
+  u32 step = 0;
+  u32 dynamic_base = 0;
+  u32 dynamic_count = 0;
+  std::vector<PendingDescriptorCopy> copies;
+  std::vector<u32> dynamic_returns;
+  std::vector<gpu::host::Retired> staged_returns;
+};
+
+namespace {
+
+struct CallbackToken {
+  std::function<void()> fn;
+  CallbackToken() = default;
+  explicit CallbackToken(std::function<void()> f) noexcept : fn(std::move(f)) {}
+  CallbackToken(CallbackToken&&) noexcept = default;
+  CallbackToken& operator=(CallbackToken&&) noexcept = default;
+  CallbackToken(const CallbackToken&) = delete;
+  CallbackToken& operator=(const CallbackToken&) = delete;
+  ~CallbackToken() {
+    if (fn) fn();
+  }
+};
+
+struct DynamicReturnToken {
+  std::weak_ptr<HostHeap::GpuCopyQueue> queue;
+  std::vector<u32> offsets;
+  DynamicReturnToken() = default;
+  DynamicReturnToken(std::weak_ptr<HostHeap::GpuCopyQueue> q, std::vector<u32> offs) noexcept
+      : queue(std::move(q)), offsets(std::move(offs)) {}
+  DynamicReturnToken(DynamicReturnToken&&) noexcept = default;
+  DynamicReturnToken& operator=(DynamicReturnToken&&) noexcept = default;
+  DynamicReturnToken(const DynamicReturnToken&) = delete;
+  DynamicReturnToken& operator=(const DynamicReturnToken&) = delete;
+  ~DynamicReturnToken();
+};
+
 }  // namespace
 
 std::unique_ptr<HostHeap> HostHeap::make(bool sampler, u32 count) {
@@ -1687,10 +1846,11 @@ std::unique_ptr<HostHeap> HostHeap::make(bool sampler, u32 count) {
   // The dynamic slots that are never handed out. (A view heap's first
   // dynamic slot is the heap view's for good: heap_view.)
   namespace pages = shader::emit::constant_pages;
-  static_assert(pages::kFirst + pages::kCount < kSingles);
+  static_assert(pages::kFirst + pages::kCount + kNullProtoCount < kSingles);
   const u32 kFixed = !sampler && (shader::emit::shader_opt() & shader::emit::kOptPages)
                          ? pages::kFirst + pages::kCount : 1u;
   if (kFixed > 1) hh.next_ = kFixed;
+  const u32 proto_reserved = !sampler && hh.dynamic_ > kFixed + kNullProtoCount ? kNullProtoCount : 0u;
   u8 mode = 0;
   {
     char value[8];
@@ -1720,12 +1880,27 @@ std::unique_ptr<HostHeap> HostHeap::make(bool sampler, u32 count) {
   hh.kept_count_ = slots_end;
   hh.taken_.assign(hh.dynamic_, false);
   for (u32 i = 0; i < std::min(kFixed, hh.dynamic_); ++i) hh.taken_[i] = true;
-  hh.free_.store(hh.dynamic_ > kFixed ? hh.dynamic_ - kFixed : 0, std::memory_order_relaxed);
+  for (u32 i = hh.dynamic_ - proto_reserved; i < hh.dynamic_; ++i) hh.taken_[i] = true;
+  hh.free_.store(hh.dynamic_ > kFixed + proto_reserved ? hh.dynamic_ - kFixed - proto_reserved : 0,
+                 std::memory_order_relaxed);
   // A slot never written is undefined: shaders reading one (a slot the
   // title wrote in a way we do not know, or a table entry no used-resource
   // entry names) read a wild address. Every slot starts null instead.
   const auto started = std::chrono::steady_clock::now();
   hh.fill_null(static_cast<i32>(kind), size);
+  if (!sampler && proto_reserved == kNullProtoCount) {
+    hh.fill_null_prototypes();
+    hh.gpu_queue_ = std::make_shared<GpuCopyQueue>();
+    hh.gpu_queue_->owner = &hh;
+    hh.gpu_queue_->heap = hh.heap_;
+    hh.gpu_queue_->gpu_base = hh.gpu_;
+    hh.gpu_queue_->cpu_base = hh.cpu_;
+    hh.gpu_queue_->step = hh.step_;
+    hh.gpu_queue_->dynamic_base = hh.dynamic_base_;
+    hh.gpu_queue_->dynamic_count = hh.dynamic_;
+    const std::lock_guard lock(g_view_heaps_mu);
+    g_view_heaps.push_back(hh.gpu_queue_);
+  }
   LARP_LOG(Debug, "gpu", "host descriptor heap: its slots made null",
            log_arg("ms", std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - started)
@@ -1736,12 +1911,64 @@ std::unique_ptr<HostHeap> HostHeap::make(bool sampler, u32 count) {
 }
 
 HostHeap::~HostHeap() {
+  if (gpu_queue_) {
+    {
+      const std::lock_guard lock(g_view_heaps_mu);
+      std::erase_if(g_view_heaps, [&](const auto& w) {
+        const auto s = w.lock();
+        return !s || s == gpu_queue_;
+      });
+    }
+    std::vector<gpu::host::Retired> dropped_staged;
+    {
+      const std::lock_guard lock(gpu_queue_->mu);
+      gpu_queue_->alive = false;
+      gpu_queue_->owner = nullptr;
+      gpu_queue_->heap = nullptr;
+      if (!gpu_queue_->copies.empty()) {
+        g_pending_gpu_copy_count.fetch_sub(gpu_queue_->copies.size(), std::memory_order_acq_rel);
+        gpu_queue_->copies.clear();
+      }
+      gpu_queue_->dynamic_returns.clear();
+      dropped_staged = std::exchange(gpu_queue_->staged_returns, {});
+    }
+    // Destroy staged return tokens after releasing gpu_queue_->mu to avoid lock inversion with stage::Heap::free_mu.
+    dropped_staged.clear();
+  }
   if (kept_ != nullptr) {
     for (u32 i = 0; i < kept_count_; ++i)
       if (kept_[i].resource != nullptr) kept_[i].resource->Release();
     std::free(kept_);
   }
   if (heap_ != nullptr) heap_->Release();
+}
+
+void HostHeap::fill_null_prototypes() const {
+  if (sampler_ || dynamic_ < kNullProtoCount) return;
+  const u32 proto_base = dynamic_base_ + dynamic_ - kNullProtoCount;
+  constexpr u8 kStaticKinds[] = {
+      kNullKindDefaultSrv, kNullKindCbv, kNullKindBufSrv, kNullKindBufUavRaw, kNullKindBufUav, kNullKindBufUavFloat,
+  };
+  for (const u8 kind : kStaticKinds) {
+    if (const auto idx = null_proto_index(kind)) {
+      const usize at = cpu(proto_base + *idx);
+      if (kind == kNullKindDefaultSrv)
+        null_view(at);
+      else
+        clear_dynamic(kind, at);
+    }
+  }
+  for (u32 dim = 2; dim <= 10; ++dim) {
+    const u8 kind = static_cast<u8>(kSrvTexture | dim);
+    if (const auto idx = null_proto_index(kind)) clear_dynamic(kind, cpu(proto_base + *idx));
+  }
+  constexpr u32 kUavDims[] = {2, 3, 4, 5, 8};
+  for (const u32 dim : kUavDims) {
+    for (const u8 base : {kUavUint, kUavFloat}) {
+      const u8 kind = static_cast<u8>(base | dim);
+      if (const auto idx = null_proto_index(kind)) clear_dynamic(kind, cpu(proto_base + *idx));
+    }
+  }
 }
 
 // Makes the first `total` slots null: one null slot in a CPU-side heap,
@@ -2028,6 +2255,63 @@ void HostHeap::remember_dynamic(u32 index, u8 kind) const noexcept {
 void HostHeap::release(u32 first, u32 n) const {
   if (first < dynamic_base_) return;
   const u32 at = first - dynamic_base_;
+  if (!sampler_ && gpu_queue_ && perf_flags::opt_gpu_copy_descriptors() &&
+      gpu::host::cached_agility_caps().gpu_copy_descriptors) {
+    std::vector<ID3D12Resource*> old;
+    std::vector<PendingDescriptorCopy> copies;
+    std::vector<u32> deferred_offsets;
+    {
+      const std::lock_guard lock(next_mu_);
+      const u32 usable = dynamic_ > kNullProtoCount ? dynamic_ - kNullProtoCount : dynamic_;
+      const usize end = std::min<u64>(u64{at} + u64{n}, usable);
+      if (usize{at} <= end && end <= taken_.size()) {
+        const u32 proto_base = dynamic_base_ + dynamic_ - kNullProtoCount;
+        u32 given_now = 0;
+        for (usize idx = at; idx < end; ++idx) {
+          if (!taken_[idx]) continue;
+          const usize kept_idx = usize{dynamic_base_} + idx;
+          const u32 slot = static_cast<u32>(kept_idx);
+          auto& marker = null_kind_[count_ + idx];
+          const u8 kind = marker.load(std::memory_order_relaxed);
+          const auto proto = kind != kNullKindOther ? null_proto_index(kind) : std::nullopt;
+          if (kept_idx < kept_count_) {
+            const SlotLock slot_lock(kept_[kept_idx].lock);
+            if (ID3D12Resource* const r = std::exchange(kept_[kept_idx].resource, nullptr)) old.push_back(r);
+          }
+          if (proto) {
+            set_shift(slot, 0);
+            marker.store(kNullKindOther, std::memory_order_relaxed);
+            copies.push_back(PendingDescriptorCopy{proto_base + *proto, slot, 1});
+            deferred_offsets.push_back(static_cast<u32>(idx));
+            // Lifetime safety: keep taken_[idx] == true until the prelude list carrying CopyDescriptors finishes.
+          } else {
+            if (kind != kNullKindOther) {
+              clear_dynamic(kind, cpu(slot));
+              set_shift(slot, 0);
+              marker.store(kNullKindOther, std::memory_order_relaxed);
+            }
+            taken_[idx] = false;
+            ++given_now;
+          }
+        }
+        if (given_now > 0) {
+          free_.fetch_add(given_now, std::memory_order_relaxed);
+          too_long_.store(~u32{0}, std::memory_order_relaxed);
+        }
+      }
+    }
+    for (ID3D12Resource* const resource : old) retire(resource);
+    if (!copies.empty()) {
+      const std::lock_guard q_lock(gpu_queue_->mu);
+      if (gpu_queue_->alive) {
+        gpu_queue_->copies.insert(gpu_queue_->copies.end(), copies.begin(), copies.end());
+        gpu_queue_->dynamic_returns.insert(gpu_queue_->dynamic_returns.end(), deferred_offsets.begin(),
+                                           deferred_offsets.end());
+        g_pending_gpu_copy_count.fetch_add(copies.size(), std::memory_order_release);
+      }
+    }
+    return;
+  }
   const std::vector<ID3D12Resource*> old = give_back<ID3D12Resource*>(
       next_mu_, taken_, kept_count_, dynamic_base_, dynamic_, at, n,
       [&](usize index) {
@@ -2397,5 +2681,202 @@ void reset() noexcept {
   g_ranges.clear();
 }
 }  // namespace detail
+
+void HostHeap::return_dynamic_offsets(const u32* offsets, usize count) const {
+  const std::lock_guard lock(next_mu_);
+  u32 given = 0;
+  for (usize k = 0; k < count; ++k) {
+    const u32 off = offsets[k];
+    if (off < taken_.size() && taken_[off]) {
+      taken_[off] = false;
+      ++given;
+    }
+  }
+  if (given > 0) {
+    free_.fetch_add(given, std::memory_order_relaxed);
+    too_long_.store(~u32{0}, std::memory_order_relaxed);
+  }
+}
+
+namespace {
+DynamicReturnToken::~DynamicReturnToken() {
+  if (offsets.empty()) return;
+  if (const auto q = queue.lock()) {
+    const std::lock_guard q_lock(q->mu);
+    if (q->alive && q->owner != nullptr) {
+      q->owner->return_dynamic_offsets(offsets.data(), offsets.size());
+    }
+  }
+}
+}  // namespace
+
+namespace {
+
+u32 flush_gpu_copy_queue(ID3D12GraphicsCommandList* prelude_list, const std::shared_ptr<HostHeap::GpuCopyQueue>& q) {
+  if (!q) return 0;
+  std::vector<PendingDescriptorCopy> copies;
+  std::vector<u32> dynamic_returns;
+  std::vector<gpu::host::Retired> staged_returns;
+  HeapRef heap_ref;
+  u64 gpu_base = 0;
+  usize cpu_base = 0;
+  u32 step = 0;
+  {
+    const std::lock_guard lock(q->mu);
+    if (!q->alive) return 0;
+    copies = std::exchange(q->copies, {});
+    dynamic_returns = std::exchange(q->dynamic_returns, {});
+    staged_returns = std::exchange(q->staged_returns, {});
+    heap_ref = HeapRef(q->heap);
+    gpu_base = q->gpu_base;
+    cpu_base = q->cpu_base;
+    step = q->step;
+  }
+  if (!copies.empty()) {
+    g_pending_gpu_copy_count.fetch_sub(copies.size(), std::memory_order_acq_rel);
+  }
+  if (copies.empty()) {
+    // Nothing to copy on GPU: dynamic_returns / staged_returns drop cleanly here.
+    DynamicReturnToken(q, std::move(dynamic_returns));
+    return 0;
+  }
+
+  const auto gpu_handle_at = [gpu_base, step](u32 slot) noexcept { return gpu_base + u64{slot} * u64{step}; };
+  const auto cpu_at = [cpu_base, step](u32 slot) noexcept { return cpu_base + usize{slot} * usize{step}; };
+
+#ifdef __ID3D12CommandListGpuCopyDescriptors_INTERFACE_DEFINED__
+  if (prelude_list != nullptr && heap_ref.ptr != nullptr) {
+    ID3D12CommandListGpuCopyDescriptors* gpu_copy = nullptr;
+    ID3D12GraphicsCommandList7* list7 = nullptr;
+    const HRESULT q1 = prelude_list->QueryInterface(__uuidof(ID3D12CommandListGpuCopyDescriptors),
+                                                    reinterpret_cast<void**>(&gpu_copy));
+    const HRESULT q2 = prelude_list->QueryInterface(__uuidof(ID3D12GraphicsCommandList7),
+                                                    reinterpret_cast<void**>(&list7));
+    if (SUCCEEDED(q1) && gpu_copy != nullptr && SUCCEEDED(q2) && list7 != nullptr) {
+      ID3D12DescriptorHeap* const heaps[] = {heap_ref.ptr};
+      prelude_list->SetDescriptorHeaps(1, heaps);
+      thread_local std::vector<D3D12_COPY_DESCRIPTORS_RANGE> ranges;
+      ranges.clear();
+      ranges.reserve(copies.size());
+      u32 min_dst = ~u32{0};
+      u32 max_dst = 0;
+      for (const PendingDescriptorCopy& c : copies) {
+        if (c.count == 0) continue;
+        D3D12_COPY_DESCRIPTORS_RANGE r{};
+        r.NumDescriptors = c.count;
+        r.DestRangeStart.ptr = gpu_handle_at(c.dst_slot);
+        r.SrcRangeStart.ptr = gpu_handle_at(c.src_slot);
+        ranges.push_back(r);
+        min_dst = std::min(min_dst, c.dst_slot);
+        max_dst = std::max(max_dst, c.dst_slot + c.count - 1);
+      }
+      if (!ranges.empty()) {
+        gpu_copy->CopyDescriptors(static_cast<UINT>(ranges.size()), ranges.data(),
+                                  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        D3D12_DESCRIPTOR_HEAP_BARRIER barrier{};
+        barrier.SyncBefore = D3D12_BARRIER_SYNC_COPY;
+        barrier.SyncAfter = D3D12_BARRIER_SYNC_ALL_SHADING;
+        barrier.AccessBefore = D3D12_BARRIER_ACCESS_COPY_DEST;
+        barrier.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+        barrier.BaseDescriptor.ptr = gpu_handle_at(min_dst);
+        barrier.NumDescriptors = (max_dst - min_dst) + 1;
+        D3D12_BARRIER_GROUP group{};
+        group.Type = D3D12_BARRIER_TYPE_DESCRIPTOR_HEAP;
+        group.NumBarriers = 1;
+        group.pDescriptorHeapBarriers = &barrier;
+        list7->Barrier(1, &group);
+      }
+      list7->Release();
+      gpu_copy->Release();
+      if (!ranges.empty()) {
+        gpu::host::retire(std::move(heap_ref));
+      }
+      if (!dynamic_returns.empty()) {
+        gpu::host::retire(DynamicReturnToken(q, std::move(dynamic_returns)));
+      }
+      for (gpu::host::Retired& tok : staged_returns) {
+        gpu::host::retire(std::move(tok));
+      }
+      return static_cast<u32>(ranges.size());
+    }
+    if (list7 != nullptr) list7->Release();
+    if (gpu_copy != nullptr) gpu_copy->Release();
+  }
+#else
+  (void)prelude_list;
+#endif
+
+  // CPU fallback if preview interface is unavailable.
+  if (ID3D12Device* const dev = device(); dev != nullptr && heap_ref.ptr != nullptr) {
+    for (const PendingDescriptorCopy& c : copies) {
+      dev->CopyDescriptorsSimple(c.count, cpu_handle(cpu_at(c.dst_slot)), cpu_handle(cpu_at(c.src_slot)),
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    }
+  }
+  DynamicReturnToken(q, std::move(dynamic_returns));
+  return 0;
+}
+
+}  // namespace
+
+u32 flush_gpu_descriptor_copies(ID3D12GraphicsCommandList* prelude_list, const HostHeap& heap) {
+  return flush_gpu_copy_queue(prelude_list, heap.gpu_queue_);
+}
+
+bool has_pending_gpu_descriptor_copies() noexcept {
+  return g_pending_gpu_copy_count.load(std::memory_order_acquire) != 0;
+}
+
+u32 flush_all_gpu_descriptor_copies(ID3D12GraphicsCommandList* prelude_list) {
+  std::vector<std::shared_ptr<HostHeap::GpuCopyQueue>> queues;
+  {
+    const std::lock_guard lock(g_view_heaps_mu);
+    queues.reserve(g_view_heaps.size());
+    std::erase_if(g_view_heaps, [&](const auto& w) {
+      auto q = w.lock();
+      if (!q) return true;
+      queues.push_back(std::move(q));
+      return false;
+    });
+  }
+  u32 total = 0;
+  for (const auto& q : queues) {
+    total += flush_gpu_copy_queue(prelude_list, q);
+  }
+  return total;
+}
+
+bool has_gpu_null_prototype(u8 kind) noexcept { return null_proto_index(kind).has_value(); }
+
+bool enqueue_gpu_null_batch(ID3D12DescriptorHeap* heap, std::span<const std::pair<u32, u8>> slot_kinds,
+                            std::function<void()> on_done) {
+  if (heap == nullptr || slot_kinds.empty() || !on_done) return false;
+  for (const auto& [dst_slot, kind] : slot_kinds) {
+    (void)dst_slot;
+    if (!null_proto_index(kind)) return false;
+  }
+  std::shared_ptr<HostHeap::GpuCopyQueue> target;
+  {
+    const std::lock_guard lock(g_view_heaps_mu);
+    std::erase_if(g_view_heaps, [&](const auto& w) {
+      auto q = w.lock();
+      if (!q) return true;
+      if (!target && q->heap == heap) target = std::move(q);
+      return false;
+    });
+  }
+  if (!target) return false;
+  const std::lock_guard lock(target->mu);
+  if (!target->alive || target->heap != heap || target->dynamic_count < kNullProtoCount) return false;
+  const u32 proto_base = target->dynamic_base + target->dynamic_count - kNullProtoCount;
+  target->copies.reserve(target->copies.size() + slot_kinds.size());
+  for (const auto& [dst_slot, kind] : slot_kinds) {
+    const auto proto = null_proto_index(kind);
+    target->copies.push_back(PendingDescriptorCopy{proto_base + *proto, dst_slot, 1});
+  }
+  target->staged_returns.emplace_back(CallbackToken(std::move(on_done)));
+  g_pending_gpu_copy_count.fetch_add(slot_kinds.size(), std::memory_order_release);
+  return true;
+}
 
 }  // namespace larp::gpu::descriptor::host

@@ -12,6 +12,7 @@ namespace {
 
 // What a test forced: 0 nothing, 1 off, 2 on.
 std::atomic<u8> g_forced[static_cast<usize>(Flag::Count)];
+std::atomic<i32> g_forced_copy_coalesce_gap{-1};
 
 bool blank(char c) noexcept { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
@@ -108,9 +109,76 @@ bool opt_copy_feeder() {
   return answer(Flag::OptCopyFeeder, on);
 }
 
+bool opt_rt_tlas_fast_build() {
+  static const bool on = read("LARP_RT_TLAS_FAST_BUILD", "prefer fast build for RT top-level structures", false);
+  return answer(Flag::OptRtTlasFastBuild, on);
+}
+
+bool opt_async_copy_batch() {
+  static const bool on = read("LARP_ASYNC_COPY_BATCH", "batched async CopyBufferRegions", false);
+  return answer(Flag::OptAsyncCopyBatch, on);
+}
+
+bool opt_native_depth_uav() {
+  static const bool on = read("LARP_NATIVE_DEPTH_UAV", "native depth/stencil UAVs (1.621)", false);
+  return answer(Flag::OptNativeDepthUav, on);
+}
+
+bool opt_gpu_copy_descriptors() {
+  static const bool on = read("LARP_GPU_COPY_DESCRIPTORS", "GPU timeline CopyDescriptors (1.722 preview)", false);
+  return answer(Flag::OptGpuCopyDescriptors, on);
+}
+
+bool opt_fence_barriers() {
+  static const bool on = read("LARP_FENCE_BARRIERS", "command-list fence barriers (1.620+)", false);
+  return answer(Flag::OptFenceBarriers, on);
+}
+
+u32 copy_coalesce_gap() {
+  static const u32 env_gap = []() -> u32 {
+    char value[64];
+    const DWORD n = GetEnvironmentVariableA("LARP_OPT_COPY_COALESCE_GAP", value, sizeof value);
+    u32 gap = 0u;
+    if (n > 0 && n < sizeof value) {
+      std::string_view v(value, n);
+      while (!v.empty() && blank(v.front())) v.remove_prefix(1);
+      while (!v.empty() && blank(v.back())) v.remove_suffix(1);
+      if (!v.empty()) {
+        u64 parsed = 0;
+        bool ok = true;
+        for (const char c : v) {
+          if (c < '0' || c > '9') {
+            ok = false;
+            break;
+          }
+          parsed = parsed * 10u + static_cast<u64>(c - '0');
+          if (parsed > 4096u) {
+            parsed = 4096u;
+            break;
+          }
+        }
+        if (ok) gap = static_cast<u32>(parsed);
+      }
+    }
+    log_text(Level::Info, "larp_gpu::perf_flags",
+             "perf: fed heap copy coalesce gap (LARP_OPT_COPY_COALESCE_GAP) bytes=" + std::to_string(gap));
+    return gap;
+  }();
+  const i32 forced = g_forced_copy_coalesce_gap.load(std::memory_order_relaxed);
+  return forced >= 0 ? static_cast<u32>(forced) : env_gap;
+}
+
 namespace detail {
 void force(Flag flag, std::optional<bool> on) noexcept {
   g_forced[static_cast<usize>(flag)].store(on ? (*on ? u8{2} : u8{1}) : u8{0}, std::memory_order_relaxed);
+}
+void force_copy_coalesce_gap(std::optional<u32> gap) noexcept {
+  if (!gap) {
+    g_forced_copy_coalesce_gap.store(-1, std::memory_order_relaxed);
+  } else {
+    const u32 clamped = *gap > 4096u ? 4096u : *gap;
+    g_forced_copy_coalesce_gap.store(static_cast<i32>(clamped), std::memory_order_relaxed);
+  }
 }
 }  // namespace detail
 

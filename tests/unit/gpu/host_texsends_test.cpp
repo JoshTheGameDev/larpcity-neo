@@ -587,3 +587,208 @@ TEST(host_texsends_collect_slots_showing_skips_repeats_and_missing) {
   CHECK((te::detail::collect_slots_showing(addresses, by_address) == std::vector<u64>{11, 12, 13}));
   CHECK(te::detail::collect_slots_showing(std::span<const u64>{}, by_address).empty());
 }
+
+TEST(gpu_host_texsends_merged_mips_and_drain_one_list) {
+  g_no_list = false;
+  g_h1.ready = false;
+  g_h2.ready = true;
+  with_stand_ins([](ho::Host& host) {
+    mips::Op up;
+    up.kind = mips::Op::Kind::Upload;
+    up.into = hosted(g_h1);
+    up.buffer = te::ResourceRef::adopt(buf(g_b1));
+    up.copies = {{2, ho::Footprint{}}};
+    mips::Op shows;
+    shows.kind = mips::Op::Kind::Shows;
+    shows.handle = 7;
+    shows.into = hosted(g_h1);
+    g_ops.push_back(std::move(up));
+    g_ops.push_back(std::move(shows));
+
+    te::Drained d;
+    d.unbind.emplace_back(9, hosted(g_h2));
+    te::Upload u1;
+    u1.hosted = hosted(g_h1);
+    u1.from = te::ResourceRef::adopt(buf(g_b2));
+    d.uploads.push_back(std::move(u1));
+    te::Upload u2;
+    u2.hosted = hosted(g_h2);
+    u2.from = te::ResourceRef::adopt(buf(g_b1));
+    d.uploads.push_back(std::move(u2));
+    d.mirrors = {11};
+    g_drained = std::move(d);
+
+    ho::retirement().finished.store(0);
+    ho::PendingPreludeLists pending;
+    {
+      const ho::ScopedPreludeLists scope(&pending);
+      ho::texture_send(host, 5);
+    }
+    const std::vector<std::string> want{
+        "linger 9 T2 5",
+        "graphics_send 2",
+        "copy L1 T1[2] <- B1",
+        "barriers L1 T1:400>c0",
+        "barriers L1 T1:c0>400 T2:c0>400",
+        "copy L1 T1[0] <- B2",
+        "copy L1 T2[0] <- B1",
+        "barriers L1 T1:400>c0 T2:400>c0",
+        "sent T1 5",
+        "handle_sent 7 T1",
+        "mips sent 7",
+        "sent T1 5",
+        "sent T2 5",
+        "retire B1",
+        "retire B2",
+        "retire B1",
+        "remake 8",
+        "mirror 11",
+        "lingered 0",
+        "unmake 9 T2",
+        "nulled",
+    };
+    CK(pending.raw.size() == 1);
+    CK(g_said == want);
+    CK(g_h1.ready && ho::list_pools().small_lists.size() == 1 && ho::list_pools().small_lists[0].number == 5);
+  });
+}
+
+TEST(gpu_host_texsends_scoped_prelude_defers_execution) {
+  g_no_list = false;
+  g_h1.ready = true;
+  with_stand_ins([](ho::Host& host) {
+    ho::ListsCalls lc = ho::lists_calls();
+    lc.layer = [](ID3D12GraphicsCommandList* l, bool ahead, const char*) {
+      say(std::format("layer {} ahead={}", name(l), ahead ? 1 : 0));
+    };
+    lc.release = [](void* p) {
+      if (p != nullptr) say(std::format("release {}", name(p)));
+    };
+    ho::set_lists_calls(lc);
+
+    static int fake_host = 0;
+    auto host_copy = std::shared_ptr<larp::gpu::resource::HostTexture>(
+        reinterpret_cast<larp::gpu::resource::HostTexture*>(&fake_host), [](larp::gpu::resource::HostTexture*) {});
+    te::ObjectUpload ou;
+    ou.host = host_copy;
+    ou.buffer = te::ResourceRef::adopt(buf(g_b1));
+    ou.copies = {{0, ho::Footprint{}}};
+    g_objects.push_back(std::move(ou));
+
+    te::Drained d;
+    te::Upload tu;
+    tu.hosted = hosted(g_h1);
+    tu.from = te::ResourceRef::adopt(buf(g_b2));
+    d.uploads.push_back(std::move(tu));
+    g_drained = std::move(d);
+
+    {
+      ho::PendingPreludeLists pending;
+      {
+        const ho::ScopedPreludeLists scope(&pending);
+        ho::object_send(host, 9);
+        ho::texture_send(host, 9);
+      }
+      REQUIRE(pending.raw.size() == 2);
+      CK(name(pending.raw[0]) == "L1" && name(pending.raw[1]) == "L2");
+      for (const std::string& entry : g_said) {
+        CK(!entry.starts_with("execute "));
+      }
+      CK(std::ranges::find(g_said, "layer L1 ahead=0") != g_said.end());
+      CK(std::ranges::find(g_said, "layer L2 ahead=0") != g_said.end());
+      CK(ho::list_pools().small_lists.size() == 2);
+    }
+    CK(std::ranges::find(g_said, "release L1") != g_said.end());
+    CK(std::ranges::find(g_said, "release L2") != g_said.end());
+  });
+}
+
+TEST(gpu_host_texsends_copy_textures_async_batches_splits_and_falls_back) {
+  g_no_list = false;
+  g_h1.ready = true;
+  g_h2.ready = true;
+  static bool g_async_answer = true;
+  static std::vector<std::vector<ho::TextureBufferCopy>> g_batches;
+  g_batches.clear();
+  g_async_answer = true;
+  with_stand_ins([](ho::Host& host) {
+    ho::TexSendCalls tc = ho::texsend_calls();
+    tc.copy_textures_async = [](ID3D12GraphicsCommandList*, std::span<const ho::TextureBufferCopy> copies) -> bool {
+      g_batches.emplace_back(copies.begin(), copies.end());
+      return g_async_answer;
+    };
+    ho::set_texsend_calls(tc);
+
+    // 1. Disjoint subresources/textures in one drain batch into a single copy_textures_async call.
+    te::Drained d;
+    te::Upload u1;
+    u1.hosted = hosted(g_h1);
+    u1.from = te::ResourceRef::adopt(buf(g_b1));
+    d.uploads.push_back(std::move(u1));
+    te::Upload u2;
+    u2.hosted = hosted(g_h2);
+    u2.from = te::ResourceRef::adopt(buf(g_b2));
+    d.uploads.push_back(std::move(u2));
+    g_drained = std::move(d);
+    ho::texture_send(host, 10);
+    REQUIRE(g_batches.size() == 1);
+    REQUIRE(g_batches[0].size() == 2);
+    CK(g_batches[0][0].dst_texture == res(g_t1) && g_batches[0][0].dst_subresource == 0);
+    CK(g_batches[0][1].dst_texture == res(g_t2) && g_batches[0][1].dst_subresource == 0);
+    for (const std::string& s : g_said) CK(s.rfind("copy ", 0) != 0);
+
+    // 2. Collision on (dst_texture, dst_subresource) flushes first batch cleanly, leaving single-item tail on fallback.
+    g_batches.clear();
+    g_said.clear();
+    te::Drained d_col;
+    te::Upload c1;
+    c1.hosted = hosted(g_h1);
+    c1.from = te::ResourceRef::adopt(buf(g_b1));
+    d_col.uploads.push_back(std::move(c1));
+    te::Upload c2;
+    c2.hosted = hosted(g_h2);
+    c2.from = te::ResourceRef::adopt(buf(g_b2));
+    d_col.uploads.push_back(std::move(c2));
+    te::Upload c3;
+    c3.hosted = hosted(g_h1);
+    c3.from = te::ResourceRef::adopt(buf(g_b2));
+    d_col.uploads.push_back(std::move(c3));
+    g_drained = std::move(d_col);
+    ho::texture_send(host, 11);
+    REQUIRE(g_batches.size() == 1);
+    CK(g_batches[0].size() == 2);
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L2 T1[0] <- B2"; }));
+
+    // 3. Single copy bypasses copy_textures_async and calls copy_from_buffer directly.
+    g_batches.clear();
+    g_said.clear();
+    te::Drained d_one;
+    te::Upload s1;
+    s1.hosted = hosted(g_h1);
+    s1.from = te::ResourceRef::adopt(buf(g_b1));
+    d_one.uploads.push_back(std::move(s1));
+    g_drained = std::move(d_one);
+    ho::texture_send(host, 12);
+    CK(g_batches.empty());
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L3 T1[0] <- B1"; }));
+
+    // 4. Returning false from copy_textures_async falls back to copy_from_buffer in order.
+    g_batches.clear();
+    g_said.clear();
+    g_async_answer = false;
+    te::Drained d_fb;
+    te::Upload f1;
+    f1.hosted = hosted(g_h1);
+    f1.from = te::ResourceRef::adopt(buf(g_b1));
+    d_fb.uploads.push_back(std::move(f1));
+    te::Upload f2;
+    f2.hosted = hosted(g_h2);
+    f2.from = te::ResourceRef::adopt(buf(g_b2));
+    d_fb.uploads.push_back(std::move(f2));
+    g_drained = std::move(d_fb);
+    ho::texture_send(host, 13);
+    CK(g_batches.size() == 1);
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L4 T1[0] <- B1"; }));
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L4 T2[0] <- B2"; }));
+  });
+}

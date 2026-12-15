@@ -13,6 +13,7 @@ enum class SrResMode : u8 { Auto = 0, Half = 1, Full = 2 };
 
 [[nodiscard]] bool active() noexcept;
 [[nodiscard]] bool hooks_installed() noexcept;
+[[nodiscard]] bool is_half_res_sr() noexcept;
 [[nodiscard]] Mode mode() noexcept;
 [[nodiscard]] ProbeMode probe_mode() noexcept;
 [[nodiscard]] SrResMode sr_res_mode() noexcept;

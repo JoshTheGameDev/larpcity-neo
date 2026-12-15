@@ -367,6 +367,31 @@ void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p) {
   }
 }
 
+void observe_rr_shadow_diag(const State& state, const pipeline::HostPipeline& p, bool indirect) {
+  if (!rr::diag_enabled()) return;
+  for (const pipeline::Stage& s : p.stages) {
+    if (!s.shader) continue;
+    const std::string_view hash = s.shader->hash;
+    if (hash == "559d9f0184e15fe3") {
+      static std::atomic<bool> logged{false};
+      if (!logged.exchange(true, std::memory_order_relaxed)) {
+        log_text(Level::Info, kModule,
+                 std::format("rr shadow diag {} (TraceShadowRays_Checkerboard): indirect={} {} t0=[{}] t1=[{}]",
+                             hash, indirect, summarize_compute_roots(state), summarize_table_textures(state, 0, 120),
+                             summarize_table_textures(state, 1, 248)));
+      }
+    } else if (hash == "0ea6fac38d096770") {
+      static std::atomic<bool> logged{false};
+      if (!logged.exchange(true, std::memory_order_relaxed)) {
+        log_text(Level::Info, kModule,
+                 std::format("rr shadow diag {} (DenoiseShadowMaskLDSPacked): indirect={} {} t0=[{}] t1=[{}]",
+                             hash, indirect, summarize_compute_roots(state), summarize_table_textures(state, 0, 120),
+                             summarize_table_textures(state, 1, 248)));
+      }
+    }
+  }
+}
+
 void dispatch(State& state, const HostList* list, u32 x, u32 y, u32 z, bool threads) {
   DispatchReal a;
   if (dof::skip_enabled()) {
@@ -383,7 +408,7 @@ void dispatch(State& state, const HostList* list, u32 x, u32 y, u32 z, bool thre
       return;
     }
   }
-  if (rr::ready() || rr::any_rt_area_disabled()) {
+  if (rr::ready() || rr::any_rt_area_disabled() || rr::diag_enabled()) {
     if (const pipeline::HostPipeline* const p = a.host_pipeline(state.pipeline);
         p != nullptr && p->compute && !a.is_skipped(state.pipeline) && !a.is_builder(state.pipeline)) {
       if (!p->stages.empty() && p->stages.front().shader &&
@@ -391,6 +416,7 @@ void dispatch(State& state, const HostList* list, u32 x, u32 y, u32 z, bool thre
         return;
       }
       if (rr::ready()) observe_rr_dispatch(state, *p);
+      if (rr::diag_enabled()) observe_rr_shadow_diag(state, *p, false);
     }
   }
   dispatch_by(a, state, list, x, y, z, threads);

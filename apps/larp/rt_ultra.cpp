@@ -18,6 +18,7 @@
 #include "larp/game/builds.h"
 #if defined(LARP_CPP_GPU)
 #include "larp/gpu/indirect.h"
+#include "larp/gpu/rr.h"
 #endif
 #include "larp/loader/detour.h"
 
@@ -106,12 +107,25 @@ std::atomic<bool> g_rtgi_batch_set{false};
 std::atomic<bool> g_hooks_installed{false};
 std::atomic<bool> g_was_active_mode{false};
 std::atomic<bool> g_active{false};
+std::atomic<i32> g_last_active_gi{-1};
+std::atomic<bool> g_half_res_sr{true};
 
 void sync_indirect_split(Mode m) noexcept {
 #if defined(LARP_CPP_GPU)
   gpu::indirect::set_rt_ultra_split(m != Mode::Off);
 #else
   (void)m;
+#endif
+}
+
+void sync_sr_half_res(bool half_res) noexcept {
+  if (g_half_res_sr.load(std::memory_order_acquire) != half_res) {
+    g_half_res_sr.store(half_res, std::memory_order_release);
+  }
+#if defined(LARP_CPP_GPU)
+  if (gpu::rr::sr_half_res() != half_res) {
+    gpu::rr::set_sr_half_res(half_res);
+  }
 #endif
 }
 
@@ -247,7 +261,7 @@ void write_rel(uptr base, usize off, const T& val) noexcept {
   return std::fabs(v[1] - v[0]) < 1e-4f && v[0] > 0.5f;
 }
 
-void patch_q3_nan_and_direct_mode(uptr base) noexcept {
+bool patch_q3_nan_and_direct_mode(uptr base) noexcept {
   for (const usize off : rva::kQ3RoughTable) {
     const auto cur = read_rel<std::array<f32, 4>>(base, off);
     if (std::fabs(cur[1] - cur[0]) < 1e-4f) write_rel(base, off, kQ3SafeRough);
@@ -274,6 +288,16 @@ void patch_q3_nan_and_direct_mode(uptr base) noexcept {
   if (read_rel<u8>(base, rva::kSrUpscaleMode) != want_upscale) {
     write_rel<u8>(base, rva::kSrUpscaleMode, want_upscale);
   }
+  sync_sr_half_res(want_upscale != 0u);
+  const i32 prev_gi = g_last_active_gi.exchange(active_gi, std::memory_order_acq_rel);
+  if (prev_gi == 3 && active_gi < 3) {
+    write_rel<i32>(base, rva::kRtgiProbeClamp, 32);
+    LARP_LOG(Info, kModule, "active GI dropped below Ultra: resetting RTGI probe clamp to stock 32",
+             log_arg("prev_gi", prev_gi), log_arg("active_gi", active_gi), log_arg("upscale", want_upscale));
+  } else if (prev_gi >= 0 && prev_gi != active_gi) {
+    LARP_LOG(Info, kModule, "active GI tier changed", log_arg("prev_gi", prev_gi), log_arg("active_gi", active_gi),
+             log_arg("upscale", want_upscale));
+  }
   static std::atomic<i32> logged_upscale{-1};
   const i32 state_key = (static_cast<i32>(res_mode) << 4) | static_cast<i32>(want_upscale);
   if ((active_gi == 3 || res_mode != SrResMode::Auto) &&
@@ -283,6 +307,7 @@ void patch_q3_nan_and_direct_mode(uptr base) noexcept {
              log_arg("active_gi", active_gi), log_arg("upscale", want_upscale),
              log_arg("sr_res", sr_res_label(res_mode)));
   }
+  return prev_gi != active_gi;
 }
 
 void patch_q3_table(uptr base, Mode m, ProbeMode probes, bool reset_sticky_clamp) noexcept {
@@ -291,9 +316,10 @@ void patch_q3_table(uptr base, Mode m, ProbeMode probes, bool reset_sticky_clamp
   write_rel<i32>(base, rva::kQ3ProbeMult, pp.mult);
   write_rel<f32>(base, rva::kQ3ProbeScale, pp.scale);
 
-  const bool raw_half_res = m == Mode::RawBypass && sr_res_mode() == SrResMode::Half;
-  const i32 cap = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : 1);
-  const i32 steps = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : (raw_half_res ? 1 : 0));
+  const bool raw_half_res =
+      m == Mode::RawBypass && (sr_res_mode() == SrResMode::Half || read_rel<u8>(base, rva::kSrUpscaleMode) != 0u);
+  const i32 cap = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : (raw_half_res ? 8 : 1));
+  const i32 steps = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : (raw_half_res ? 4 : 0));
   write_rel<i32>(base, rva::kQ3SrCaps[0], cap);
   write_rel<i32>(base, rva::kQ3SrCaps[1], cap);
   write_rel<i32>(base, rva::kQ3SrCaps[2], steps);
@@ -343,8 +369,8 @@ void apply_sr_tuning(uptr base, Mode m, bool in_reset) noexcept {
       std::clamp(kStockSrTraceDist4[2] * dist_scale, 50.0f, 600.0f),
       std::clamp(kStockSrTraceDist4[3] * dist_scale, 50.0f, 600.0f),
   };
-  write_rel(base, rva::kSrMinAlpha2, alpha);
   if (m == Mode::Crisp) {
+    write_rel(base, rva::kSrMinAlpha2, alpha);
     write_rel<u8>(base, rva::kSrDenoiserEnable, 1);
     write_rel<i32>(base, rva::kSrSpatialSteps, 2);
     write_rel<i32>(base, rva::kSrTempCap[0], 2);
@@ -354,33 +380,43 @@ void apply_sr_tuning(uptr base, Mode m, bool in_reset) noexcept {
   } else {
     const bool half_res = sr_res_mode() == SrResMode::Half || read_rel<u8>(base, rva::kSrUpscaleMode) != 0u;
     if (half_res) {
-      write_rel<u8>(base, rva::kSrDenoiserEnable, 1);
-      write_rel<i32>(base, rva::kSrSpatialSteps, 1);
+      if (!in_reset) {
+        write_rel<u8>(base, rva::kSrDenoiserEnable, g_stock.sr_denoiser_enable);
+        write_rel<i32>(base, rva::kSrSpatialSteps, std::max(g_stock.sr_spatial_steps, 4));
+        write_rel<i32>(base, rva::kSrTempCap[0], std::max(g_stock.sr_temp_cap[0], 8));
+        write_rel<i32>(base, rva::kSrTempCap[1], std::max(g_stock.sr_temp_cap[1], 8));
+      }
+      write_rel(base, rva::kSrMinAlpha2, kStockSrMinAlpha2);
+      write_rel<f32>(base, rva::kSrMinBlendAlpha, g_stock.sr_min_blend_alpha);
+      write_rel<f32>(base, rva::kSrTemporalRamp, g_stock.sr_temporal_ramp);
       static std::atomic<bool> logged_raw_half{false};
       if (!logged_raw_half.exchange(true, std::memory_order_relaxed)) {
-        LARP_LOG(Warn, kModule,
-                 "RT Ultra raw mode with half-res SR: retaining minimum spatial upsample (steps=1) to prevent artifacts",
+        LARP_LOG(Info, kModule,
+                 "RT Ultra raw mode with half-res SR: preserving temporal history and spatial upsample",
                  log_arg("sr_res", sr_res_label(sr_res_mode())));
       }
     } else {
+      write_rel(base, rva::kSrMinAlpha2, alpha);
       write_rel<u8>(base, rva::kSrDenoiserEnable, 0);
       write_rel<i32>(base, rva::kSrSpatialSteps, 0);
+      write_rel<i32>(base, rva::kSrTempCap[0], 1);
+      write_rel<i32>(base, rva::kSrTempCap[1], 1);
+      write_rel<f32>(base, rva::kSrMinBlendAlpha, 0.30f);
+      write_rel<f32>(base, rva::kSrTemporalRamp, 1.5f);
     }
-    write_rel<i32>(base, rva::kSrTempCap[0], 1);
-    write_rel<i32>(base, rva::kSrTempCap[1], 1);
-    write_rel<f32>(base, rva::kSrMinBlendAlpha, 0.30f);
-    write_rel<f32>(base, rva::kSrTemporalRamp, 1.5f);
   }
   write_rel(base, rva::kSrTraceDist4, dist);
 }
 
 void apply_all(uptr base, Mode m, ProbeMode probes, bool in_reset) noexcept {
   patch_q3_nan_and_direct_mode(base);
+  const i32 active_gi = read_rel<i32>(base, rva::kSrActiveGiTier);
+  const bool q3_rtgi_active = m != Mode::Off && active_gi == 3;
   patch_q3_table(base, m, probes, false);
-  patch_q2_hybrid(base, m != Mode::Off);
+  patch_q2_hybrid(base, q3_rtgi_active);
   apply_sr_tuning(base, m, in_reset);
 
-  if (m == Mode::Off) {
+  if (!q3_rtgi_active) {
     write_rel<f32>(base, rva::kRtgiScreenWeight, g_stock.rtgi_screen_weight);
     write_rel<f32>(base, rva::kRtgiScreenHyst, g_stock.rtgi_screen_hyst);
     for (usize i = 0; i < 3; ++i) write_rel<f32>(base, rva::kRtgiHyst[i], g_stock.rtgi_hyst[i]);
@@ -421,8 +457,12 @@ u64 __fastcall hook_sr_frame_update(u64 a1, u64 a2, u64 a3, u64 a4) {
     if (m != Mode::Off) {
       g_was_active_mode.store(true, std::memory_order_release);
       std::lock_guard lock(g_mu);
-      patch_q3_nan_and_direct_mode(base);
-      apply_sr_tuning(base, m, false);
+      const bool gi_changed = patch_q3_nan_and_direct_mode(base);
+      if (gi_changed) {
+        apply_all(base, m, probe_mode(), false);
+      } else {
+        apply_sr_tuning(base, m, false);
+      }
     } else {
       const bool had_active = g_was_active_mode.exchange(false, std::memory_order_acq_rel);
       if (had_active || res != SrResMode::Auto) {
@@ -431,6 +471,8 @@ u64 __fastcall hook_sr_frame_update(u64 a1, u64 a2, u64 a3, u64 a4) {
           apply_all(base, Mode::Off, probe_mode(), false);
         else
           patch_q3_nan_and_direct_mode(base);
+      } else {
+        sync_sr_half_res(read_rel<u8>(base, rva::kSrUpscaleMode) != 0u);
       }
     }
   }
@@ -446,7 +488,7 @@ u64 __fastcall hook_sr_init_reset(u64 a1, u64 a2, u64 a3, u64 a4) {
     std::lock_guard lock(g_mu);
     patch_q3_nan_and_direct_mode(base);
     patch_q3_table(base, m, p, true);
-    patch_q2_hybrid(base, true);
+    patch_q2_hybrid(base, read_rel<i32>(base, rva::kSrActiveGiTier) == 3);
   }
 
   const uptr orig = g_orig_sr_init_reset.load(std::memory_order_acquire);
@@ -509,6 +551,7 @@ std::string detour_why(const detour::Error& e) {
 
 bool active() noexcept { return hooks_installed() && mode() != Mode::Off; }
 bool hooks_installed() noexcept { return g_hooks_installed.load(std::memory_order_acquire); }
+bool is_half_res_sr() noexcept { return g_half_res_sr.load(std::memory_order_acquire); }
 Mode mode() noexcept { return static_cast<Mode>(g_mode.load(std::memory_order_acquire)); }
 ProbeMode probe_mode() noexcept { return static_cast<ProbeMode>(g_probes.load(std::memory_order_acquire)); }
 SrResMode sr_res_mode() noexcept { return static_cast<SrResMode>(g_sr_res.load(std::memory_order_acquire)); }
@@ -612,6 +655,7 @@ void install(std::string_view blake3_hex, uptr base) {
   {
     std::lock_guard lock(g_mu);
     capture_stock(base);
+    sync_sr_half_res(read_rel<u8>(base, rva::kSrUpscaleMode) != 0u);
     if (m != Mode::Off) {
       g_was_active_mode.store(true, std::memory_order_release);
       patch_q3_table(base, m, probes, true);

@@ -118,11 +118,64 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((flags & 1u) != 0u) {
         uint2 hit_size;
         hit_in.GetDimensions(hit_size.x, hit_size.y);
-        uint2 hc = min(id.xy * hit_size / uint2(width, height), hit_size - 1);
-        float raw_hit = hit_in[hc].x;
-        if (isfinite(raw_hit)) {
-            raw_hit_abs = abs(raw_hit);
-            hit_distance = clamp(raw_hit_abs, 0.0, 64.0);
+        if (hit_size.x > 0u && hit_size.y > 0u) {
+            if (hit_size.x < width || hit_size.y < height) {
+                float2 uv = ((float2)id.xy + 0.5) / float2((float)width, (float)height);
+                float2 f = uv * (float2)hit_size - 0.5;
+                int2 p0 = (int2)floor(f);
+                float2 frac_f = saturate(f - (float2)p0);
+                int2 max_p = (int2)hit_size - 1;
+                int2 c00 = clamp(p0, int2(0, 0), max_p);
+                int2 c10 = clamp(p0 + int2(1, 0), int2(0, 0), max_p);
+                int2 c01 = clamp(p0 + int2(0, 1), int2(0, 0), max_p);
+                int2 c11 = clamp(p0 + int2(1, 1), int2(0, 0), max_p);
+                float s00 = hit_in[uint2((uint)c00.x, (uint)c00.y)].x;
+                float s10 = hit_in[uint2((uint)c10.x, (uint)c10.y)].x;
+                float s01 = hit_in[uint2((uint)c01.x, (uint)c01.y)].x;
+                float s11 = hit_in[uint2((uint)c11.x, (uint)c11.y)].x;
+                float w00 = (1.0 - frac_f.x) * (1.0 - frac_f.y);
+                float w10 = frac_f.x * (1.0 - frac_f.y);
+                float w01 = (1.0 - frac_f.x) * frac_f.y;
+                float w11 = frac_f.x * frac_f.y;
+                float sum_raw = 0.0;
+                float sum_clamped = 0.0;
+                float sum_w = 0.0;
+                if (isfinite(s00) && abs(s00) > 0.0) {
+                    float a = abs(s00);
+                    sum_raw += a * w00;
+                    sum_clamped += clamp(a, 0.0, 64.0) * w00;
+                    sum_w += w00;
+                }
+                if (isfinite(s10) && abs(s10) > 0.0) {
+                    float a = abs(s10);
+                    sum_raw += a * w10;
+                    sum_clamped += clamp(a, 0.0, 64.0) * w10;
+                    sum_w += w10;
+                }
+                if (isfinite(s01) && abs(s01) > 0.0) {
+                    float a = abs(s01);
+                    sum_raw += a * w01;
+                    sum_clamped += clamp(a, 0.0, 64.0) * w01;
+                    sum_w += w01;
+                }
+                if (isfinite(s11) && abs(s11) > 0.0) {
+                    float a = abs(s11);
+                    sum_raw += a * w11;
+                    sum_clamped += clamp(a, 0.0, 64.0) * w11;
+                    sum_w += w11;
+                }
+                if (sum_w > 1e-6) {
+                    raw_hit_abs = sum_raw / sum_w;
+                    hit_distance = clamp(sum_clamped / sum_w, 0.0, 64.0);
+                }
+            } else {
+                uint2 hc = min(id.xy * hit_size / uint2(width, height), hit_size - 1);
+                float raw_hit = hit_in[hc].x;
+                if (isfinite(raw_hit)) {
+                    raw_hit_abs = abs(raw_hit);
+                    hit_distance = clamp(raw_hit_abs, 0.0, 64.0);
+                }
+            }
         }
     }
     hit_out[id.xy] = hit_distance;

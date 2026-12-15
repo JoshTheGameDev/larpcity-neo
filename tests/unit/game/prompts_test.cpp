@@ -850,3 +850,47 @@ TEST(prompts_hook_a_movie_loaded_by_name_is_answered_with_the_redrawn_copy_of_wh
   CHECK(ask(3, name, one) == nothing);
   CHECK(ask(3, name, two) == served);
 }
+
+TEST(prompts_exhaustive_ascii_key_labels_and_font_outlines) {
+  for (u8 c = 'A'; c <= 'Z'; ++c) {
+    const auto got = prompts::key_label(c);
+    REQUIRE(got.has_value());
+    CHECK(!got->empty());
+  }
+  for (u8 c = '0'; c <= '9'; ++c) {
+    const auto got = prompts::key_label(c);
+    REQUIRE(got.has_value());
+    CHECK(!got->empty());
+  }
+  const std::pair<u8, std::string_view> symbol_keys[] = {
+      {0x60, "N0"}, {0x61, "N1"}, {0x62, "N2"}, {0x63, "N3"}, {0x64, "N4"},   {0x65, "N5"}, {0x66, "N6"},
+      {0x67, "N7"}, {0x68, "N8"}, {0x69, "N9"}, {0x6A, "*"},  {0x6B, "+"},    {0x6C, ","},  {0x6D, "-"},
+      {0x6E, "."},  {0x6F, "/"},  {0xBA, ";"},  {0xBB, "="},  {0xBC, ","},    {0xBD, "-"},  {0xBE, "."},
+      {0xBF, "/"},  {0xC0, "`"},  {0xDB, "["},  {0xDC, "\\"}, {0xDD, "]"},    {0xDE, "'"},  {0xDF, "OEM8"},
+      {0xE2, "\\"},
+  };
+  for (const auto& [vk, expected] : symbol_keys) {
+    const auto got = prompts::key_label(vk);
+    REQUIRE(got.has_value());
+    CHECK(!got->empty());
+    CHECK(got == std::optional<std::string_view>(expected));
+  }
+
+  const prompts::Fonts fonts;
+  if (fonts.glyph(U'A').has_value()) {
+    for (char32_t c = 0x21; c <= 0x7E; ++c) {
+      const std::optional<Glyph> glyph = fonts.glyph(c);
+      REQUIRE(glyph.has_value());
+      CHECK(glyph->advance_ems > 0.05 && glyph->advance_ems < 2.0);
+      CHECK(!glyph->contours.empty());
+    }
+    for (const auto& [vk, expected] : symbol_keys) {
+      (void)vk;
+      for (const char ch : expected) {
+        const std::optional<Glyph> glyph = fonts.glyph(static_cast<char32_t>(static_cast<unsigned char>(ch)));
+        REQUIRE(glyph.has_value());
+        CHECK(!glyph->contours.empty());
+      }
+    }
+  }
+}

@@ -348,6 +348,8 @@ struct Hosted {
   std::atomic<bool> host_written{false};
   // The title wrote it by a lock although its contents are the host's.
   std::atomic<bool> locked{false};
+  // Native depth/stencil UAVs enabled for this texture (no colour twin).
+  std::atomic<bool> native_depth_uav{false};
   // The formats the title's own castable list names (device 0x3f8).
   std::vector<u32> casts;
 };
@@ -535,11 +537,49 @@ struct HostMade {
 // title's object at an address (0: none): one in the alias pool is placed
 // in the pool's heap where its host copies share memory, else and
 // otherwise committed.
+bool can_use_native_depth_uav(const ResourceDesc& desc) {
+  if ((desc.dimension != kTexture1d && desc.dimension != kTexture2d) ||
+      (desc.flags & (kDepth | kUnordered)) != (kDepth | kUnordered) || desc.sample_count > 1) {
+    return false;
+  }
+  const u32 typeless = formats::family(formats::pc_format(desc.format));
+  // Single-plane depth only (R32_TYPELESS / R16_TYPELESS); stencil formats stay on Twin.
+  if (typeless != 39 && typeless != 53) return false;
+  return g_hooks.host_depth_stencil_uav != nullptr && g_hooks.host_depth_stencil_uav(nullptr);
+}
+
+ResourceDesc host_desc_with(const ResourceDesc& desc, bool keep_depth_uav) noexcept {
+  constexpr u32 kPcFlags = 0xf;  // render target, depth, UAV, no shader access
+  ResourceDesc d = desc;
+  d.layout = 0;
+  d.alignment = 0;
+  d.flags &= kPcFlags;
+  // PC refuses depth targets that are also unordered-access unless Agility 1.621+ native depth UAV is active.
+  if ((d.flags & kDepth) != 0 && !keep_depth_uav) d.flags &= ~kUnordered;
+  d.format = formats::pc_format(d.format);
+  if ((d.flags & kDepth) == 0 && (d.flags & (kTarget | kUnordered)) != 0) d.format = formats::target_format(d.format);
+  if (keep_depth_uav) {
+    d.format = formats::family(d.format);
+  } else if ((d.flags & kDenyShaderResource) == 0) {
+    for (const auto& [format, typeless] : formats::kDepthFormats)
+      if (format == d.format) {
+        d.format = typeless;
+        break;
+      }
+  }
+  // The host has no sRGB unordered access: such textures are typeless,
+  // their unordered access views plain UNORM.
+  if ((d.flags & kDepth) == 0 && (d.flags & kUnordered) != 0 &&
+      std::ranges::any_of(formats::kSrgb, [&](const auto& p) { return p.first == d.format; }))
+    d.format = formats::family(d.format);
+  return d;
+}
+
 std::optional<HostMade> host_texture(const ResourceDesc& desc, u32 state, const void* clear,
-                                     const std::vector<u32>* title, usize at) {
+                                     const std::vector<u32>* title, usize at, bool keep_depth_uav = false) {
   if (desc.dimension == kBuffer) return std::nullopt;
   if (g_hooks.host_device == nullptr || g_hooks.host_device() == nullptr) return std::nullopt;
-  const ResourceDesc d = host_desc(desc);
+  const ResourceDesc d = host_desc_with(desc, keep_depth_uav);
   if ((desc.flags & kDepth) != 0 && (desc.flags & kUnordered) != 0)
     g_depth_unordered[0].fetch_add(1, std::memory_order_relaxed);
   // The clear value names the format too: format, then color or depth and
@@ -549,7 +589,7 @@ std::optional<HostMade> host_texture(const ResourceDesc& desc, u32 state, const 
     std::array<u32, 5> value;
     std::memcpy(value.data(), clear, sizeof value);
     value[0] = formats::pc_format(value[0]);
-    if ((d.flags & (kTarget | kUnordered)) != 0) value[0] = formats::target_format(value[0]);
+    if (!keep_depth_uav && (d.flags & (kTarget | kUnordered)) != 0) value[0] = formats::target_format(value[0]);
     std::memcpy(&clear_value.emplace(), value.data(), sizeof value);
   }
   const D3D12_CLEAR_VALUE* const clear_ptr = clear_value ? &*clear_value : nullptr;
@@ -776,20 +816,27 @@ Made hosted(This self, bool make) {
   std::unique_lock lock(r.host.mu);
   if (!r.host.made) {
     if (!make || r.host.refused.load(std::memory_order_relaxed)) return {};
+    bool native_uav = can_use_native_depth_uav(r.desc);
     const void* const clear = r.host.clear ? r.host.clear->data() : nullptr;
     // In the layout the title created it with, as the host has that layout
     // (`barriers`): the title's barriers of it start there.
-    const u32 layout = barriers::made_in(r.host.layout, (r.desc.flags & 6) == 6);
+    u32 layout = barriers::made_in(r.host.layout, (r.desc.flags & 6) == 6 && !native_uav);
     // A title's object at an address may be a member of the alias pool,
     // placed in its heap (`poolheap`).
     const usize at = r.backing.kind == Backing::Kind::Address && !r.host.placed.load(std::memory_order_relaxed)
                          ? reinterpret_cast<usize>(r.backing.address)
                          : 0;
-    auto made = host_texture(r.desc, layout, clear, &r.host.casts, at);
+    auto made = host_texture(r.desc, layout, clear, &r.host.casts, at, native_uav);
+    if (!made && native_uav) {
+      native_uav = false;
+      layout = barriers::made_in(r.host.layout, true);
+      made = host_texture(r.desc, layout, clear, &r.host.casts, at, false);
+    }
     if (!made) {
       r.host.refused.store(true, std::memory_order_relaxed);
       return {};
     }
+    r.host.native_depth_uav.store(native_uav, std::memory_order_relaxed);
     // Over the name host_texture gave it: the title's object, and the name
     // the title gave that, for a report of a fault on the card.
     host_name(made->texture.p, [&] {
@@ -797,7 +844,7 @@ Made hosted(This self, bool make) {
       return std::format("title texture {:#x} {}x{} f{} flags {:#x}{}", reinterpret_cast<uptr>(self), r.desc.width,
                          r.desc.height, r.desc.format, r.desc.flags, named ? " \"" + *named + "\"" : std::string());
     });
-    std::shared_ptr<Twin> twin = twin_texture(r.desc, made->texture.p);
+    std::shared_ptr<Twin> twin = native_uav ? nullptr : twin_texture(r.desc, made->texture.p);
     // One line per depth texture with unordered access: its address is the
     // one target dumps and the captured frame's list of commands name.
     if ((r.desc.flags & 6) == 6)
@@ -1691,6 +1738,10 @@ bool title_fills(This self) { return self != nullptr && fills(res(self).desc); }
 
 bool depth_and_unordered(This self) { return self != nullptr && (res(self).desc.flags & 6) == 6; }
 
+bool native_depth_uav(This self) {
+  return self != nullptr && res(self).host.native_depth_uav.load(std::memory_order_relaxed);
+}
+
 bool follow_locks(This self) {
   return self != nullptr && !res(self).host.locked.exchange(true, std::memory_order_relaxed);
 }
@@ -1992,31 +2043,7 @@ std::optional<tex::Layout> placed_layout(const Words& desc) {
   return std::move(t->planes.front().layout);
 }
 
-ResourceDesc host_desc(const ResourceDesc& desc) noexcept {
-  constexpr u32 kPcFlags = 0xf;  // render target, depth, UAV, no shader access
-  ResourceDesc d = desc;
-  d.layout = 0;
-  d.alignment = 0;
-  d.flags &= kPcFlags;
-  // PC refuses depth targets that are also unordered-access (the console
-  // allows both; the title's shadow maps ask for it). The host copy loses
-  // the unordered access: shaders write a colour twin instead (Twin).
-  if ((d.flags & kDepth) != 0) d.flags &= ~kUnordered;
-  d.format = formats::pc_format(d.format);
-  if ((d.flags & (kTarget | kUnordered)) != 0) d.format = formats::target_format(d.format);
-  if ((d.flags & kDenyShaderResource) == 0)
-    for (const auto& [format, typeless] : formats::kDepthFormats)
-      if (format == d.format) {
-        d.format = typeless;
-        break;
-      }
-  // The host has no sRGB unordered access: such textures are typeless,
-  // their unordered access views plain UNORM.
-  if ((d.flags & kUnordered) != 0 &&
-      std::ranges::any_of(formats::kSrgb, [&](const auto& p) { return p.first == d.format; }))
-    d.format = formats::family(d.format);
-  return d;
-}
+ResourceDesc host_desc(const ResourceDesc& desc) noexcept { return host_desc_with(desc, false); }
 
 std::optional<ResourceDesc> placed_host_desc(const Words& desc) noexcept {
   const ResourceDesc d = from_words(desc);

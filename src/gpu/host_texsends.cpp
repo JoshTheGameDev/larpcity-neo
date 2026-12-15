@@ -25,10 +25,13 @@ constexpr u32 kCopyDest = 0x400;
 constexpr u32 kCopySource = 0x800;
 
 TexSendCalls g_calls = real_texsend_calls();
+thread_local PendingPreludeLists* t_prelude_lists = nullptr;
 
 const TexSendCalls& t() noexcept { return g_calls; }
 const SendCalls& s() noexcept { return send_calls(); }
 const ListsCalls& l() noexcept { return lists_calls(); }
+
+PendingPreludeLists* current_prelude_lists() noexcept { return t_prelude_lists; }
 
 // The submitzones::host closure's end: `list` closed and sent to `queue`.
 std::expected<void, WinError> close_and_execute(void* queue, ID3D12GraphicsCommandList* list) {
@@ -47,19 +50,27 @@ std::optional<Small> list_for(Host& host, const char* none) {
   return got;
 }
 
-// The list's end: layer closed, closed and sent on the graphics queue.
+// The list's end: layer closed, closed and sent on the graphics queue (or deferred into ScopedPreludeLists).
 std::expected<void, WinError> send_graphics(Host& host, ID3D12GraphicsCommandList* list) {
   l().layer_close(list);
+  if (PendingPreludeLists* pending = current_prelude_lists()) {
+    if (auto closed = l().close(list); !closed) return std::unexpected(closed.error());
+    auto cl = l().cast_command_list(list);
+    if (!cl) return std::unexpected(cl.error());
+    pending->raw.push_back(*cl);
+    return {};
+  }
   return submitzones::host([&] { return close_and_execute(host.queues[queues::kGraphics], list); });
 }
 
-// The list kept until `number` has finished, and the card's clock told.
+// The list kept until `number` has finished, and the card's clock told when executed immediately.
 void keep_sent(Host& host, u64 number, ListRef list, std::unique_ptr<list::HeldLease> lease) {
+  const bool deferred = current_prelude_lists() != nullptr;
   Small sent;
   sent.list = std::move(list);
   sent.lease = std::move(lease);
   keep_small(number, std::move(sent), {});
-  card_sent(host, queues::kGraphics);
+  if (!deferred) card_sent(host, queues::kGraphics);
 }
 
 std::mutex g_ready_mu;
@@ -87,6 +98,308 @@ struct UploadBatch {
     if (!buffers.empty()) t().retire_buffers(std::move(buffers), bytes);
   }
 };
+
+struct MipsSeen {
+  HostedRef hosted;
+  ID3D12Resource* texture;
+  u32 state;
+};
+
+void flush_texture_copy_batch(ID3D12GraphicsCommandList* list, std::vector<TextureBufferCopy>& batch) {
+  if (batch.empty()) return;
+  const auto async_fn = t().copy_textures_async;
+  if (batch.size() > 1 && async_fn != nullptr && async_fn(list, batch)) {
+    batch.clear();
+    return;
+  }
+  for (const TextureBufferCopy& copy : batch) {
+    t().copy_from_buffer(list, copy.dst_texture, copy.dst_subresource, copy.src_buffer, copy.src_footprint);
+  }
+  batch.clear();
+}
+
+void push_texture_copy(ID3D12GraphicsCommandList* list, std::vector<TextureBufferCopy>& batch,
+                       const TextureBufferCopy& copy) {
+  if (t().copy_textures_async == nullptr) {
+    t().copy_from_buffer(list, copy.dst_texture, copy.dst_subresource, copy.src_buffer, copy.src_footprint);
+    return;
+  }
+  for (const TextureBufferCopy& prev : batch) {
+    if (prev.dst_texture == copy.dst_texture && prev.dst_subresource == copy.dst_subresource) {
+      flush_texture_copy_batch(list, batch);
+      break;
+    }
+  }
+  batch.push_back(copy);
+}
+
+void record_mips_ops(ID3D12GraphicsCommandList* list, std::span<const mips::Op> ops, std::vector<MipsSeen>& seen,
+                     std::vector<std::pair<u64, HostedRef>>& shows, std::vector<texevents::ResourceRef>& buffers) {
+  using Kind = mips::Op::Kind;
+  // Keep first-use order for the final barriers and drained callbacks. Large
+  // submissions otherwise rescan every prior texture for each end of a copy.
+  constexpr usize kLinearLimit = 32;
+  FlatMap<const texevents::Hosted*, usize> positions;
+  // (A texture the host had no memory for has no copy and no state.)
+  auto find = [&](const HostedRef& hosted) -> std::optional<usize> {
+    if (!hosted) return std::nullopt;
+    if (positions.empty()) {
+      for (usize i = 0; i < seen.size(); ++i) {
+        if (seen[i].hosted.get() == hosted.get()) return i;
+      }
+    } else if (const auto* index = positions.find(hosted.get())) {
+      return *index;
+    }
+    ID3D12Resource* const texture = t().hosted_texture(hosted);
+    if (texture == nullptr) return std::nullopt;
+    const u32 state = t().hosted_ready(hosted) ? t().hosted_rest(hosted) : kCopyDest;
+    if (seen.size() == kLinearLimit) {
+      positions.reserve(std::clamp<usize>(ops.size(), kLinearLimit + 1, 512));
+      for (usize i = 0; i < seen.size(); ++i) positions.try_emplace(seen[i].hosted.get(), i);
+    }
+    if (!positions.empty()) positions.try_emplace(hosted.get(), seen.size());
+    seen.push_back(MipsSeen{hosted, texture, state});
+    return seen.size() - 1;
+  };
+  auto move_to = [&seen](usize i, u32 state, std::vector<Transition>& barriers) {
+    if (seen[i].state != state) {
+      barriers.push_back(Transition{seen[i].texture, seen[i].state, state});
+      seen[i].state = state;
+    }
+  };
+  std::vector<Transition> barriers;
+  std::vector<TextureBufferCopy> upload_batch;
+  auto flush = [&] {
+    if (!barriers.empty()) {
+      flush_texture_copy_batch(list, upload_batch);
+      t().transitions(list, std::exchange(barriers, {}));
+    }
+  };
+  for (const mips::Op& op : ops) {
+    switch (op.kind) {
+      case Kind::Upload: {
+        if (!t().retire_buffers) buffers.push_back(op.buffer);
+        if (!op.buffer) continue;
+        const std::optional<usize> i = find(op.into);
+        if (!i) continue;
+        move_to(*i, kCopyDest, barriers);
+        flush();
+        for (const auto& [subresource, footprint] : op.copies) {
+          push_texture_copy(list, upload_batch,
+                            TextureBufferCopy{seen[*i].texture, subresource, op.buffer.get(), footprint});
+        }
+        break;
+      }
+      case Kind::Copy: {
+        const std::optional<usize> f = find(op.from);
+        const std::optional<usize> i = find(op.into);
+        if (!f || !i) continue;
+        move_to(*f, kCopySource, barriers);
+        move_to(*i, kCopyDest, barriers);
+        flush();
+        for (const auto& [source, destination] : op.subresources) {
+          t().copy_texture(list, seen[*i].texture, destination, seen[*f].texture, source);
+        }
+        break;
+      }
+      case Kind::Shows: {
+        if (!op.into) continue;
+        (void)find(op.into);
+        shows.emplace_back(op.handle, op.into);
+        break;
+      }
+    }
+  }
+  flush_texture_copy_batch(list, upload_batch);
+  for (usize i = 0; i < seen.size(); ++i) move_to(i, t().hosted_rest(seen[i].hosted), barriers);
+  if (!barriers.empty()) t().transitions(list, barriers);
+}
+
+void mark_mips_sent(u64 number, const std::vector<MipsSeen>& seen,
+                    const std::vector<std::pair<u64, HostedRef>>& shows) {
+  for (const MipsSeen& each : seen) t().hosted_drained(each.hosted);
+  for (const auto& [handle, hosted] : shows) {
+    t().hosted_set_sent(hosted, number);
+    // One exchanged with no drain's copies behind it waited behind the handle's entry: it is the entry from here on,
+    // before the handle's slots are made again below.
+    t().handle_sent(handle, hosted);
+    // A loaded handle's upload is on the queue ahead of anything sent from here on (mips::level_image).
+    t().mips_sent(handle);
+  }
+}
+
+void retire_mips_ops(std::vector<mips::Op>& ops, std::vector<MipsSeen>& seen,
+                     std::vector<texevents::ResourceRef>& buffers) {
+  using Kind = mips::Op::Kind;
+  // Until this submission has finished (it is counted started).
+  if (t().retire_buffers) {
+    UploadBatch batch;
+    for (mips::Op& op : ops)
+      if (op.kind == Kind::Upload) batch.take(op.buffer);
+    batch.retire();
+  } else {
+    for (texevents::ResourceRef& buffer : buffers) t().retire_buffer(std::move(buffer));
+    buffers.clear();
+  }
+  // drop(seen), drop(ops): in order, each its fields in the Rust's order.
+  for (MipsSeen& each : seen) each.hosted.reset();
+  seen.clear();
+  for (mips::Op& op : ops) {
+    switch (op.kind) {
+      case Kind::Upload:
+        op.into.reset();
+        op.buffer = texevents::ResourceRef();
+        break;
+      case Kind::Copy:
+        op.from.reset();
+        op.into.reset();
+        break;
+      case Kind::Shows:
+        op.into.reset();
+        break;
+    }
+  }
+  ops.clear();
+}
+
+void remake_mips_shows(std::vector<std::pair<u64, HostedRef>>& shows) {
+  if (!t().slots_showing_batch) {
+    for (auto& each : shows) {
+      auto [handle, hosted] = std::move(each);
+      const std::vector<u64> slots = t().slots_showing(handle);
+      t().mips_remade(slots.size());
+      for (const u64 slot : slots) t().remake(slot);
+    }
+    return;
+  }
+  if (shows.empty()) return;
+  // Keep every shown texture alive until the last descriptor has been remade.
+  std::vector<u64> handles;
+  handles.reserve(shows.size());
+  for (const auto& each : shows) handles.push_back(each.first);
+  const std::vector<u64> slots = t().slots_showing_batch(handles);
+  t().mips_remade(slots.size());
+  for (const u64 slot : slots) t().remake(slot);
+}
+
+void mips_send_ops(Host& host, u64 number, std::vector<mips::Op> ops) {
+  if (ops.empty()) return;
+  s().graphics_send(host, queues::kSendMipHandles, [](const Touch&) { return false; });
+  std::optional<Small> got = list_for(host, "no host list for the mip handles' copies");
+  if (!got) return;
+  std::unique_ptr<list::HeldLease> lease = std::move(got->lease);
+  ListRef list = std::move(got->list);
+  got.reset();
+  l().layer(list.get(), current_prelude_lists() == nullptr, "layer: mip handles' copies");
+  std::vector<MipsSeen> seen;
+  std::vector<std::pair<u64, HostedRef>> shows;
+  std::vector<texevents::ResourceRef> buffers;
+  // The list's last submission finished; live textures and upload buffers (retired below, held until then),
+  // footprints and subresources inside them.
+  auto sent = [&]() -> std::expected<void, WinError> {
+    record_mips_ops(list.get(), ops, seen, shows, buffers);
+    return send_graphics(host, list.get());
+  }();
+  if (!sent) {
+    s().fail(std::format("the mip handles' copies could not be sent ({})", error_text(sent.error())));
+    return;
+  }
+  // Keep list lifetime/retirement identical to mips_send: keep_sent before retiring buffers and dropping ops,
+  // then remake slots.
+  mark_mips_sent(number, seen, shows);
+  keep_sent(host, number, std::move(list), std::move(lease));
+  retire_mips_ops(ops, seen, buffers);
+  remake_mips_shows(shows);
+}
+
+void mips_and_tex_send(Host& host, u64 number, std::vector<mips::Op> ops, texevents::Drained drained) {
+  for (auto& each : drained.unbind) {
+    auto [handle, hosted] = std::move(each);
+    t().linger(handle, std::move(hosted), number);
+  }
+  drained.unbind.clear();
+  s().graphics_send(host, queues::kSendMipHandles, [](const Touch&) { return false; });
+  std::optional<Small> got = list_for(host, "no host list for the mip handles' copies and texture uploads");
+  if (!got) return;
+  std::unique_ptr<list::HeldLease> lease = std::move(got->lease);
+  ListRef list = std::move(got->list);
+  got.reset();
+  l().layer(list.get(), current_prelude_lists() == nullptr, "layer: mip handles' copies and texture uploads");
+
+  std::vector<MipsSeen> seen;
+  std::vector<std::pair<u64, HostedRef>> shows;
+  std::vector<texevents::ResourceRef> buffers;
+  std::vector<std::pair<const HostedRef*, ID3D12Resource*>> textures;
+
+  auto sent = [&]() -> std::expected<void, WinError> {
+    record_mips_ops(list.get(), ops, seen, shows, buffers);
+
+    std::set<const texevents::Hosted*> mips_seen;
+    for (const MipsSeen& each : seen) mips_seen.insert(each.hosted.get());
+
+    const u32 read = t().shader_read();
+    std::set<const texevents::Hosted*> tex_seen;
+    for (const texevents::Upload& u : drained.uploads) {
+      if (!u.hosted || !tex_seen.insert(u.hosted.get()).second) continue;
+      if (ID3D12Resource* const texture = t().hosted_texture(u.hosted)) textures.emplace_back(&u.hosted, texture);
+    }
+    std::vector<Transition> to_copy;
+    std::vector<Transition> to_read;
+    to_read.reserve(textures.size());
+    for (const auto& [h, texture] : textures) {
+      if (mips_seen.contains(h->get())) {
+        const u32 rest = t().hosted_rest(*h);
+        if (rest != kCopyDest) {
+          to_copy.push_back(Transition{texture, rest, kCopyDest});
+          to_read.push_back(Transition{texture, kCopyDest, rest});
+        }
+      } else {
+        if (t().hosted_ready(*h)) to_copy.push_back(Transition{texture, read, kCopyDest});
+        to_read.push_back(Transition{texture, kCopyDest, read});
+      }
+    }
+    if (!to_copy.empty()) t().transitions(list.get(), to_copy);
+    std::vector<TextureBufferCopy> upload_batch;
+    for (const texevents::Upload& upload : drained.uploads) {
+      if (!upload.hosted) continue;
+      std::optional<std::vector<std::pair<u32, Footprint>>> copies = t().upload_copies(upload);
+      if (!copies || !upload.buffer()) continue;
+      ID3D12Resource* const texture = t().hosted_made(upload.hosted);
+      if (texture == nullptr) continue;
+      for (const auto& [subresource, footprint] : *copies) {
+        push_texture_copy(list.get(), upload_batch,
+                          TextureBufferCopy{texture, subresource, upload.buffer(), footprint});
+      }
+    }
+    flush_texture_copy_batch(list.get(), upload_batch);
+    if (!to_read.empty()) t().transitions(list.get(), to_read);
+    return send_graphics(host, list.get());
+  }();
+  if (!sent) {
+    s().fail(std::format("the mip handles' copies and texture uploads could not be sent ({})",
+                         error_text(sent.error())));
+    return;
+  }
+
+  mark_mips_sent(number, seen, shows);
+  for (const auto& [h, texture] : textures) t().hosted_set_sent(*h, number);
+  keep_sent(host, number, std::move(list), std::move(lease));
+  retire_mips_ops(ops, seen, buffers);
+
+  UploadBatch tex_batch;
+  for (texevents::Upload& each : drained.uploads) {
+    texevents::Upload upload = std::move(each);
+    if (t().retire_buffers) tex_batch.take(upload.from);
+    else if (ID3D12Resource* const buffer = upload.buffer()) t().retire_buffer(texevents::ResourceRef::share(buffer));
+    upload.hosted.reset();
+    upload.from = texevents::ResourceRef();
+  }
+  drained.uploads.clear();
+  tex_batch.retire();
+
+  remake_mips_shows(shows);
+  for (const u64 handle : drained.mirrors) t().mirror_now(handle);
+}
 
 }  // namespace
 
@@ -132,6 +445,9 @@ void set_texsend_calls(const TexSendCalls& calls) noexcept {
   fill(g_calls.record_textures, real.record_textures);
   fill(g_calls.transitions, real.transitions);
   fill(g_calls.copy_from_buffer, real.copy_from_buffer);
+  if (calls.copy_textures_async == nullptr && calls.copy_from_buffer == nullptr) {
+    g_calls.copy_textures_async = real.copy_textures_async;
+  }
   fill(g_calls.copy_texture, real.copy_texture);
   fill(g_calls.retire_buffer, real.retire_buffer);
   fill(g_calls.retire_host, real.retire_host);
@@ -145,8 +461,20 @@ void set_texsend_calls(const TexSendCalls& calls) noexcept {
 
 void texture_send(Host& host, u64 number) {
   // The mip handles' first: a handle's slots are made again after its texture's copies, under the same holds.
-  mips_send(host, number);
-  if (std::optional<texevents::Drained> drained = t().tex_take()) texture_drain(host, number, std::move(*drained));
+  if (current_prelude_lists() != nullptr) {
+    t().mips_submission();
+    std::vector<mips::Op> ops = t().mips_take();
+    std::optional<texevents::Drained> drained = t().tex_take();
+    if (!ops.empty() && drained && !drained->uploads.empty()) {
+      mips_and_tex_send(host, number, std::move(ops), std::move(*drained));
+    } else {
+      if (!ops.empty()) mips_send_ops(host, number, std::move(ops));
+      if (drained) texture_drain(host, number, std::move(*drained));
+    }
+  } else {
+    mips_send(host, number);
+    if (std::optional<texevents::Drained> drained = t().tex_take()) texture_drain(host, number, std::move(*drained));
+  }
   const std::vector<u64> due = t().tex_due();
   if (!due.empty()) {
     const u64 began = s().now();
@@ -187,7 +515,7 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
     std::unique_ptr<list::HeldLease> lease = std::move(got->lease);
     ListRef list = std::move(got->list);
     got.reset();
-    l().layer(list.get(), true, "layer: texture uploads");
+    l().layer(list.get(), current_prelude_lists() == nullptr, "layer: texture uploads");
     // Each texture moves once to the copy state and once out of it, however many uploads of it the drain has. (Each
     // with its texture, made here if neither the texture thread nor a slot needed it yet; one the host had no memory
     // for has no copy and no state.)
@@ -208,6 +536,7 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
     // then), footprints inside them.
     auto sent = [&]() -> std::expected<void, WinError> {
       if (!to_copy.empty()) t().transitions(list.get(), to_copy);
+      std::vector<TextureBufferCopy> upload_batch;
       for (const texevents::Upload& upload : drained.uploads) {
         if (!upload.hosted) continue;
         std::optional<std::vector<std::pair<u32, Footprint>>> copies = t().upload_copies(upload);
@@ -215,9 +544,11 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
         ID3D12Resource* const texture = t().hosted_made(upload.hosted);
         if (texture == nullptr) continue;
         for (const auto& [subresource, footprint] : *copies) {
-          t().copy_from_buffer(list.get(), texture, subresource, upload.buffer(), footprint);
+          push_texture_copy(list.get(), upload_batch,
+                            TextureBufferCopy{texture, subresource, upload.buffer(), footprint});
         }
       }
+      flush_texture_copy_batch(list.get(), upload_batch);
       if (!to_read.empty()) t().transitions(list.get(), to_read);
       return send_graphics(host, list.get());
     }();
@@ -243,164 +574,9 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
 }
 
 void mips_send(Host& host, u64 number) {
-  using Kind = mips::Op::Kind;
   // The kept textures' look at the card's memory, once a submission.
   t().mips_submission();
-  std::vector<mips::Op> ops = t().mips_take();
-  if (ops.empty()) return;
-  struct Seen {
-    HostedRef hosted;
-    ID3D12Resource* texture;
-    u32 state;
-  };
-  std::vector<Seen> seen;
-  // Keep first-use order for the final barriers and drained callbacks. Large
-  // submissions otherwise rescan every prior texture for each end of a copy.
-  constexpr usize kLinearLimit = 32;
-  FlatMap<const texevents::Hosted*, usize> positions;
-  // (A texture the host had no memory for has no copy and no state.)
-  auto find = [&](const HostedRef& hosted) -> std::optional<usize> {
-    if (!hosted) return std::nullopt;
-    if (positions.empty()) {
-      for (usize i = 0; i < seen.size(); ++i) {
-        if (seen[i].hosted.get() == hosted.get()) return i;
-      }
-    } else if (const auto* index = positions.find(hosted.get())) {
-      return *index;
-    }
-    ID3D12Resource* const texture = t().hosted_texture(hosted);
-    if (texture == nullptr) return std::nullopt;
-    const u32 state = t().hosted_ready(hosted) ? t().hosted_rest(hosted) : kCopyDest;
-    if (seen.size() == kLinearLimit) {
-      positions.reserve(std::clamp<usize>(ops.size(), kLinearLimit + 1, 512));
-      for (usize i = 0; i < seen.size(); ++i) positions.try_emplace(seen[i].hosted.get(), i);
-    }
-    if (!positions.empty()) positions.try_emplace(hosted.get(), seen.size());
-    seen.push_back(Seen{hosted, texture, state});
-    return seen.size() - 1;
-  };
-  auto move_to = [&seen](usize i, u32 state, std::vector<Transition>& barriers) {
-    if (seen[i].state != state) {
-      barriers.push_back(Transition{seen[i].texture, seen[i].state, state});
-      seen[i].state = state;
-    }
-  };
-  s().graphics_send(host, queues::kSendMipHandles, [](const Touch&) { return false; });
-  std::optional<Small> got = list_for(host, "no host list for the mip handles' copies");
-  if (!got) return;
-  std::unique_ptr<list::HeldLease> lease = std::move(got->lease);
-  ListRef list = std::move(got->list);
-  got.reset();
-  l().layer(list.get(), true, "layer: mip handles' copies");
-  std::vector<std::pair<u64, HostedRef>> shows;
-  std::vector<texevents::ResourceRef> buffers;
-  // The list's last submission finished; live textures and upload buffers (retired below, held until then),
-  // footprints and subresources inside them.
-  auto sent = [&]() -> std::expected<void, WinError> {
-    std::vector<Transition> barriers;
-    auto flush = [&] {
-      if (barriers.empty()) return;
-      t().transitions(list.get(), barriers);
-      barriers.clear();
-    };
-    for (const mips::Op& op : ops) {
-      switch (op.kind) {
-        case Kind::Upload: {
-          if (!t().retire_buffers) buffers.push_back(op.buffer);
-          if (!op.buffer) continue;
-          const std::optional<usize> i = find(op.into);
-          if (!i) continue;
-          move_to(*i, kCopyDest, barriers);
-          flush();
-          for (const auto& [subresource, footprint] : op.copies) {
-            t().copy_from_buffer(list.get(), seen[*i].texture, subresource, op.buffer.get(), footprint);
-          }
-          break;
-        }
-        case Kind::Copy: {
-          const std::optional<usize> f = find(op.from);
-          const std::optional<usize> i = find(op.into);
-          if (!f || !i) continue;
-          move_to(*f, kCopySource, barriers);
-          move_to(*i, kCopyDest, barriers);
-          flush();
-          for (const auto& [source, destination] : op.subresources) {
-            t().copy_texture(list.get(), seen[*i].texture, destination, seen[*f].texture, source);
-          }
-          break;
-        }
-        case Kind::Shows: {
-          if (!op.into) continue;
-          (void)find(op.into);
-          shows.emplace_back(op.handle, op.into);
-          break;
-        }
-      }
-    }
-    for (usize i = 0; i < seen.size(); ++i) move_to(i, t().hosted_rest(seen[i].hosted), barriers);
-    if (!barriers.empty()) t().transitions(list.get(), barriers);
-    return send_graphics(host, list.get());
-  }();
-  if (!sent) {
-    s().fail(std::format("the mip handles' copies could not be sent ({})", error_text(sent.error())));
-    return;
-  }
-  for (const Seen& each : seen) t().hosted_drained(each.hosted);
-  for (const auto& [handle, hosted] : shows) {
-    t().hosted_set_sent(hosted, number);
-    // One exchanged with no drain's copies behind it waited behind the handle's entry: it is the entry from here on,
-    // before the handle's slots are made again below.
-    t().handle_sent(handle, hosted);
-    // A loaded handle's upload is on the queue ahead of anything sent from here on (mips::level_image).
-    t().mips_sent(handle);
-  }
-  keep_sent(host, number, std::move(list), std::move(lease));
-  // Until this submission has finished (it is counted started).
-  if (t().retire_buffers) {
-    UploadBatch batch;
-    for (mips::Op& op : ops)
-      if (op.kind == Kind::Upload) batch.take(op.buffer);
-    batch.retire();
-  } else {
-    for (texevents::ResourceRef& buffer : buffers) t().retire_buffer(std::move(buffer));
-    buffers.clear();
-  }
-  // drop(seen), drop(ops): in order, each its fields in the Rust's order.
-  for (Seen& each : seen) each.hosted.reset();
-  seen.clear();
-  for (mips::Op& op : ops) {
-    switch (op.kind) {
-      case Kind::Upload:
-        op.into.reset();
-        op.buffer = texevents::ResourceRef();
-        break;
-      case Kind::Copy:
-        op.from.reset();
-        op.into.reset();
-        break;
-      case Kind::Shows:
-        op.into.reset();
-        break;
-    }
-  }
-  ops.clear();
-  if (!t().slots_showing_batch) {
-    for (auto& each : shows) {
-      auto [handle, hosted] = std::move(each);
-      const std::vector<u64> slots = t().slots_showing(handle);
-      t().mips_remade(slots.size());
-      for (const u64 slot : slots) t().remake(slot);
-    }
-    return;
-  }
-  if (shows.empty()) return;
-  // Keep every shown texture alive until the last descriptor has been remade.
-  std::vector<u64> handles;
-  handles.reserve(shows.size());
-  for (const auto& each : shows) handles.push_back(each.first);
-  const std::vector<u64> slots = t().slots_showing_batch(handles);
-  t().mips_remade(slots.size());
-  for (const u64 slot : slots) t().remake(slot);
+  mips_send_ops(host, number, t().mips_take());
 }
 
 void object_send(Host& host, u64 number) {
@@ -427,16 +603,19 @@ void object_send(Host& host, u64 number) {
   std::unique_ptr<list::HeldLease> lease = std::move(got->lease);
   ListRef list = std::move(got->list);
   got.reset();
-  l().layer(list.get(), true, "layer: uploads into texture objects");
+  l().layer(list.get(), current_prelude_lists() == nullptr, "layer: uploads into texture objects");
   // The list's last submission finished; live textures and upload buffers (retired below, held until then),
   // footprints inside them.
   auto sent = [&]() -> std::expected<void, WinError> {
     t().record_textures(list.get(), to_copy);
+    std::vector<TextureBufferCopy> upload_batch;
     for (const texevents::ObjectUpload& u : uploads) {
       for (const auto& [subresource, footprint] : u.copies) {
-        t().copy_from_buffer(list.get(), t().host_texture(*u.host), subresource, u.buffer.get(), footprint);
+        push_texture_copy(list.get(), upload_batch,
+                          TextureBufferCopy{t().host_texture(*u.host), subresource, u.buffer.get(), footprint});
       }
     }
+    flush_texture_copy_batch(list.get(), upload_batch);
     t().record_textures(list.get(), back);
     return send_graphics(host, list.get());
   }();
@@ -453,6 +632,17 @@ void object_send(Host& host, u64 number) {
     t().retire_host(std::move(u.host));
   }
 }
+
+PendingPreludeLists::~PendingPreludeLists() {
+  for (ID3D12CommandList* cl : raw) {
+    if (cl != nullptr) l().release(cl);
+  }
+}
+
+ScopedPreludeLists::ScopedPreludeLists(PendingPreludeLists* pending) noexcept
+    : prev_(std::exchange(t_prelude_lists, pending)) {}
+
+ScopedPreludeLists::~ScopedPreludeLists() { t_prelude_lists = prev_; }
 
 bool card_ready(Host& host) {
   std::lock_guard lock(g_ready_mu);

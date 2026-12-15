@@ -67,7 +67,29 @@ bool ordered_copies(std::span<const std::tuple<usize, u64, u64, u32>> items) {
   return true;
 }
 
+std::vector<CopyAt>& copy_at_scratch() noexcept {
+  thread_local std::vector<CopyAt> copies;
+  if (copies.capacity() > 65536) {
+    copies = {};
+    copies.shrink_to_fit();
+  }
+  copies.clear();
+  return copies;
+}
+
 }  // namespace detail
+
+namespace copy_stream::detail {
+std::vector<std::pair<std::tuple<usize, usize, u64>, usize>>& emit_key_scratch() noexcept {
+  thread_local std::vector<std::pair<std::tuple<usize, usize, u64>, usize>> keyed;
+  if (keyed.capacity() > 65536) {
+    keyed = {};
+    keyed.shrink_to_fit();
+  }
+  keyed.clear();
+  return keyed;
+}
+}  // namespace copy_stream::detail
 
 namespace {
 

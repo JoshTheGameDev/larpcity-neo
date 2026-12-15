@@ -181,15 +181,18 @@ struct Host {
   // The device as ID3D12Device10 (the Host's reference; null: none).
   [[nodiscard]] ID3D12Device10* device10();
   [[nodiscard]] bool depth_bounds();
+  [[nodiscard]] DepthStencilUavCaps depth_stencil_uav();
   // A native Windows NVIDIA Blackwell card; its driver's version (on_wine as CreateCalls::on_wine answers).
   [[nodiscard]] bool is_nvidia_blackwell();
   [[nodiscard]] std::optional<u32> nvidia_driver_version();
   struct Answers {
-    std::once_flag mesh_asked, casting_asked, device10_asked, bounds_asked, blackwell_asked, version_asked;
+    std::once_flag mesh_asked, casting_asked, device10_asked, bounds_asked, depth_uav_asked, blackwell_asked,
+        version_asked;
     bool mesh = false;
     Casting casting;
     ID3D12Device10* device10 = nullptr;
     bool bounds = false;
+    DepthStencilUavCaps depth_uav;
     bool blackwell = false;
     std::optional<u32> version;
     // D3D12_OPTIONS19 belongs to the device. Unsupported runtimes keep

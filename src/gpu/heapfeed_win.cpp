@@ -16,6 +16,7 @@
 #include "larp/gpu/list.h"
 #include "larp/gpu/perf_flags.h"
 #include "larp/gpu/queue.h"
+#include "larp/gpu/regions.h"
 
 namespace larp::gpu::heapfeed {
 namespace {
@@ -189,18 +190,51 @@ void lie_line(f64 frames) {
   if (const auto text = lie_text(c, frames)) log_text(Level::Info, kModule, *text);
 }
 
+bool can_bridge_gap(usize heap_start, u64 gap_at, u64 gap_len, std::span<const Range> cards_own) noexcept {
+  if (gap_len == 0) return true;
+  if (gap_at > ~u64{0} - heap_start) return false;
+  const u64 from64 = heap_start + gap_at;
+  if (gap_len > ~u64{0} - from64) return false;
+  const usize abs_from = static_cast<usize>(from64);
+  const usize abs_to = abs_from + static_cast<usize>(gap_len);
+  const OutsidePieces out = outside(abs_from, abs_to, cards_own);
+  if (out.size() != 1 || out[0].first != abs_from || out[0].second != abs_to) return false;
+  return !regions::touches_owned(abs_from, static_cast<usize>(gap_len));
+}
+
+struct CoalesceGroup {
+  u64 start = 0;
+  u64 end = 0;
+  usize member_begin = 0;
+  usize member_count = 0;
+  usize gap_begin = 0;
+  usize gap_count = 0;
+};
+
 // The first `most` copies queued, drained for submission `number`, and the
 // card buffer; none where nothing is queued. The rest stay queued, ahead of
 // what is queued after.
 std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most = ~usize{0}) {
   const bool cursor = most != ~usize{0} && perf_flags::opt_feed_cursor();
+  const u32 gap_limit = perf_flags::copy_coalesce_gap();
   std::optional<std::pair<std::vector<Queued>, Kept>> out;
+  std::optional<Made> upload;
+  std::vector<Queued> copies;
+  Kept heap_buffer;
+  usize heap_start = 0;
+
+  thread_local std::vector<const u8*> src_ptrs;
+  thread_local std::vector<Range> cards_own_snap;
+  thread_local std::vector<usize> order;
+  thread_local std::vector<CoalesceGroup> groups;
+  thread_local std::vector<std::pair<u64, u64>> gaps;
+  thread_local std::vector<std::optional<Piece>> pieces_cut;
+
   {
-    const std::lock_guard guard(g_feed_mu);
+    std::unique_lock guard(g_feed_mu);
     Feed& feed = g_feed;
     g_queued.store(false, std::memory_order_release);
     if (feed.queued.empty()) return std::nullopt;
-    std::vector<Queued> copies;
     const auto first = feed.queued.begin() + static_cast<std::ptrdiff_t>(feed.head);
     if (feed.queued.size() - feed.head <= most) {
       if (feed.head != 0) feed.queued.erase(feed.queued.begin(), first);
@@ -220,10 +254,166 @@ std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most
       // push_queued says so only of an empty queue.
       g_queued.store(true, std::memory_order_release);
     }
-    take_queued_pieces(copies, [&](std::optional<usize> arena) { feed.staging.taken(arena, number); });
-    if (!feed.heap) return std::nullopt;
-    out.emplace(std::move(copies), feed.heap->buffer);
+
+    if (!feed.heap) {
+      take_queued_pieces(copies, [&](std::optional<usize> arena) { feed.staging.taken(arena, number); });
+      return std::nullopt;
+    }
+    heap_buffer = feed.heap->buffer;
+    heap_start = feed.heap->start;
+
+    bool can_coalesce = gap_limit > 0 && copies.size() >= 3;
+    if (can_coalesce) {
+      src_ptrs.clear();
+      src_ptrs.reserve(copies.size());
+      for (const Queued& q : copies) {
+        if (!q.arena.has_value() || q.len == 0 || q.at > ~u64{0} - q.len) {
+          can_coalesce = false;
+          break;
+        }
+        const staging::detail::Arena* const a = feed.staging.arena(*q.arena);
+        if (a == nullptr) {
+          can_coalesce = false;
+          break;
+        }
+        src_ptrs.push_back(a->data + q.offset);
+      }
+    }
+
+    if (!can_coalesce) {
+      take_queued_pieces(copies, [&](std::optional<usize> arena) { feed.staging.taken(arena, number); });
+      out.emplace(std::move(copies), std::move(heap_buffer));
+    } else {
+      cards_own_snap.assign(feed.cards_own.begin(), feed.cards_own.end());
+    }
   }
+
+  if (!out) {
+    order.resize(copies.size());
+    for (usize i = 0; i < copies.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](usize a, usize b) {
+      return copies[a].at != copies[b].at ? copies[a].at < copies[b].at : a < b;
+    });
+
+    groups.clear();
+    gaps.clear();
+    bool any_merged = false;
+    for (usize oi = 0; oi < order.size(); ++oi) {
+      const usize idx = order[oi];
+      const Queued& c = copies[idx];
+      const u64 c_end = c.at + c.len;
+      if (!groups.empty()) {
+        CoalesceGroup& g = groups.back();
+        const u64 new_end = std::max(g.end, c_end);
+        if (new_end - g.start <= staging::kArenaPieceMost) {
+          if (c.at <= g.end) {
+            g.end = new_end;
+            g.member_count += 1;
+            continue;
+          }
+          const u64 gap = c.at - g.end;
+          if (gap <= gap_limit && can_bridge_gap(heap_start, g.end, gap, cards_own_snap)) {
+            gaps.emplace_back(g.end, gap);
+            g.gap_count += 1;
+            g.end = new_end;
+            g.member_count += 1;
+            continue;
+          }
+        }
+      }
+      if (!groups.empty() && groups.back().member_count >= 3) any_merged = true;
+      groups.push_back(CoalesceGroup{c.at, c_end, oi, 1, gaps.size(), 0});
+    }
+    if (!groups.empty() && groups.back().member_count >= 3) any_merged = true;
+
+    if (!any_merged) {
+      {
+        const std::lock_guard guard(g_feed_mu);
+        take_queued_pieces(copies, [&](std::optional<usize> arena) { g_feed.staging.taken(arena, number); });
+      }
+      out.emplace(std::move(copies), std::move(heap_buffer));
+    } else {
+      for (const CoalesceGroup& g : groups) {
+        if (g.member_count >= 2) {
+          const auto begin = order.begin() + static_cast<std::ptrdiff_t>(g.member_begin);
+          std::sort(begin, begin + static_cast<std::ptrdiff_t>(g.member_count));
+        }
+      }
+
+      pieces_cut.clear();
+      pieces_cut.resize(groups.size());
+      {
+        std::unique_lock guard(g_feed_mu);
+        for (usize gi = 0; gi < groups.size(); ++gi) {
+          const CoalesceGroup& g = groups[gi];
+          if (g.member_count < 3) continue;
+          const u64 block_len = g.end - g.start;
+          std::optional<Piece> piece;
+          for (;;) {
+            auto cut_res = g_feed.staging.cut_from(block_len, upload);
+            if (cut_res) {
+              piece = std::move(*cut_res);
+              break;
+            }
+            const Want want = cut_res.error();
+            guard.unlock();
+            upload.reset();
+            upload = want.make();
+            guard.lock();
+            if (!upload) break;
+          }
+          if (piece && piece->arena) pieces_cut[gi] = std::move(piece);
+        }
+      }
+
+      for (usize gi = 0; gi < groups.size(); ++gi) {
+        if (!pieces_cut[gi]) continue;
+        const CoalesceGroup& g = groups[gi];
+        const Piece& piece = *pieces_cut[gi];
+        for (usize k = 0; k < g.gap_count; ++k) {
+          const auto& [gap_at, gap_len] = gaps[g.gap_begin + k];
+          take(heap_start + static_cast<usize>(gap_at), piece.data + (gap_at - g.start),
+               static_cast<usize>(gap_len));
+        }
+        for (usize k = 0; k < g.member_count; ++k) {
+          const usize idx = order[g.member_begin + k];
+          const Queued& q = copies[idx];
+          std::memcpy(piece.data + (q.at - g.start), src_ptrs[idx], static_cast<usize>(q.len));
+        }
+      }
+
+      std::vector<Queued> merged;
+      merged.reserve(groups.size());
+      {
+        const std::lock_guard guard(g_feed_mu);
+        for (usize gi = 0; gi < groups.size(); ++gi) {
+          const CoalesceGroup& g = groups[gi];
+          if (pieces_cut[gi]) {
+            Piece& piece = *pieces_cut[gi];
+            u64 total_pieces = 0;
+            for (usize k = 0; k < g.member_count; ++k) {
+              const Queued& q = copies[order[g.member_begin + k]];
+              for (u32 i = 0; i < q.pieces; ++i) g_feed.staging.taken(q.arena, 0);
+              total_pieces += q.pieces;
+            }
+            g_feed.staging.taken(piece.arena, number);
+            const u32 clamped_pieces = total_pieces > ~u32{0} ? ~u32{0} : static_cast<u32>(total_pieces);
+            merged.push_back(Queued{std::move(piece.buffer), piece.offset, piece.arena, g.start, g.end - g.start,
+                                    clamped_pieces});
+          } else {
+            for (usize k = 0; k < g.member_count; ++k) {
+              Queued& q = copies[order[g.member_begin + k]];
+              for (u32 i = 0; i < q.pieces; ++i) g_feed.staging.taken(q.arena, number);
+              merged.push_back(std::move(q));
+            }
+          }
+        }
+      }
+      pieces_cut.clear();
+      out.emplace(std::move(merged), std::move(heap_buffer));
+    }
+  }
+  upload.reset();
   if (g_hooks.cardzones_times != nullptr && g_hooks.cardzones_times()) {
     const std::array<u64, 10> counts = detail::lie(out->first);
     for (usize i = 0; i < counts.size(); ++i) g_lie[i].fetch_add(counts[i], std::memory_order_relaxed);
@@ -548,7 +738,12 @@ std::vector<std::pair<usize, usize>> joined(std::span<const std::pair<usize, usi
 }
 
 std::array<u64, 10> lie(std::span<const Queued> copies) {
-  std::vector<const Queued*> order;
+  thread_local std::vector<const Queued*> order;
+  if (order.capacity() > 65536) {
+    order = {};
+    order.shrink_to_fit();
+  }
+  order.clear();
   order.reserve(copies.size());
   for (const Queued& q : copies) order.push_back(&q);
   std::sort(order.begin(), order.end(), [](const Queued* a, const Queued* b) { return a->at < b->at; });

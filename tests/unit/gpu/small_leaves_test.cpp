@@ -225,6 +225,22 @@ TEST(gpu_dof_the_compute_form_has_one_composite_and_the_titles_two_stand_ins) {
   // one of its passes; nor is any program the layer replaces.
   CHECK((dof::program("7c649c422f6208e4") == nullptr && dof::program("a1bf269d5b19f025") == nullptr));
   CHECK((dof::program("8BDF68156179F2A0") == nullptr && dof::program("") == nullptr));
+
+  dof::set_skip(false);
+  CHECK(!dof::skip_enabled());
+  CHECK(!dof::skip_program("456f02b52910aabc"));
+  dof::set_skip(true);
+  CHECK(dof::skip_enabled());
+  CHECK(dof::skip_program("456f02b52910aabc"));
+  CHECK(dof::skip_program("71a05a51672e23a0"));
+  CHECK(dof::skip_program("625d0224090f4914"));
+  CHECK(dof::skip_program("317f9d22d946ff2e"));
+  CHECK(dof::skip_program("2d4c9dc7640457e3"));
+  CHECK(!dof::skip_program("8bdf68156179f2a0"));
+  CHECK(!dof::skip_program("fc1d3a0b71275bae"));
+  CHECK(!dof::skip_program("83d6b67393c1aa6d"));
+  CHECK(!dof::skip_program("2bfdc19dc1f25b3a"));
+  dof::set_skip(false);
 }
 
 TEST(gpu_submitzones_places_are_named_and_guards_nest_with_no_profiler) {

@@ -225,5 +225,12 @@ TEST(gpu_host_device_a_real_device_is_checked) {
   if (casting.device != nullptr) reinterpret_cast<IUnknown*>(casting.device)->Release();
   (void)ho::barycentrics_supported(device);
   (void)ho::mesh_shaders_supported(device);
+  const ho::AgilityPreviewCaps caps = ho::probe_agility_caps(device);
+  std::printf("  agility_caps: sdk=%u rbt=%u async=%u fb=%u sm=0x%x rt=%u dsuav=%d ser=%d byte=%d gdesc=%d rtas=%d\n",
+              caps.sdk_version, caps.resource_binding_tier, caps.async_commands_impl, caps.fence_barriers_tier,
+              caps.highest_shader_model, caps.raytracing_tier, caps.depth_stencil_uav ? 1 : 0,
+              caps.ser_reorders ? 1 : 0, caps.byte_offset_views ? 1 : 0, caps.gpu_copy_descriptors ? 1 : 0,
+              caps.indirect_rtas ? 1 : 0);
+  CK(ho::cached_agility_caps().resource_binding_tier == caps.resource_binding_tier);
   device->Release();
 }

@@ -2,6 +2,7 @@
 #include "larp/gpu/host_meter.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <utility>
 
+#include "larp/gpu/cardzones.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_scratch.h"
 
@@ -476,6 +478,27 @@ void Meter::frame_at(void* hwnd, i64 now) {
                       "host pipeline ({} being made), {:.0f} indirect executions; {}",
                       h.fps, h.ms, f[0], f[2], f[3], f[1], f[4], f[5], f[6], f[7], load(Gauge::Making), f[8],
                       busy_text(h.busy)));
+      if (cardzones::on()) {
+        auto& phases = report_counters().submit_phase_us;
+        std::array<f64, static_cast<usize>(SubmitPhase::Count)> ms_per_frame{};
+        const f64 denom = lf > 0.0 ? lf * 1e3 : 1.0;
+        for (usize i = 0; i < phases.size(); ++i) {
+          const u64 us = phases[i].exchange(0, std::memory_order_relaxed);
+          ms_per_frame[i] = lf > 0.0 ? static_cast<f64>(us) / denom : 0.0;
+        }
+        say(Level::Info,
+            std::format("submit preparing breakdown (LARP_CARD_TIMES), ms/frame: ask_once {:.2f}, steps {:.2f}, "
+                        "preludes {:.2f}, flush {:.2f}, snapshots {:.2f}, tex_send {:.2f}, small_heap_send {:.2f}, "
+                        "card_before {:.2f}",
+                        ms_per_frame[static_cast<usize>(SubmitPhase::AskOnce)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::Steps)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::Preludes)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::Flush)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::Snapshots)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::TextureSend)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::SmallSend)],
+                        ms_per_frame[static_cast<usize>(SubmitPhase::CardBefore)]));
+      }
     }
     if (table().video_memory_groups) {
       if (const auto groups = table().video_memory_groups()) {

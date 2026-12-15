@@ -67,7 +67,16 @@ struct AdapterInfo {
   u32 flags = 0;
 };
 // CheckFeatureSupport's features (D3D12_FEATURE values).
-enum class Feature : u32 { ShaderModel = 7, Options1 = 8, Options2 = 18, Options3 = 21, Options5 = 27, Options7 = 32, Options12 = 41 };
+enum class Feature : u32 {
+  ShaderModel = 7,
+  Options1 = 8,
+  Options2 = 18,
+  Options3 = 21,
+  Options5 = 27,
+  Options7 = 32,
+  Options12 = 41,
+  UavOfDepthStencil = 81,
+};
 // The fields read of each feature's data; `shader_model` is also what the query asks (in).
 struct Features {
   u32 wave_min = 0, wave_max = 0;      // Options1
@@ -78,6 +87,8 @@ struct Features {
   bool enhanced_barriers = false;      // Options12
   bool relaxed_casting = false;        // Options12
   i32 raytracing_tier = 0;             // Options5
+  bool depth_stencil_uav = false;      // UavOfDepthStencil
+  bool d32s8_interleaved = false;      // UavOfDepthStencil
 };
 inline constexpr i32 kShaderModel66 = 0x66;
 inline constexpr i32 kMeshTierNone = 0;
@@ -158,5 +169,29 @@ struct Casting {
 [[nodiscard]] ID3D12Device10* device10_of(ID3D12Device* device);
 // Host::depth_bounds' answer, said.
 [[nodiscard]] bool depth_bounds_of(ID3D12Device* device);
+// Retail Agility 1.621+ native UAV of depth/stencil textures (D3D12_FEATURE_UAV_OF_DEPTH_STENCIL).
+struct DepthStencilUavCaps {
+  bool supported = false;
+  bool d32s8_interleaved = false;
+};
+[[nodiscard]] DepthStencilUavCaps depth_stencil_uav_of(ID3D12Device* device);
+
+// Live Agility SDK capabilities probed once on device creation (host_device_win.cpp).
+struct AgilityPreviewCaps {
+  u32 sdk_version = 0;                // live D3D12SDKVersion (620 / 621 / 722)
+  u32 resource_binding_tier = 0;      // D3D12_FEATURE_D3D12_OPTIONS.ResourceBindingTier (4 = GPU CopyDescriptors)
+  u32 async_commands_impl = 0;        // D3D12_FEATURE_ASYNC_COMMANDS (2 = native)
+  u32 fence_barriers_tier = 0;        // D3D12_FEATURE_FENCE_BARRIERS (1 = Tier 1, 2 = Tier 2)
+  u32 highest_shader_model = 0;       // 0x6A = SM 6.10
+  u32 raytracing_tier = 0;            // D3D12_OPTIONS5.RaytracingTier
+  bool depth_stencil_uav = false;     // D3D12_FEATURE_UAV_OF_DEPTH_STENCIL or OPTIONS_PREVIEW
+  bool ser_reorders = false;          // D3D12_OPTIONS22.ShaderExecutionReorderingActuallyReorders
+  bool byte_offset_views = false;     // D3D12_OPTIONS22.CreateByteOffsetViewsSupported
+  bool gpu_copy_descriptors = false;  // ResourceBindingTier >= 4 && ID3D12CommandListGpuCopyDescriptors QI succeeds
+  bool indirect_rtas = false;         // 1.722 DXR CLAS/PTLAS indirect RTAS cap (OPTIONS_RAYTRACING2 + list QI)
+};
+[[nodiscard]] AgilityPreviewCaps probe_agility_caps(ID3D12Device* device);
+[[nodiscard]] AgilityPreviewCaps cached_agility_caps() noexcept;
+void log_agility_caps(const AgilityPreviewCaps& caps);
 
 }  // namespace larp::gpu::host

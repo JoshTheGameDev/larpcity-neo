@@ -173,6 +173,10 @@ void install() {
         io->relaxed_casting = s.relaxed != 0;
         return s.o12_hr;
       case ho::Feature::Options2: io->depth_bounds = s.bounds != 0; return s.bounds_hr;
+      case ho::Feature::UavOfDepthStencil:
+        io->depth_stencil_uav = false;
+        io->d32s8_interleaved = false;
+        return static_cast<i32>(0x8007'0057u);
       default: std::abort();
     }
   };

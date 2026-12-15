@@ -58,10 +58,25 @@ struct ID3D12Fence;
 
 namespace larp::gpu::host {
 
+// Preparing phases timed when LARP_CARD_TIMES (cardzones::on()) is enabled.
+enum class SubmitPhase : usize {
+  AskOnce = 0,
+  Steps,
+  Preludes,
+  Flush,
+  Snapshots,
+  TextureSend,
+  SmallSend,
+  CardBefore,
+  Count,
+};
+
 // The statics of host.rs's report lines (the Rust's names in the comments).
 struct ReportCounters {
   // Time spent in submissions since the last frame-rate line, us: preparing, waiting for the GPU.
   std::array<std::atomic<u64>, 2> submission_us{};  // SUBMISSION_US
+  // Breakdown of submission_us[0] (preparing) by phase, us (populated only when cardzones::on()).
+  std::array<std::atomic<u64>, static_cast<usize>(SubmitPhase::Count)> submit_phase_us{};
   // Shader-written ranges compared and copied back: us, bytes that differed.
   std::array<std::atomic<u64>, 2> copy_back{};  // COPY_BACK
   // The card's clock, us since the last line: idle, of that behind us, stood waiting, both queues running,

@@ -156,11 +156,14 @@ CreateCalls real_create_calls() noexcept {
   c.module_loaded = real_module_loaded;
   c.host_device = [] {
     auto device = create_host_device();
-    if (device && shader::emit::translation_options().native_f16) {
-      D3D12_FEATURE_DATA_D3D12_OPTIONS4 options{};
-      shader::emit::set_host_native_f16(
-          SUCCEEDED((*device)->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &options, sizeof options)) &&
-          options.Native16BitShaderOpsSupported);
+    if (device) {
+      log_agility_caps(probe_agility_caps(*device));
+      if (shader::emit::translation_options().native_f16) {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS4 options{};
+        shader::emit::set_host_native_f16(
+            SUCCEEDED((*device)->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &options, sizeof options)) &&
+            options.Native16BitShaderOpsSupported);
+      }
     }
     return device;
   };

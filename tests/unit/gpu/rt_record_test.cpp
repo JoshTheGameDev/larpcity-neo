@@ -336,3 +336,241 @@ TEST(gpu_rt_record_install_fills_its_entries) {
   rt::set_job_calls(saved_jobs);
   rt::set_pool_calls(saved_pool);
 }
+
+TEST(gpu_rt_record_scratch_pool_reuses_after_list_reset_and_isolates_inflight) {
+  const rt::JobCalls jobs_saved = rt::job_calls();
+  const rt::RecordCalls record_saved = rt::record_calls();
+  std::optional<rt::Map> map_saved;
+  rt::with_map([&](std::optional<rt::Map>& m) { map_saved.swap(m); });
+
+  struct FakeList {
+    std::vector<std::shared_ptr<void>> held;
+    std::vector<u64> scratch_addrs;
+  };
+  static std::vector<u64> g_alloc_sizes;
+  static u64 g_next_buf_id;
+  g_alloc_sizes.clear();
+  g_next_buf_id = 1;
+
+  rt::JobCalls j;
+  j.list4 = [](const ls::HostList* l) -> void* { return const_cast<ls::HostList*>(l); };
+  j.barriers = [](void*, std::span<const rt::Barrier>) {};
+  rt::set_job_calls(j);
+
+  rt::RecordCalls r;
+  r.buffer = [](u64 size, u32, const char*) -> rt::HostRef {
+    g_alloc_sizes.push_back(size);
+    return res(0x10000 + g_next_buf_id++);
+  };
+  r.gpu = [](const rt::HostRef& b) -> u64 { return reinterpret_cast<u64>(b.get()) * 0x1000; };
+  r.build_room = [](u64, const rt::HostRef&) { return u64{0x1000}; };
+  r.build = [](void* l4, const rt::BuildDesc& d, const rt::PostbuildDesc*) {
+    reinterpret_cast<FakeList*>(l4)->scratch_addrs.push_back(d.inputs.flags == 0 ? d.scratch : d.scratch);
+  };
+  r.hold_scratch = [](const ls::HostList* l, std::shared_ptr<void> token) {
+    reinterpret_cast<FakeList*>(const_cast<ls::HostList*>(l))->held.push_back(std::move(token));
+  };
+  rt::set_record_calls(r);
+
+  const auto make_rehydrate_job = [](u64 dest, u64 scratch_need) {
+    rt::Job b;
+    b.dest = dest;
+    b.flags = 1;
+    b.count = 1;
+    rt::GeometryDesc g;
+    g.vertex_format = 6;
+    g.vertex_count = 9;
+    b.geometries.push_back(g);
+    b.info = {0x1000, scratch_need, 0x80};
+    b.block = res(7);
+    return b;
+  };
+
+  FakeList list1, list2, list3;
+  const auto* h1 = reinterpret_cast<const ls::HostList*>(&list1);
+  const auto* h2 = reinterpret_cast<const ls::HostList*>(&list2);
+  const auto* h3 = reinterpret_cast<const ls::HostList*>(&list3);
+
+  // Concurrent in-flight lists get distinct scratch buffers.
+  (void)rt::record_jobs(rt::Ready{}, h1, {make_rehydrate_job(0x10000, 1024)}, true);
+  (void)rt::record_jobs(rt::Ready{}, h2, {make_rehydrate_job(0x20000, 1024)}, true);
+  REQUIRE(list1.scratch_addrs.size() == 1 && list2.scratch_addrs.size() == 1);
+  CK(list1.scratch_addrs[0] != list2.scratch_addrs[0]);
+  CK(g_alloc_sizes.size() == 2 && g_alloc_sizes[0] == 65536 && g_alloc_sizes[1] == 65536);
+
+  // Resetting list1 returns its buffer to the pool; list3 reuses it without allocating.
+  list1.held.clear();
+  (void)rt::record_jobs(rt::Ready{}, h3, {make_rehydrate_job(0x30000, 4096)}, true);
+  REQUIRE(list3.scratch_addrs.size() == 1);
+  CK(list3.scratch_addrs[0] == list1.scratch_addrs[0]);
+  CK(g_alloc_sizes.size() == 2);
+
+  // Larger request allocates next power of two; pool caps at 12 retained entries.
+  FakeList list4, list5, list6;
+  (void)rt::record_jobs(rt::Ready{}, reinterpret_cast<const ls::HostList*>(&list4),
+                        {make_rehydrate_job(0x40000, 100000)}, true);
+  (void)rt::record_jobs(rt::Ready{}, reinterpret_cast<const ls::HostList*>(&list5),
+                        {make_rehydrate_job(0x50000, 200000)}, true);
+  (void)rt::record_jobs(rt::Ready{}, reinterpret_cast<const ls::HostList*>(&list6),
+                        {make_rehydrate_job(0x60000, 400000)}, true);
+  CK(g_alloc_sizes.size() == 5);
+  CK(g_alloc_sizes[2] == 131072 && g_alloc_sizes[3] == 262144 && g_alloc_sizes[4] == 524288);
+  list2.held.clear();
+  list3.held.clear();
+  list4.held.clear();
+  list5.held.clear();
+  list6.held.clear();
+
+  // All 5 buffers (512K, 256K, 128K, 64K, 64K) are retained within the 12-entry cap.
+  // Requesting 512K reuses without allocation.
+  const usize allocs_before = g_alloc_sizes.size();
+  (void)rt::record_jobs(rt::Ready{}, h1, {make_rehydrate_job(0x10000, 450000)}, true);
+  CK(g_alloc_sizes.size() == allocs_before);
+  list1.held.clear();
+
+  rt::with_map([&](std::optional<rt::Map>& m) { map_saved.swap(m); });
+  rt::set_record_calls(record_saved);
+  rt::set_job_calls(jobs_saved);
+}
+
+TEST(gpu_rt_record_give_sizes_skips_redundant_uav_barriers) {
+  const rt::JobCalls jobs_saved = rt::job_calls();
+  const rt::RecordCalls record_saved = rt::record_calls();
+
+  static std::vector<std::vector<i32>> g_barrier_calls;
+  static bool g_regions_owned = false;
+  static u64 g_copy_count = 0;
+
+  rt::JobCalls j;
+  j.find = [](u64 at, u64 len) -> std::optional<rt::Copy> {
+    rt::Copy c;
+    c.start = at;
+    c.len = len;
+    return c;
+  };
+  rt::set_job_calls(j);
+
+  rt::RecordCalls r;
+  r.list_barriers = [](const ls::HostList*, std::span<const rt::Barrier> barriers) {
+    std::vector<i32> types;
+    types.reserve(barriers.size());
+    for (const rt::Barrier& b : barriers) types.push_back(b.type);
+    g_barrier_calls.push_back(std::move(types));
+  };
+  r.regions_owned = [](usize, usize) { return g_regions_owned; };
+  r.copy_buffer = [](const rt::Copy&) { return res(11); };
+  r.copy_region = [](const ls::HostList*, const rt::HostRef&, u64, const rt::HostRef&, u64, u64) { ++g_copy_count; };
+  r.hold_scratch = [](const ls::HostList*, std::shared_ptr<void>) {};
+  rt::set_record_calls(r);
+
+  rt::Job job;
+  job.flags = rt::kAllowCompaction;
+  job.posts = {0x9000};
+  const std::vector<rt::Job> jobs{job};
+  rt::BuildEntry entry;
+  entry.job = 0;
+  entry.slot = 0;
+  const std::vector<rt::BuildEntry> descs{entry};
+
+  // Case 1: post == nullptr -> 0 barrier calls.
+  g_barrier_calls.clear();
+  g_copy_count = 0;
+  rt::give_sizes(nullptr, nullptr, jobs, descs);
+  CK(g_barrier_calls.empty() && g_copy_count == 0);
+
+  // Case 2: post != nullptr with regions_owned == true -> 1 barrier call (transition only, no UAV barrier).
+  static std::array<u64, 2> post_data{};
+  auto post = std::make_shared<rt::PostBuild>(rt::PostBuild{res(10), reinterpret_cast<u8*>(post_data.data())});
+  g_barrier_calls.clear();
+  g_copy_count = 0;
+  g_regions_owned = true;
+  rt::give_sizes(nullptr, post, jobs, descs);
+  CK(g_copy_count == 0);
+  REQUIRE(g_barrier_calls.size() == 1 && g_barrier_calls[0].size() == 1);
+  CK(g_barrier_calls[0][0] == rt::kBarrierTransition);
+
+  // Case 3: post != nullptr with copy_region -> 2 barrier calls (transition before copy, UAV barrier after copy).
+  g_barrier_calls.clear();
+  g_copy_count = 0;
+  g_regions_owned = false;
+  rt::give_sizes(nullptr, post, jobs, descs);
+  CK(g_copy_count == 1);
+  REQUIRE(g_barrier_calls.size() == 2 && g_barrier_calls[0].size() == 1 && g_barrier_calls[1].size() == 1);
+  CK(g_barrier_calls[0][0] == rt::kBarrierTransition && g_barrier_calls[1][0] != rt::kBarrierTransition);
+
+  rt::set_record_calls(record_saved);
+  rt::set_job_calls(jobs_saved);
+}
+
+TEST(gpu_rt_record_uav_pool_reuses_decoded_and_instance_buffers) {
+  const rt::JobCalls jobs_saved = rt::job_calls();
+  const rt::RecordCalls record_saved = rt::record_calls();
+  std::optional<rt::Map> map_saved;
+  rt::with_map([&](std::optional<rt::Map>& m) { map_saved.swap(m); });
+
+  struct FakeList {
+    std::vector<std::shared_ptr<void>> held;
+  };
+  static std::vector<std::pair<std::string, u32>> g_allocs;
+  static std::vector<u8> g_scratch_mem(4096);
+  static u64 g_next_id = 1;
+  g_allocs.clear();
+  g_next_id = 1;
+  clear_arrays();
+
+  rt::JobCalls j = job_stand_ins();
+  j.list4 = [](const ls::HostList* l) -> void* { return const_cast<ls::HostList*>(l); };
+  j.barriers = [](void*, std::span<const rt::Barrier>) {};
+  j.scratch = [](const ls::HostList*, u64) -> std::optional<std::pair<u64, u8*>> {
+    return std::pair<u64, u8*>{0x80000, g_scratch_mem.data()};
+  };
+  rt::set_job_calls(j);
+
+  rt::RecordCalls r;
+  r.buffer = [](u64, u32 state, const char* what) -> rt::HostRef {
+    g_allocs.emplace_back(what ? what : "", state);
+    return res(0x20000 + g_next_id++);
+  };
+  r.gpu = [](const rt::HostRef& b) -> u64 { return reinterpret_cast<u64>(b.get()) * 0x100; };
+  r.hold_scratch = [](const ls::HostList* l, std::shared_ptr<void> token) {
+    reinterpret_cast<FakeList*>(const_cast<ls::HostList*>(l))->held.push_back(std::move(token));
+  };
+  rt::set_record_calls(r);
+
+  auto make_jobs = [] {
+    rt::Job blas;
+    blas.dest = 0x10000;
+    blas.flags = 1;
+    rt::GeometryDesc g;
+    g.vertex_format = 6;
+    g.vertex_count = 3;
+    blas.geometries.push_back(g);
+    blas.decodes.push_back(rt::Decode{0, {0x1000, 0}, 4, false, 64});
+
+    rt::Job tlas;
+    tlas.top = true;
+    tlas.dest = 0x20000;
+    tlas.count = 8;
+    tlas.array = std::make_shared<rt::Range>(0, 64, 0, true);
+    tlas.instances = {0x2000, 0};
+    return std::vector<rt::Job>{std::move(blas), std::move(tlas)};
+  };
+
+  FakeList list1, list2;
+  (void)rt::record_jobs(rt::Ready{}, reinterpret_cast<const ls::HostList*>(&list1), make_jobs(), false);
+  REQUIRE(g_allocs.size() == 2);
+  CK(g_allocs[0].first == "ray tracing decoded inputs" && g_allocs[0].second == rt::kStateCommon);
+  CK(g_allocs[1].first == "ray tracing instances" && g_allocs[1].second == rt::kStateCommon);
+  CK(list1.held.size() == 2);
+
+  // Retiring list1 returns both pooled buffers; list2 reuses them with zero new allocations.
+  list1.held.clear();
+  (void)rt::record_jobs(rt::Ready{}, reinterpret_cast<const ls::HostList*>(&list2), make_jobs(), false);
+  CK(g_allocs.size() == 2);
+  list2.held.clear();
+  clear_arrays();
+
+  rt::with_map([&](std::optional<rt::Map>& m) { map_saved.swap(m); });
+  rt::set_record_calls(record_saved);
+  rt::set_job_calls(jobs_saved);
+}

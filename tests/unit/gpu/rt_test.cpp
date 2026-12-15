@@ -14,6 +14,7 @@
 #include "larp/gpu/draw.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/pager.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/rt_jobs.h"
 #include "larp/gpu/rt_memory.h"
 
@@ -149,4 +150,23 @@ TEST(gpu_rt_install_fills_rt_prebuild) {
   larp::gpu::list::set_list_hooks(saved_list);
   larp::gpu::draw::set_draw_hooks(saved_draw);
   larp::gpu::descriptor::host::set_host_hooks(saved_host);
+}
+
+TEST(gpu_rt_tlas_fast_build_flag_rewrites_top_level_inputs_only) {
+  namespace pf = larp::gpu::perf_flags;
+  struct Guard {
+    ~Guard() { pf::detail::force(pf::Flag::OptRtTlasFastBuild, std::nullopt); }
+  } guard;
+
+  const rt::GeometryDesc g{};
+  const u32 allow_update_and_fast_trace = 0x1 | 0x4 | 0x20;
+  pf::detail::force(pf::Flag::OptRtTlasFastBuild, false);
+  const rt::Inputs off_top = rt::host_inputs(true, allow_update_and_fast_trace, 4, {}, 0x1000);
+  CK(off_top.flags == static_cast<i32>(allow_update_and_fast_trace));
+
+  pf::detail::force(pf::Flag::OptRtTlasFastBuild, true);
+  const rt::Inputs on_top = rt::host_inputs(true, allow_update_and_fast_trace, 4, {}, 0x1000);
+  CK(on_top.flags == static_cast<i32>((0x1 | 0x8 | 0x20)));
+  const rt::Inputs on_blas = rt::host_inputs(false, allow_update_and_fast_trace, 1, {&g, 1}, 0);
+  CK(on_blas.flags == static_cast<i32>(allow_update_and_fast_trace));
 }

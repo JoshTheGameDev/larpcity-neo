@@ -12,6 +12,7 @@
 #include "larp/gpu/allocators.h"
 #include "larp/gpu/copyback.h"
 #include "larp/gpu/descriptor.h"
+#include "larp/gpu/descriptor_host.h"
 #include "larp/gpu/heapfeed.h"
 #include "larp/gpu/host_land.h"
 #include "larp/gpu/host_late.h"
@@ -33,6 +34,7 @@
 #include "larp/gpu/queues.h"
 #include "larp/gpu/slotfree.h"
 #include "larp/gpu/sparse.h"
+#include "larp/gpu/submitzones.h"
 #include "larp/gpu/watch.h"
 
 namespace larp::gpu::host {
@@ -67,6 +69,33 @@ SubmitCalls real_submit_calls() noexcept {
   r.send_groups = &send_groups;
   r.send_lists = &send_lists;
   r.object_send = &object_send;
+  r.descriptor_prelude = [](Host& h, u64 number, PendingPreludeLists* prelude) {
+    if (!descriptor::host::has_pending_gpu_descriptor_copies()) return;
+    std::optional<Small> got = small_list(h);
+    if (!got) return;
+    const bool deferred = prelude != nullptr;
+    cardzones::layer(got->list.get(), !deferred, "layer: gpu descriptor copies");
+    const u32 recorded = descriptor::host::flush_all_gpu_descriptor_copies(got->list.get());
+    cardzones::layer_close(got->list.get());
+    if (auto closed = lists_calls().close(got->list.get()); !closed) return;
+    Small kept;
+    kept.list = std::move(got->list);
+    kept.lease = std::move(got->lease);
+    if (recorded == 0) {
+      keep_small(number, std::move(kept), {});
+      return;
+    }
+    auto cl = lists_calls().cast_command_list(kept.list.get());
+    if (!cl) return;
+    if (deferred) {
+      prelude->raw.push_back(*cl);
+    } else {
+      submitzones::host([&] { send_calls().execute(h.queues[queues::kGraphics], *cl); });
+      lists_calls().release(*cl);
+      card_sent(h, queues::kGraphics);
+    }
+    keep_small(number, std::move(kept), {});
+  };
   r.texture_send = &texture_send;
   r.pieces_send = &pieces_send;
   r.small_send = &small_send;

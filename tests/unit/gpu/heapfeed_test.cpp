@@ -23,6 +23,7 @@
 #include "larp/gpu/list.h"
 #include "larp/gpu/perf_flags.h"
 #include "larp/gpu/queue.h"
+#include "larp/gpu/regions.h"
 #include "larp/gpu/staging.h"
 
 using namespace larp;
@@ -454,6 +455,7 @@ TEST(gpu_heapfeed_draw_borrows_until_list_release_and_falls_back_after_reset) {
 TEST(gpu_heapfeed_feeds_the_heap_from_title_memory_at_announcements) {
   const st::StagingHooks staging_before = st::staging_hooks();
   const hf::HeapfeedHooks before = hf::heapfeed_hooks();
+  gpu::perf_flags::detail::force_copy_coalesce_gap(0);
   hd::reset();
   g_finished = 0;
   g_no_memory = false;
@@ -636,12 +638,14 @@ TEST(gpu_heapfeed_feeds_the_heap_from_title_memory_at_announcements) {
   g_times = false;
   hf::set_heapfeed_hooks(before);
   st::set_staging_hooks(staging_before);
+  gpu::perf_flags::detail::force_copy_coalesce_gap(std::nullopt);
 }
 
 TEST(gpu_heapfeed_partial_drains_preserve_order_across_appends_and_compaction) {
   namespace pf = gpu::perf_flags;
   const auto staging_before = st::staging_hooks();
   const auto before = hf::heapfeed_hooks();
+  pf::detail::force_copy_coalesce_gap(0);
   st::set_staging_hooks(plain_staging());
   hf::set_heapfeed_hooks(plain_feed());
   for (const bool cursor : {false, true}) {
@@ -680,6 +684,7 @@ TEST(gpu_heapfeed_partial_drains_preserve_order_across_appends_and_compaction) {
     free_blocks();
   }
   pf::detail::force(pf::Flag::OptFeedCursor, std::nullopt);
+  pf::detail::force_copy_coalesce_gap(std::nullopt);
   hf::set_heapfeed_hooks(before);
   st::set_staging_hooks(staging_before);
 }
@@ -756,6 +761,100 @@ TEST(gpu_heapfeed_concurrent_append_and_drain_never_hides_a_nonempty_queue) {
   CHECK(drained.load() == kHeap && pieces.load() == kProducers * kItems);
   CHECK(hd::counts()[2] == kProducers * kItems && hd::counts()[3] == kHeap);
 
+  hd::reset();
+  free_blocks();
+  hf::set_heapfeed_hooks(before);
+  st::set_staging_hooks(staging_before);
+}
+
+TEST(gpu_heapfeed_gap_bridging_coalesces_adjacent_and_respects_gpu_owned) {
+  namespace pf = gpu::perf_flags;
+  namespace rg = gpu::regions;
+  const auto staging_before = st::staging_hooks();
+  const auto before = hf::heapfeed_hooks();
+  hd::reset();
+  rg::detail::reset();
+  pf::detail::force_copy_coalesce_gap(256);
+  g_finished = 0;
+  g_no_memory = false;
+  g_times = false;
+  st::set_staging_hooks(plain_staging());
+  hf::set_heapfeed_hooks(plain_feed());
+  hf::hooked();
+
+  constexpr usize kHeap = 8192;
+  std::vector<u8> title(kHeap, 0);
+  for (usize i = 0; i < kHeap; ++i) title[i] = static_cast<u8>((i * 13 + 7) & 0xFF);
+  const usize start = reinterpret_cast<usize>(title.data());
+  REQUIRE(hf::fill(std::make_shared<const int>(1), start, kHeap, nullptr));
+  REQUIRE(hf::take_for_send(1).has_value());
+
+  const auto read_copy = [](const hf::Queued& q, usize off) -> u8 {
+    const u8* base = q.arena ? g_arena_blocks[*q.arena] : g_own_blocks.back();
+    return base[q.offset + off];
+  };
+
+  // 1) Adjacent copies with gap <= 256 merge into 1 copy with gap bytes from title memory,
+  //    and overlapping writes preserve the newer announcement even after title memory mutates.
+  std::memset(title.data() + 100, 0xAA, 64);
+  hf::written(start + 100, 64, hf::Event::Flip);
+  std::memset(title.data() + 120, 0xBB, 32);
+  hf::written(start + 120, 32, hf::Event::Flip);
+  // Mutate title memory in the earlier announced range after written() to prove snapshot order is preserved.
+  std::memset(title.data() + 120, 0xCC, 32);
+  // 200-byte gap at [164..364) stays unmutated; next copy at [364..428).
+  std::memset(title.data() + 364, 0xDD, 64);
+  hf::written(start + 364, 64, hf::Event::Flip);
+  // Gap > 256 at [428..700) (272 bytes) must stay split.
+  hf::written(start + 700, 32, hf::Event::Flip);
+
+  auto taken = hf::take_for_send(2);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 2);
+  CHECK(taken->first[0].at == 100 && taken->first[0].len == 328 && taken->first[0].pieces == 3);
+  CHECK(taken->first[1].at == 700 && taken->first[1].len == 32 && taken->first[1].pieces == 1);
+  // Verify snapshot bytes inside merged block: [100..120) = 0xAA, [120..152) = 0xBB, [152..164) = 0xAA,
+  // [164..364) = title[164..364), [364..428) = 0xDD.
+  for (usize i = 0; i < 20; ++i) CHECK(read_copy(taken->first[0], i) == 0xAA);
+  for (usize i = 20; i < 52; ++i) CHECK(read_copy(taken->first[0], i) == 0xBB);
+  for (usize i = 52; i < 64; ++i) CHECK(read_copy(taken->first[0], i) == 0xAA);
+  for (usize i = 64; i < 264; ++i) CHECK(read_copy(taken->first[0], i) == title[100 + i]);
+  for (usize i = 264; i < 328; ++i) CHECK(read_copy(taken->first[0], i) == 0xDD);
+
+  // 2) Gap overlapping cards_own must NOT be bridged even when <= 256.
+  const Range own[] = {{start + 1100, start + 1200}};
+  hf::cards_own(own);
+  hf::written(start + 1000, 64, hf::Event::Flip);
+  hf::written(start + 1220, 64, hf::Event::Flip);  // gap [1064..1220) = 156 bytes, hits cards_own
+  taken = hf::take_for_send(3);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 2);
+  CHECK(taken->first[0].at == 1000 && taken->first[0].len == 64);
+  CHECK(taken->first[1].at == 1220 && taken->first[1].len == 64);
+  hf::cards_own({});
+
+  // 3) Gap overlapping regions::touches_owned must NOT be bridged even when <= 256.
+  REQUIRE(rg::take(start + 2100, 64));
+  hf::written(start + 2000, 64, hf::Event::Flip);
+  hf::written(start + 2200, 64, hf::Event::Flip);  // gap [2064..2200) = 136 bytes, hits taken buffer
+  taken = hf::take_for_send(4);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 2);
+  CHECK(taken->first[0].at == 2000 && taken->first[0].len == 64);
+  CHECK(taken->first[1].at == 2200 && taken->first[1].len == 64);
+  CHECK(rg::untake(start + 2100));
+
+  // 4) A 2-copy micro-group with gap <= 256 must NOT trigger staging re-copy.
+  hf::written(start + 3000, 64, hf::Event::Flip);
+  hf::written(start + 3128, 64, hf::Event::Flip);
+  taken = hf::take_for_send(5);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 2);
+  CHECK(taken->first[0].at == 3000 && taken->first[0].len == 64 && taken->first[0].pieces == 1);
+  CHECK(taken->first[1].at == 3128 && taken->first[1].len == 64 && taken->first[1].pieces == 1);
+
+  pf::detail::force_copy_coalesce_gap(std::nullopt);
+  rg::detail::reset();
   hd::reset();
   free_blocks();
   hf::set_heapfeed_hooks(before);

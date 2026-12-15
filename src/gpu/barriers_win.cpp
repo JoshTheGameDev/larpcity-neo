@@ -186,7 +186,7 @@ void Read::texture(const TextureRecord& r) {
   // A texture of the layer's own (an object at a loaded handle,
   // HostTexture::rest): its uses move it.
   if (copy->rest().has_value()) return;
-  const bool depth_unordered = resource::depth_and_unordered(resource);
+  const bool depth_unordered = resource::depth_and_unordered(resource) && !resource::native_depth_uav(resource);
   const Side before = side(r.layout[0], r.access[0], r.sync[0], depth_unordered);
   const Side after = side(r.layout[1], r.access[1], r.sync[1], depth_unordered);
   usize at = 0;

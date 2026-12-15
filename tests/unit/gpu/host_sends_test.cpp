@@ -478,3 +478,155 @@ TEST(gpu_heap_scatter_split_keeps_overlapping_chains) {
   for (usize i = 0; i < 10; ++i) copies[i].len = 17;
   CK(!split() && gpu.empty() && native.empty());
 }
+
+TEST(gpu_heap_scatter_min_copies_threshold) {
+  using larp::gpu::scatter::detail::parse_min_copies;
+  CK(parse_min_copies(std::nullopt) == 16);
+  CK(parse_min_copies("") == 16);
+  CK(parse_min_copies(" 24 \r\n") == 24);
+  CK(parse_min_copies("2") == 8);
+  CK(parse_min_copies("999") == 256);
+  CK(parse_min_copies("bad") == 16);
+
+  std::vector<ho::CopyRef> fifteen(15);
+  for (usize i = 0; i < fifteen.size(); ++i) {
+    fifteen[i].at = i * 16;
+    fifteen[i].len = 16;
+  }
+  fifteen[1].len = 20;
+  std::vector<ho::CopyRef> gpu, native;
+  CK(!larp::gpu::scatter::split<ho::CopyRef>(fifteen, gpu, native));
+
+  std::vector<ho::CopyRef> twenty(20);
+  for (usize i = 0; i < twenty.size(); ++i) {
+    twenty[i].at = i * 16;
+    twenty[i].len = 16;
+  }
+  twenty[1].len = 20;
+  twenty[2].len = 20;
+  twenty[3].len = 15;
+  CK(larp::gpu::scatter::split<ho::CopyRef>(twenty, gpu, native));
+  CK(native.size() == 3 && gpu.size() == 17);
+}
+
+TEST(gpu_host_sends_copy_regions_async_batches_and_falls_back) {
+  static bool g_async_answer = true;
+  static std::vector<std::vector<ho::BufferCopyRegion>> g_batches;
+  g_batches.clear();
+  g_async_answer = true;
+  with_stand_ins([&](ho::Host& host) {
+    const bool saved_opt = g_opt;
+    g_opt = true;
+    ho::SendCalls sc = ho::send_calls();
+    sc.copy_regions_async = [](ID3D12GraphicsCommandList*, std::span<const ho::BufferCopyRegion> regions) -> bool {
+      g_batches.emplace_back(regions.begin(), regions.end());
+      return g_async_answer;
+    };
+    ho::set_send_calls(sc);
+    // 1. Multi-region disjoint run invokes copy_regions_async once with merged spans and skips copy_region.
+    const std::array<ho::CopyUp, 3> multi = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 64},
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 64, 64, 64},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(3), 16, 128, 32},
+    };
+    ho::copy_send(host, 1, multi);
+    CK(g_batches.size() == 1);
+    CK(g_batches[0].size() == 2);
+    CK(g_batches[0][0].dst == res(0) && g_batches[0][0].dst_offset == 0 && g_batches[0][0].src == res(1) &&
+       g_batches[0][0].src_offset == 0 && g_batches[0][0].bytes == 128);
+    CK(g_batches[0][1].dst == res(2) && g_batches[0][1].dst_offset == 128 && g_batches[0][1].src == res(3) &&
+       g_batches[0][1].src_offset == 16 && g_batches[0][1].bytes == 32);
+    for (const std::string& line : g_said) CK(line.rfind("copy ", 0) != 0);
+
+    // 2. Single-region run invokes copy_region directly, not copy_regions_async.
+    g_batches.clear();
+    g_said.clear();
+    const std::array<ho::CopyUp, 1> single = {ho::CopyUp{ho::CopyClass::Taken, res(0), res(1), 8, 16, 24}};
+    ho::copy_send(host, 2, single);
+    CK(g_batches.empty());
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L2 R0@16 <- R1@8 24"; }));
+
+    // 3. When copy_regions_async returns false, falls back to copy_region for every region in order.
+    g_batches.clear();
+    g_said.clear();
+    g_async_answer = false;
+    const std::array<ho::CopyUp, 2> fallback = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 32},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(3), 4, 64, 16},
+    };
+    ho::copy_send(host, 3, fallback);
+    CK(g_batches.size() == 1);
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L3 R0@0 <- R1@0 32"; }));
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L3 R2@64 <- R3@4 16"; }));
+    g_opt = saved_opt;
+  });
+}
+
+TEST(gpu_host_sends_intra_list_uses_copy_barrier) {
+  static int g_fake_fence = 0;
+  g_cast7 = true;
+  g_no_list = false;
+  with_stand_ins([&](ho::Host& host) {
+    const bool saved_opt = g_opt;
+    g_opt = true;
+    ho::SendCalls sc = ho::send_calls();
+    sc.copy_barrier_fence = [](ID3D12Device*) -> ID3D12Fence* {
+      return reinterpret_cast<ID3D12Fence*>(&g_fake_fence);
+    };
+    sc.signal_copy_barrier = [](ID3D12GraphicsCommandList* l, ID3D12Fence*, u64 v) -> bool {
+      say(std::format("signal_barrier {} {}", name(l), v));
+      return true;
+    };
+    sc.wait_copy_barrier = [](ID3D12GraphicsCommandList* l, ID3D12Fence*, u64 v) -> bool {
+      say(std::format("wait_barrier {} {}", name(l), v));
+      return true;
+    };
+    ho::set_send_calls(sc);
+
+    // Partial overlap (meeting()) triggers 2 runs: intra-list copy_barrier is used instead of SignalBarrier/WaitBarrier.
+    g_said.clear();
+    ho::copy_send(host, 1, meeting());
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "barrier L1"; }));
+    CK(std::ranges::none_of(g_said, [](const std::string& s) {
+      return s.starts_with("signal_barrier ") || s.starts_with("wait_barrier ");
+    }));
+    g_opt = saved_opt;
+  });
+}
+
+TEST(gpu_host_sends_async_copy_rejects_cross_buffer_alias) {
+  static std::vector<std::vector<ho::BufferCopyRegion>> g_batches;
+  g_batches.clear();
+  with_stand_ins([&](ho::Host& host) {
+    const bool saved_opt = g_opt;
+    g_opt = true;
+    ho::SendCalls sc = ho::send_calls();
+    sc.copy_regions_async = [](ID3D12GraphicsCommandList*, std::span<const ho::BufferCopyRegion> regions) -> bool {
+      g_batches.emplace_back(regions.begin(), regions.end());
+      return true;
+    };
+    ho::set_send_calls(sc);
+
+    // Aliased run: batch[0].dst (R0) == batch[1].src (R0) -> must fall back to serialized copy_region.
+    g_said.clear();
+    const std::array<ho::CopyUp, 2> aliased = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 32},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(0), 0, 0, 32},
+    };
+    ho::copy_send(host, 1, aliased);
+    CK(g_batches.empty());
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L1 R0@0 <- R1@0 32"; }));
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L1 R2@0 <- R0@0 32"; }));
+
+    // Disjoint 2-copy run still uses copy_regions_async.
+    g_batches.clear();
+    g_said.clear();
+    const std::array<ho::CopyUp, 2> disjoint = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 32},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(3), 4, 64, 16},
+    };
+    ho::copy_send(host, 2, disjoint);
+    CK(g_batches.size() == 1 && g_batches[0].size() == 2);
+    g_opt = saved_opt;
+  });
+}

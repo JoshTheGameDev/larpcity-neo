@@ -5,6 +5,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "larp/gpu/root.h"
@@ -18,11 +19,11 @@ constexpr char kShader[] = R"(
 ByteAddressBuffer inputData : register(t0);
 ByteAddressBuffer commands : register(t1);
 RWByteAddressBuffer outputData : register(u0);
-[numthreads(128,1,1)]
+[numthreads(32,1,1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   uint3 r = commands.Load3(group.x * 16);
   uint end = r.z & ~15u;
-  for (uint j = lane * 16; j < end; j += 2048)
+  for (uint j = lane * 16; j < end; j += 512)
     outputData.Store4(r.y + j, inputData.Load4(r.x + j));
   uint tail = end + lane * 4;
   if (tail < r.z) outputData.Store(r.y + tail, inputData.Load(r.x + tail));
@@ -93,20 +94,48 @@ struct ScatterScratch {
 
 bool scatter_heap(ID3D12Device* device, Small& list, std::span<const CopyRef> copies,
                   const copy_stream::Runs& runs, u64& records, u64& bytes) {
-  if (copies.size() < 64 || copies.size() > 65535 || runs.len() > 32) return false;
+  const usize min_count = scatter::min_copies();
+  if (copies.size() < min_count || copies.size() > 65535 || runs.len() > 32) return false;
   auto* dst = copies.front().to;
   if (!dst) return false;
-  std::vector<Record> data;
-  std::vector<ScatterBatch> batches;
+  thread_local std::vector<Record> data;
+  thread_local std::vector<ScatterBatch> batches;
+  thread_local std::vector<usize> sort_order;
+  if (data.capacity() > 65536) {
+    data = {};
+    data.shrink_to_fit();
+  }
+  if (batches.capacity() > 65536) {
+    batches = {};
+    batches.shrink_to_fit();
+  }
+  if (sort_order.capacity() > 65536) {
+    sort_order = {};
+    sort_order.shrink_to_fit();
+  }
+  data.clear();
+  batches.clear();
   data.reserve(copies.size());
   u64 total = 0;
-  // Preserve the planner's disjoint sets. A source change within a set needs no barrier.
+  // Preserve the planner's disjoint sets. A source change within a set needs no barrier,
+  // so sorting indices by source arena within each disjoint run coalesces dispatches safely.
   for (usize k = 0; k < runs.len(); ++k) {
     const usize n = runs.direct ? *runs.direct : runs.indexed[k].size();
+    sort_order.clear();
+    sort_order.reserve(n);
     for (usize j = 0; j < n; ++j) {
-      const auto& c = copies[runs.direct ? j : runs.indexed[k][j]];
+      const usize idx = runs.direct ? j : runs.indexed[k][j];
+      const auto& c = copies[idx];
       if (c.class_ != CopyClass::Heap || c.to != dst || !c.from || c.from == dst ||
           !scatter::fits(c.offset, c.at, c.len)) return false;
+      sort_order.push_back(idx);
+    }
+    std::sort(sort_order.begin(), sort_order.end(), [&](usize a, usize b) {
+      if (copies[a].from != copies[b].from) return copies[a].from < copies[b].from;
+      return copies[a].at < copies[b].at;
+    });
+    for (usize j = 0; j < sort_order.size(); ++j) {
+      const auto& c = copies[sort_order[j]];
       if (!j || c.from != batches.back().src)
         batches.push_back({c.from, static_cast<u32>(data.size()), 0, !j && k != 0});
       ++batches.back().count;
@@ -114,7 +143,7 @@ bool scatter_heap(ID3D12Device* device, Small& list, std::span<const CopyRef> co
       total += c.len;
     }
   }
-  if (data.size() < 64 || batches.size() * 8 > data.size()) return false;
+  if (data.size() < min_count || batches.size() * 4 > data.size()) return false;
   static const Program program(device);
   if (!program.state || program.owner != device) return false;
   if (!list.scatter) list.scatter = std::make_shared<ScatterScratch>();

@@ -41,6 +41,11 @@ bool Host::depth_bounds() {
   return answers.bounds;
 }
 
+DepthStencilUavCaps Host::depth_stencil_uav() {
+  std::call_once(answers.depth_uav_asked, [this] { answers.depth_uav = depth_stencil_uav_of(device); });
+  return answers.depth_uav;
+}
+
 bool Host::is_nvidia_blackwell() {
   std::call_once(answers.blackwell_asked,
                  [this] { answers.blackwell = is_nvidia_blackwell_of(adapter, create_calls().on_wine()); });

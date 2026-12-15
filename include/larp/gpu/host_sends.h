@@ -38,9 +38,19 @@
 struct ID3D12GraphicsCommandList;
 struct ID3D12GraphicsCommandList7;
 struct ID3D12CommandList;
+struct ID3D12Device;
+struct ID3D12Fence;
 struct ID3D12Resource;
 
 namespace larp::gpu::host {
+
+struct BufferCopyRegion {
+  ID3D12Resource* dst = nullptr;
+  u64 dst_offset = 0;
+  ID3D12Resource* src = nullptr;
+  u64 src_offset = 0;
+  u64 bytes = 0;
+};
 
 using SendRef = std::shared_ptr<shadow::Shadow>;
 using SendKept = staging::Kept;
@@ -81,7 +91,13 @@ struct SendCalls {
   void (*uav_barrier)(ID3D12GraphicsCommandList* list) = nullptr;
   void (*copy_region)(ID3D12GraphicsCommandList* list, ID3D12Resource* to, u64 at, ID3D12Resource* from, u64 offset,
                       u64 len) = nullptr;
+  // Returns true if emitted via ID3D12GraphicsCommandList12::CopyBufferRegions; false falls back to copy_region loop.
+  bool (*copy_regions_async)(ID3D12GraphicsCommandList* list, std::span<const BufferCopyRegion> regions) = nullptr;
   void (*copy_barrier)(ID3D12GraphicsCommandList7* list) = nullptr;
+  // Optional ID3D12GraphicsCommandList11 fence barriers (LARP_FENCE_BARRIERS=1).
+  ID3D12Fence* (*copy_barrier_fence)(ID3D12Device* device) = nullptr;
+  bool (*signal_copy_barrier)(ID3D12GraphicsCommandList* list, ID3D12Fence* scoped_fence, u64 value) = nullptr;
+  bool (*wait_copy_barrier)(ID3D12GraphicsCommandList* list, ID3D12Fence* scoped_fence, u64 value) = nullptr;
   // ExecuteCommandLists of one list; Signal and Wait of a queue on a fence; a fence's GetCompletedValue.
   void (*execute)(void* queue, ID3D12CommandList* list) = nullptr;
   std::expected<void, WinError> (*signal)(void* queue, void* fence, u64 value) = nullptr;
@@ -125,7 +141,7 @@ void signal_copies(Host& host);
 void behind_copies(Host& host, usize queue);
 // The copies of the fed heap one round of the copy feeder sends at most: a submission that comes while it holds the
 // submission lock waits for no more than these.
-inline constexpr usize kFeedMost = 1024;
+inline constexpr usize kFeedMost = 4096;
 // The copy feeder's round (LARP_OPT_COPY_FEEDER; host_land.h's copy_feeder): where the fed heap has copies queued
 // and no submission holds the submission lock, the first `most` of them go to the copy queue as
 // small_and_heap_send's would, taken by the next submission to start, and the graphics queue goes behind them. A

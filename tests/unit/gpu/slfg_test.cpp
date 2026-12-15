@@ -79,7 +79,16 @@ i32 t_marker(u32 kind, const abi::FrameToken*) { return static_cast<i32>(kind) +
 i32 t_never() { return 0; }
 u32 g_most = 3;
 i32 g_refuse_above = 99;
+abi::DlssgOptions g_last_options{};
+void* g_completion_fence = nullptr;
+u64 g_completion_value = 0;
+u64 g_fence_done = 0;
+std::vector<u32> g_last_tag_kinds;
+std::vector<void*> g_last_tag_resources;
+bool g_hudless_off_env = false;
+
 i32 t_dlssg_set(const abi::ViewportHandle*, const abi::DlssgOptions* o) {
+  g_last_options = *o;
   g_seen.push_back("dlssg " + std::to_string(o->mode) + " " + std::to_string(o->num_frames_to_generate) + " " +
                    std::to_string(o->num_back_buffers) + " " + std::to_string(o->color_width));
   return o->mode == abi::kDlssgOn && static_cast<i32>(o->num_frames_to_generate) > g_refuse_above ? 2 : 0;
@@ -88,6 +97,8 @@ i32 t_dlssg_state(const abi::ViewportHandle*, abi::DlssgState* s, const abi::Dls
   s->num_frames_to_generate_max = g_most;
   s->num_frames_actually_presented = o == nullptr ? 3 : 0;
   s->status = o == nullptr ? 2 : 0;
+  s->inputs_processing_completion_fence = g_completion_fence;
+  s->last_present_inputs_processing_completion_fence_value = g_completion_value;
   return 0;
 }
 i32 t_set_constants(const abi::Constants* c, const abi::FrameToken*, const abi::ViewportHandle*) {
@@ -96,7 +107,11 @@ i32 t_set_constants(const abi::Constants* c, const abi::FrameToken*, const abi::
 }
 i32 t_set_tags(const abi::FrameToken*, const abi::ViewportHandle*, const abi::ResourceTag* tags, u32 n, void*) {
   std::string t = "tags";
+  g_last_tag_kinds.clear();
+  g_last_tag_resources.clear();
   for (u32 i = 0; i < n; ++i) {
+    g_last_tag_kinds.push_back(tags[i].kind);
+    g_last_tag_resources.push_back(tags[i].resource != nullptr ? tags[i].resource->native : nullptr);
     t += tags[i].resource == nullptr ? " null" : " " + std::to_string(tags[i].extent.width);
   }
   g_seen.push_back(t);
@@ -128,6 +143,7 @@ sl::SlfgCalls stand_ins() {
     if (name == "LARP_STREAMLINE_DIR") return std::string("C:\\sl");
     if (name == "LARP_STREAMLINE_VERIFY") return std::string("0");
     if (name == "LARP_SL_BUFFERS") return std::string("3");
+    if (name == "LARP_FG_HUDLESS" && g_hudless_off_env) return std::string("0");
     return std::nullopt;
   };
   c.is_file = [](const std::string&) { return true; };
@@ -293,6 +309,8 @@ sl::SlfgCalls present_stand_ins() {
     f.vectors = reinterpret_cast<void*>(0x9100);
     f.render = {1280, 720};
     f.vectors_size = {640, 360};
+    f.depth_format = 41;
+    f.vectors_format = 16;
     f.constants = [](bool reset) {
       abi::Constants k{};
       k.reset = reset ? 1 : 0;
@@ -307,6 +325,7 @@ sl::SlfgCalls present_stand_ins() {
   c.effective_max_generated = [](u32 native_most) { return native_most; };
   c.gate_patched = [] { return true; };
   c.status_note = []() -> std::optional<std::string> { return std::nullopt; };
+  c.fence_completed = [](void*) { return g_fence_done; };
   return c;
 }
 
@@ -502,8 +521,9 @@ TEST(slfg_install_sets_only_its_entries_of_the_host_tables) {
      p.slfg_swap_chain_made != nullptr);
   CK(p.release == present.release);
   const auto& s = larp::gpu::host::show_calls();
-  CK(s.slfg_resizing != nullptr && s.slfg_live != nullptr && s.slfg_before_present != nullptr &&
-     s.slfg_after_present != nullptr);
+  CK(s.slfg_resizing != nullptr && s.slfg_live != nullptr && s.slfg_hudless_enabled != nullptr &&
+     s.slfg_before_present != nullptr && s.slfg_after_present != nullptr);
+  CK(sl::slfg_calls().fence_completed != nullptr);
   larp::gpu::host::set_show_calls(show);
   larp::gpu::host::set_present_calls(present);
   larp::gpu::host::set_create_calls(create);
@@ -512,3 +532,176 @@ TEST(slfg_install_sets_only_its_entries_of_the_host_tables) {
   CK(larp::gpu::host::show_calls().slfg_before_present == show.slfg_before_present);
 }
 #endif
+
+TEST(slfg_tags_hudless_populates_options_and_retires_on_completion_fence) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  g_hudless_off_env = false;
+  g_completion_fence = reinterpret_cast<void*>(0xBEEF);
+  g_completion_value = 0;
+  g_fence_done = 0;
+  g_last_options = {};
+  g_last_tag_kinds.clear();
+  g_last_tag_resources.clear();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_asked = 1;
+  g_most = 2;
+  g_refuse_above = 99;
+  g_kept_freed = 0;
+
+  int hudless_freed = 0;
+  sl::HudlessTag hud;
+  hud.resource = reinterpret_cast<void*>(0x9200);
+  hud.size = {1920, 1080};
+  hud.format = 24;
+  hud.keep = std::shared_ptr<void>(reinterpret_cast<void*>(2), [&](void*) { ++hudless_freed; });
+
+  g_completion_value = 10;
+  sl::before_present(1, {1920, 1080}, 24, hud);
+  hud.keep.reset();
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor}));
+  CK(g_last_tag_resources == (std::vector<void*>{reinterpret_cast<void*>(0x9000), reinterpret_cast<void*>(0x9100),
+                                                 reinterpret_cast<void*>(0x9200)}));
+  CK(contains("hudless=true"));
+  CK(g_last_options.color_width == 1920 && g_last_options.color_height == 1080);
+  CK(g_last_options.mvec_depth_width == 1280 && g_last_options.mvec_depth_height == 720);
+  CK(g_last_options.color_buffer_format == 24 && g_last_options.depth_buffer_format == 41 &&
+     g_last_options.mvec_buffer_format == 16 && g_last_options.hud_less_buffer_format == 24);
+
+  // Fence not completed yet: inputs and hudless remain alive across after_present().
+  sl::after_present();
+  CK(g_kept_freed == 0 && hudless_freed == 0);
+
+  // Present a second frame at fence value 20, then complete fence value 10 only.
+  sl::HudlessTag hud2;
+  hud2.resource = reinterpret_cast<void*>(0x9300);
+  hud2.size = {1920, 1080};
+  hud2.format = 24;
+  hud2.keep = std::shared_ptr<void>(reinterpret_cast<void*>(3), [&](void*) { ++hudless_freed; });
+  g_completion_value = 20;
+  g_fence_done = 10;
+  sl::before_present(2, {1920, 1080}, 24, hud2);
+  hud2.keep.reset();
+  CK(g_kept_freed == 1 && hudless_freed == 1);
+
+  // Complete fence value 20: second frame retires on after_present().
+  g_fence_done = 20;
+  sl::after_present();
+  CK(g_kept_freed == 2 && hudless_freed == 2);
+
+  // LARP_FG_HUDLESS=0 suppresses the kBufferHudlessColor tag.
+  sl::detail::reset_for_tests();
+  g_hudless_off_env = true;
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  sl::HudlessTag hud_off;
+  hud_off.resource = reinterpret_cast<void*>(0x9400);
+  hud_off.size = {1920, 1080};
+  hud_off.format = 24;
+  g_last_tag_kinds.clear();
+  sl::before_present(1, {1920, 1080}, 24, hud_off);
+  CK(!sl::hudless_enabled());
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors}));
+  CK(g_last_options.hud_less_buffer_format == 0);
+
+  g_hudless_off_env = false;
+  g_completion_fence = nullptr;
+  g_completion_value = 0;
+  g_fence_done = 0;
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(before);
+}
+
+TEST(slfg_onsettle_warmup_fence_refcounting_and_hudless_options_stability) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  g_hudless_off_env = false;
+  void* const fence1 = reinterpret_cast<void*>(0xCE01);
+  void* const fence2 = reinterpret_cast<void*>(0xCE02);
+  g_refs[fence1] = 1;
+  g_refs[fence2] = 1;
+  g_completion_fence = fence1;
+  g_completion_value = 0;
+  g_fence_done = 0;
+  g_last_options = {};
+  sl::SlfgCalls sc = present_stand_ins();
+  using ForSl = std::optional<sl::Frame> (*)(bool);
+  static ForSl s_orig_for_sl = nullptr;
+  s_orig_for_sl = sc.for_streamline;
+  sc.for_streamline = [](bool enabled) -> std::optional<sl::Frame> {
+    return enabled ? s_orig_for_sl(true) : std::nullopt;
+  };
+  sl::set_slfg_calls(sc);
+  live_streamline();
+  g_seen.clear();
+  g_asked = 1;
+  g_most = 2;
+  g_refuse_above = 99;
+  g_kept_freed = 0;
+
+  // Frame 1 turns FG on; stamp completion fence=10 and verify fence1 is AddRef'd once.
+  g_completion_value = 10;
+  sl::HudlessTag hud;
+  hud.resource = reinterpret_cast<void*>(0x9200);
+  hud.size = {1920, 1080};
+  hud.format = 24;
+  sl::before_present(1, {1920, 1080}, 24, hud);
+  sl::after_present();
+  CK(g_refs[fence1] == 2);
+
+  // Toggling hudless absent -> present does NOT re-invoke slDLSSGSetOptions.
+  sl::before_present(2, {1920, 1080}, 24, {});
+  sl::after_present();
+  sl::before_present(3, {1920, 1080}, 24, hud);
+  sl::after_present();
+  const auto dlssg_calls = std::ranges::count_if(g_seen, [](const std::string& s) { return s.starts_with("dlssg "); });
+  CK(dlssg_calls == 1);
+
+  // Complete fence value 10 so frames 1..3 retire cleanly.
+  g_fence_done = 10;
+  sl::after_present();
+  CK(g_kept_freed == 3);
+
+  // Drop FG off (frame=0), then run OnSettle warmup frames while !state.on:
+  // warmup inputs must NOT enter `kept` (freed immediately on return from before_present).
+  sl::before_present(0, {1920, 1080}, 24, {});
+  CK(g_kept_freed == 3);
+  for (u64 f = 4; f <= 8; ++f) {
+    sl::before_present(f, {1920, 1080}, 24, hud);
+  }
+  CK(g_kept_freed == 8);
+
+  // Complete the 12-frame OnSettle run so FG turns back on, then verify a skipped present (fence_value=0)
+  // followed by a stamped present (fence_value=30) stamps and retires both without head-of-line blocking.
+  for (u64 f = 9; f <= 15; ++f) {
+    sl::before_present(f, {1920, 1080}, 24, hud);
+  }
+  // Frame 15 turned FG back on (15 - 4 + 1 == 12 tagged frames): frame 15 is kept, frames 4..14 freed immediately.
+  CK(g_kept_freed == 14);
+  g_completion_value = 0;  // Simulate skipped present in after_present
+  sl::after_present();
+  CK(g_kept_freed == 14);
+
+  g_completion_fence = fence2;  // Switch completion fence: fence1 released, fence2 AddRef'd
+  g_completion_value = 30;
+  sl::before_present(16, {1920, 1080}, 24, hud);
+  sl::after_present();
+  CK(g_refs[fence1] == 1);
+  CK(g_refs[fence2] == 2);
+
+  g_fence_done = 30;
+  sl::after_present();
+  CK(g_kept_freed == 16);
+
+  // resizing() releases completion_fence.
+  sl::resizing();
+  CK(g_refs[fence2] == 1);
+
+  g_completion_fence = nullptr;
+  g_completion_value = 0;
+  g_fence_done = 0;
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(before);
+}

@@ -25,6 +25,8 @@
 #include "larp/gpu/host_device.h"
 #include "larp/gpu/host_meter.h"
 
+struct ID3D12Resource;
+
 namespace larp::gpu::list {
 struct HostList;
 }  // namespace larp::gpu::list
@@ -36,6 +38,7 @@ struct Host;
 // D3D12 resource states the present's back buffer goes through.
 inline constexpr i32 kBackPresent = 0;
 inline constexpr i32 kBackRenderTarget = 0x4;
+inline constexpr i32 kBackPixelShaderResource = 0x80;
 inline constexpr i32 kBackCopyDest = 0x400;
 inline constexpr i32 kBackCopySource = 0x800;
 // DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_PRESENT_ALLOW_TEARING, DXGI_MWA_NO_ALT_ENTER.
@@ -151,6 +154,21 @@ using StateMove = std::pair<i32, i32>;
 [[nodiscard]] std::pair<std::optional<StateMove>, std::optional<StateMove>> present_back_end_transitions(
     i32 state, bool overlay_shown) noexcept;
 
+inline constexpr usize kHudlessRingSize = 12;
+
+// A clean HUD-less copy slot owned by Presenter until GPU flight completion and Streamline retirement.
+struct HudlessSlot {
+  ID3D12Resource* resource = nullptr;
+  u64 flown = 0;
+  void (*release)(void*) = nullptr;
+  HudlessSlot() = default;
+  HudlessSlot(const HudlessSlot&) = delete;
+  HudlessSlot& operator=(const HudlessSlot&) = delete;
+  ~HudlessSlot() {
+    if (resource != nullptr && release != nullptr) release(resource);
+  }
+};
+
 // host.rs's Presenter: the swap chain (IDXGISwapChain3, one reference), its size and format, the list the present's
 // copy is recorded on, with presents sent ahead a list for each present in the air and the submission it last flew
 // as, the window and the frame meter. Its drop gives back the swap chain, then the lists (the Rust's field order).
@@ -161,6 +179,11 @@ struct Presenter {
   i32 format = 0;
   list::HostList* copy = nullptr;
   std::vector<std::pair<list::HostList*, u64>> ahead;
+  std::array<std::shared_ptr<HudlessSlot>, kHudlessRingSize> hudless_ring{};
+  usize hudless_next = 0;
+  u32 hudless_width = 0;
+  u32 hudless_height = 0;
+  i32 hudless_format = 0;
   void* hwnd = nullptr;
   Meter meter;
 

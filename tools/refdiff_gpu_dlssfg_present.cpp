@@ -1009,7 +1009,9 @@ void one_case() {
     std::lock_guard held(in.submitted_lock);
     in.submitted.reset();
   }
-  in.copies.reset();
+  in.copies_ring.fill(nullptr);
+  in.copies_key = {};
+  in.copies_next = 0;
   said(" end");
 }
 

@@ -9,6 +9,7 @@
 #include "larp/core/switch.h"
 #include "larp/gpu/host.h"
 #include "larp/gpu/host_pure.h"
+#include "larp/gpu/host_show.h"
 #include "larp/gpu/present_hooks.h"
 
 namespace larp::gpu::host {
@@ -170,6 +171,7 @@ std::pair<std::optional<StateMove>, std::optional<StateMove>> present_back_end_t
 }
 
 Presenter::~Presenter() {
+  detail::retire_hudless_ring(*this, show_calls());
   release(swap_chain);
   const PresentCalls& c = calls();
   if (copy != nullptr && c.drop_list) c.drop_list(copy);

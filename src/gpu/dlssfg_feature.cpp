@@ -21,8 +21,8 @@ namespace larp::gpu::dlssfg {
 namespace {
 
 constexpr std::string_view kModule = "larp_gpu::dlssfg";
-// DXGI_FORMAT_R16G16B16A16_FLOAT: pictures in it are HDR.
-constexpr i32 kFormatHdr = 10;
+// DXGI_FORMAT_R16G16B16A16_FLOAT (10) and DXGI_FORMAT_R10G10B10A2_UNORM (24, HDR10): pictures in these are HDR.
+constexpr bool is_hdr_format(i32 format) noexcept { return format == 10 || format == 24; }
 
 const DlssfgCalls& calls() { return dlssfg_calls(); }
 
@@ -320,7 +320,7 @@ u32 evaluate(ID3D12GraphicsCommandList* list, const Evaluation& e, u32 index) {
   map.set_f32("DLSSG.CameraFar", view.far_plane);
   map.set_f32("DLSSG.CameraFOV", view.fov);
   map.set_f32("DLSSG.CameraAspectRatio", view.aspect);
-  map.set_u32("DLSSG.ColorBuffersHDR", e.pictures->made_for.format == kFormatHdr ? 1u : 0u);
+  map.set_u32("DLSSG.ColorBuffersHDR", is_hdr_format(e.pictures->made_for.format) ? 1u : 0u);
   map.set_u32("DLSSG.DepthInverted", inputs.depth_inverted ? 1u : 0u);
   map.set_u32("DLSSG.CameraMotionIncluded", 1);
   map.set_u32("DLSSG.Reset", e.reset && index == 1 ? 1u : 0u);

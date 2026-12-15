@@ -147,11 +147,14 @@ void forget_inputs() {
     submitted = std::exchange(in.submitted, std::nullopt);
   }
   submitted.reset();
-  std::shared_ptr<InputCopies> copies;
+  std::array<std::shared_ptr<InputCopies>, kInputRingSize> copies{};
   {
     std::lock_guard held(in.copies_lock);
-    copies.swap(in.copies);
+    copies.swap(in.copies_ring);
+    in.copies_key = {};
+    in.copies_next = 0;
   }
+  for (auto& slot : copies) slot.reset();
 }
 
 u32 switch_to(std::optional<Presenting>& presenting, void* swap_chain, std::array<u32, 2> size, i32 format,

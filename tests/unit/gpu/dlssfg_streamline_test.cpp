@@ -201,6 +201,7 @@ TEST(dlssfg_streamline_for_streamline_keeps_the_earlier_camera_between_frames) {
   CK(b->has_camera() && b->camera->earlier.has_value() && !b->reset);
   const gpu::slfg::abi::Constants k = b->constants(false);
   CK(k.clip_to_prev_clip != fg::kIdentity && k.reset == 0 && k.camera_motion_included == 1);
+  CK(k.motion_vectors_invalid_value == gpu::slfg::abi::kInvalidFloat);
   CK(k.mvec_scale[0] == 1.0f / 1280.0f && k.mvec_scale[1] == 2.0f / 720.0f);
   CK(b->constants(true).reset == 1);
   // The camera goes: anew, the dispatch's projection.
@@ -292,4 +293,68 @@ TEST(dlssfg_streamline_no_camera_switch_gives_streamline_no_camera) {
   g_env = "maybe";
   CK(fg::streamline_without_camera());
   CK(g_said.size() == 3 && g_said[1].find("is not a switch word") != std::string::npos);
+}
+
+TEST(dlssfg_streamline_normalizes_typeless_and_depth_formats) {
+  Calls calls;
+  struct Case {
+    i32 raw_depth;
+    u32 want_depth;
+    i32 raw_mv;
+    u32 want_mv;
+  };
+  constexpr std::array<Case, 4> kCases{{
+      {19, 21, 33, 34},  // R32G8X24_TYPELESS -> R32_FLOAT_X8X24_TYPELESS; R16G16_TYPELESS -> R16G16_FLOAT
+      {20, 21, 15, 16},  // D32_FLOAT_S8X24_UINT -> R32_FLOAT_X8X24_TYPELESS; R32G32_TYPELESS -> R32G32_FLOAT
+      {39, 41, 9, 10},   // R32_TYPELESS -> R32_FLOAT; R16G16B16A16_TYPELESS -> R16G16B16A16_FLOAT
+      {44, 46, 1, 2},    // R24G8_TYPELESS -> R24_UNORM_X8_TYPELESS; R32G32B32A32_TYPELESS -> R32G32B32A32_FLOAT
+  }};
+  for (const Case& tc : kCases) {
+    auto copies = std::make_shared<fg::InputCopies>();
+    copies->depth = reinterpret_cast<ID3D12Resource*>(usize{11});
+    copies->vectors = reinterpret_cast<ID3D12Resource*>(usize{12});
+    copies->made_for = {fg::TextureKey{1280, 720, tc.raw_depth}, fg::TextureKey{1280, 720, tc.raw_mv}};
+    fg::Inputs in;
+    in.copies = copies;
+    in.render = {1280, 720};
+    in.vectors_size = {1280, 720};
+    in.vectors_scale = {1.0f, 1.0f};
+    in.planes = {kFar, kNear};
+    in.fov = kFov;
+    in.depth_inverted = true;
+    {
+      fg::detail::InputState& s = fg::detail::inputs_state();
+      std::lock_guard held(s.submitted_lock);
+      s.submitted = std::move(in);
+    }
+    const std::optional<fg::ForStreamline> frame = fg::for_streamline(true);
+    REQUIRE(frame.has_value());
+    CK(frame->depth_format == tc.want_depth);
+    CK(frame->vectors_format == tc.want_mv);
+    CK(frame->constants(false).motion_vectors_invalid_value == gpu::slfg::abi::kInvalidFloat);
+  }
+  // D16_UNORM (55) / R16_TYPELESS (53) -> R16_UNORM (56), concrete D32_FLOAT (40) -> R32_FLOAT (41), concrete R16G16_FLOAT (34) unchanged.
+  for (const i32 raw_d : {53, 55}) {
+    auto copies = std::make_shared<fg::InputCopies>();
+    copies->depth = reinterpret_cast<ID3D12Resource*>(usize{11});
+    copies->vectors = reinterpret_cast<ID3D12Resource*>(usize{12});
+    copies->made_for = {fg::TextureKey{1280, 720, raw_d}, fg::TextureKey{1280, 720, 34}};
+    fg::Inputs in;
+    in.copies = copies;
+    in.render = {1280, 720};
+    in.vectors_size = {1280, 720};
+    in.vectors_scale = {1.0f, 1.0f};
+    in.planes = {kFar, kNear};
+    in.fov = kFov;
+    in.depth_inverted = true;
+    {
+      fg::detail::InputState& s = fg::detail::inputs_state();
+      std::lock_guard held(s.submitted_lock);
+      s.submitted = std::move(in);
+    }
+    const std::optional<fg::ForStreamline> frame = fg::for_streamline(true);
+    REQUIRE(frame.has_value());
+    CK(frame->depth_format == 56);
+    CK(frame->vectors_format == 34);
+  }
 }

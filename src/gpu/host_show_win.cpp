@@ -16,13 +16,17 @@
 
 #include "larp/gpu/cardzones.h"
 #include "larp/gpu/host.h"
+#include "larp/gpu/host_present.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/host_show.h"
+#include "larp/gpu/hostmem.h"
+#include "larp/gpu/hudless.h"
 #include "larp/gpu/output_mode.h"
 #include "larp/gpu/overlay.h"
 #include "larp/gpu/planes.h"
 #include "larp/gpu/reflex.h"
+#include "larp/gpu/residency.h"
 // After the layer's headers: rpcndr.h (through DXGI's) defines `small`.
 #include <dxgi1_6.h>
 
@@ -32,6 +36,7 @@ namespace larp::gpu::host {
 // a plane a COPY_SOURCE layout with render-target access, which the driver crashed on drawing it.
 static_assert(kAccessCopySource == static_cast<u32>(D3D12_BARRIER_ACCESS_COPY_SOURCE));
 static_assert(kAccessShaderResource == static_cast<u32>(D3D12_BARRIER_ACCESS_SHADER_RESOURCE));
+static_assert(kBackPixelShaderResource == static_cast<i32>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
 
 namespace {
 
@@ -147,6 +152,31 @@ struct Held {
 
 void real_retire(std::vector<ID3D12Resource*> buffers) { retire(Held(std::move(buffers))); }
 
+ID3D12Resource* real_hudless_create(const Host& host, u32 width, u32 height, i32 format, i32 state) {
+  if (host.device == nullptr || width == 0 || height == 0) return nullptr;
+  D3D12_HEAP_PROPERTIES heap{};
+  heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  D3D12_RESOURCE_DESC desc{};
+  desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  desc.Width = width;
+  desc.Height = height;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = static_cast<DXGI_FORMAT>(format);
+  desc.SampleDesc = {1, 0};
+  desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+  ID3D12Resource* made = nullptr;
+  const HRESULT hr = host.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                          static_cast<D3D12_RESOURCE_STATES>(state), nullptr,
+                                                          IID_PPV_ARGS(&made));
+  if (FAILED(hr) || made == nullptr) return nullptr;
+  hostmem::committed(hostmem::Pool::FrameGen, heap, made);
+  residency::set_resource(host.device, made, residency::Priority::Critical);
+  return made;
+}
+
+ID3D12Resource* real_hudless_presented(ID3D12Resource* shown) { return hudless::presented(shown); }
+
 u64 real_reflex_presenting() { return reflex::presenting(); }
 
 i64 real_now_ns() {
@@ -190,6 +220,8 @@ ShowCalls detail::real_show_calls() {
   c.overlay_shown = &real_overlay_shown;
   c.overlay_record = &real_overlay_record;
   c.retire = &real_retire;
+  c.hudless_create = &real_hudless_create;
+  c.hudless_presented = &real_hudless_presented;
   c.reflex_presenting = &real_reflex_presenting;
   c.now_ns = &real_now_ns;
   c.present_ahead = &real_present_ahead;

@@ -414,7 +414,7 @@ ho::ShowCalls show_stand_ins() {
     say(std::format("slfg::live -> {}", g.live));
     return g.live;
   };
-  c.slfg_before_present = [](u64 frame, std::array<u32, 2> size) {
+  c.slfg_before_present = [](u64 frame, std::array<u32, 2> size, u32, larp::gpu::slfg::HudlessTag) {
     say(std::format("slfg::before_present {} {}x{}", frame, size[0], size[1]));
   };
   c.slfg_after_present = [] { say("slfg::after_present"); };

@@ -21,6 +21,7 @@
 #include "larp/core/switch.h"
 #include "larp/gpu/fsr.h"
 #include "larp/gpu/host_planes.h"
+#include "larp/gpu/hudless.h"
 #include "larp/gpu/mfg.h"
 
 namespace larp::gpu::slfg {
@@ -79,6 +80,7 @@ struct Proxies {
 struct Statics {
   std::mutex lock;
   std::optional<bool> backend_on;      // backend_streamline's ON
+  std::optional<bool> hudless_on;      // hudless_enabled()'s LARP_FG_HUDLESS
   std::optional<u32> buffers;          // buffers' N
   bool init_done = false;              // init's ONCE
   std::optional<Sl> sl;                // SL
@@ -474,7 +476,28 @@ std::optional<abi::FrameToken*> frame_token(const Sl& sl, u32 index) {
 
 // ---- part 2: frame generation at the present ----
 
+struct KeptFrame {
+  u64 fence_value = 0;
+  std::shared_ptr<void> inputs;
+  std::shared_ptr<void> hudless;
+};
+
+struct OptionsMeta {
+  std::array<u32, 2> color_size{};
+  std::array<u32, 2> mvec_depth_size{};
+  u32 color_format = 0;
+  u32 depth_format = 0;
+  u32 vectors_format = 0;
+  u32 hudless_format = 0;
+  friend bool operator==(const OptionsMeta&, const OptionsMeta&) = default;
+};
+
 struct State {
+  State() = default;
+  State(const State&) = delete;
+  State& operator=(const State&) = delete;
+  ~State() { release(std::exchange(completion_fence, nullptr)); }
+
   // Frame generation on, and the frames generated to each it was asked.
   bool on = false;
   u32 generated = 0;
@@ -484,8 +507,11 @@ struct State {
   u32 most = 0;
   // slDLSSGSetOptions stepped down from a rejected higher count.
   bool stepped_down = false;
-  // The input copies tagged last: kept until a later present.
-  std::deque<std::shared_ptr<void>> kept;
+  // The input copies tagged last: kept until Streamline's completion fence passes their value.
+  std::deque<KeptFrame> kept;
+  void* completion_fence = nullptr;
+  bool had_hudless = false;
+  std::optional<OptionsMeta> options_meta;
   // Render, motion-vector and output sizes of the last usable present.
   std::optional<std::array<std::array<u32, 2>, 3>> previous_sizes;
   // The run of tagged presents that decides when generation is switched on.
@@ -498,6 +524,7 @@ std::atomic<u32> g_fg_per{1};
 std::atomic<u32> g_fg_status{0};
 std::atomic<u64> g_tagged{0};
 std::atomic<u64> g_untagged{0};
+std::atomic<u64> g_no_camera_frames{0};
 std::atomic<u64> g_shown{0};
 std::atomic<u64> g_presents{0};
 
@@ -538,7 +565,40 @@ std::string f32s_debug(std::array<f32, 2> v) {
   return std::format("[{}, {}]", detail::f32_debug(v[0]), detail::f32_debug(v[1]));
 }
 
-void switch_to(const Functions& functions, State& state, bool on_asked, u32 wanted, std::array<u32, 2> size) {
+void apply_options_meta(abi::DlssgOptions& options, const OptionsMeta& meta) noexcept {
+  options.color_width = meta.color_size[0];
+  options.color_height = meta.color_size[1];
+  options.mvec_depth_width = meta.mvec_depth_size[0];
+  options.mvec_depth_height = meta.mvec_depth_size[1];
+  options.color_buffer_format = meta.color_format;
+  options.depth_buffer_format = meta.depth_format;
+  options.mvec_buffer_format = meta.vectors_format;
+  options.hud_less_buffer_format = meta.hudless_format;
+}
+
+void* replace_completion_fence(State& state, void* fence) {
+  if (fence == state.completion_fence) return nullptr;
+  if (fence != nullptr && calls().add_ref) calls().add_ref(fence);
+  return std::exchange(state.completion_fence, fence);
+}
+
+void drain_completed_at(State& state, u64 done, std::vector<KeptFrame>& retired) {
+  if (done == ~u64{0}) return;
+  std::erase_if(state.kept, [&](KeptFrame& k) {
+    if (k.fence_value != 0 && done >= k.fence_value) {
+      retired.push_back(std::move(k));
+      return true;
+    }
+    return false;
+  });
+}
+
+void drain_completed(State& state, std::vector<KeptFrame>& retired) {
+  if (state.completion_fence == nullptr || calls().fence_completed == nullptr) return;
+  drain_completed_at(state, calls().fence_completed(state.completion_fence), retired);
+}
+
+void switch_to(const Functions& functions, State& state, bool on_asked, u32 wanted, const OptionsMeta& meta) {
   const abi::SlDlssgSetOptions set_options = functions.dlssg_set_options;
   if (set_options == nullptr) return;
   const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
@@ -547,8 +607,7 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     try_unlock();
     abi::DlssgOptions options = abi::DlssgOptions::make(abi::kDlssgOn);
     options.num_back_buffers = buffers();
-    options.color_width = size[0];
-    options.color_height = size[1];
+    apply_options_meta(options, meta);
     abi::DlssgState s{};
     const i32 code = functions.dlssg_get_state != nullptr ? functions.dlssg_get_state(&viewport, &s, &options) : -1;
     try_unlock();
@@ -563,15 +622,14 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     if (refreshed != state.most) state.most = refreshed;
   }
   const u32 generated = on ? std::min(wanted, std::max(state.most, 1u)) : 0;
-  if (on == state.on && generated == state.generated) return;
+  if (on == state.on && generated == state.generated && (!on || state.options_meta == meta)) return;
   if (on) try_unlock();
   const auto try_set = [&](bool enable, u32 gen_count) -> i32 {
     abi::DlssgOptions options = abi::DlssgOptions::make(enable ? abi::kDlssgOn : abi::kDlssgOff);
     options.num_frames_to_generate = std::max(gen_count, 1u);
     options.flags = abi::kDlssgRetainResourcesWhenOff;
     options.num_back_buffers = buffers();
-    options.color_width = size[0];
-    options.color_height = size[1];
+    apply_options_meta(options, meta);
     options.on_error_callback = &detail::present_error;
     return set_options(&viewport, &options);
   };
@@ -583,6 +641,7 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     if (on && !was_on) try_unlock();
     state.on = on;
     state.generated = generated;
+    state.options_meta = on ? std::optional(meta) : std::nullopt;
     if (on && !gate_patched()) {
       try_unlock();
       const u32 unlocked = std::clamp(effective_max(std::max(state.native_most, 1u)), 1u, 5u);
@@ -611,6 +670,7 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
         state.generated = fallback;
         state.most = std::min(state.most, fallback);
         state.stepped_down = true;
+        state.options_meta = meta;
         return;
       }
     }
@@ -846,17 +906,53 @@ i32 pcl_marker(u64 frame, u32 kind) {
   return functions->pcl_set_marker(kind, *token);
 }
 
-void before_present(u64 frame, std::array<u32, 2> size) {
+bool hudless_enabled() {
+  Statics& st = statics();
+  {
+    std::lock_guard g(st.lock);
+    if (st.hudless_on) return *st.hudless_on;
+  }
+  const auto value = env("LARP_FG_HUDLESS");
+  const bool on = !hudless::detail::switched_off(value ? std::optional<std::string_view>(*value) : std::nullopt);
+  bool log_off = false;
+  bool answer = on;
+  {
+    std::lock_guard g(st.lock);
+    if (!st.hudless_on) {
+      st.hudless_on = on;
+      log_off = !on;
+    }
+    answer = *st.hudless_on;
+  }
+  if (log_off) info("Streamline: LARP_FG_HUDLESS=0, HUD-less capture and tagging off");
+  return answer;
+}
+
+void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag hudless) {
   if (!live()) return;
   const auto sl = sl_of();
   const auto functions = functions_of();
   if (!sl || !functions) return;
   g_presents.fetch_add(1, std::memory_order_relaxed);
   const u32 wanted = asked_count();
+  const bool hudless_on = hudless_enabled();
+  const bool use_hudless = hudless.resource != nullptr && hudless_on;
+  OptionsMeta meta;
+  meta.color_size = size;
+  meta.color_format = format;
+  std::vector<KeptFrame> retired;
+  std::optional<Frame> inputs;
   std::lock_guard g(g_state_lock);
   if (!g_state) g_state.emplace();
   State& state = *g_state;
-  std::optional<Frame> inputs = for_streamline(wanted != 0 && frame != 0);
+  drain_completed(state, retired);
+  inputs = for_streamline(wanted != 0 && frame != 0);
+  if (inputs) {
+    meta.mvec_depth_size = inputs->render;
+    meta.depth_format = inputs->depth_format;
+    meta.vectors_format = inputs->vectors_format;
+  }
+  meta.hudless_format = hudless_on ? (use_hudless ? hudless.format : format) : 0;
   const auto previous_sizes = std::exchange(state.previous_sizes, std::nullopt);
   if (frame == 0) {
     // Reflex is not active: no frame number, no markers, no generation.
@@ -864,14 +960,14 @@ void before_present(u64 frame, std::array<u32, 2> size) {
       warn("Streamline: a present without a Reflex frame number (Reflex refused?): frame generation needs Reflex");
     }
     (void)detail::settled_on(state.settle, false, state.on);
-    switch_to(*functions, state, false, wanted, size);
+    switch_to(*functions, state, false, wanted, meta);
     return;
   }
   const auto token = frame_token(*sl, detail::index(frame));
   if (!token) {
     if (first_time(kOnceNoToken)) warn(std::format("Streamline: no frame token frame={}", frame));
     (void)detail::settled_on(state.settle, false, state.on);
-    switch_to(*functions, state, false, wanted, size);
+    switch_to(*functions, state, false, wanted, meta);
     return;
   }
   const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
@@ -887,42 +983,77 @@ void before_present(u64 frame, std::array<u32, 2> size) {
     }
     abi::Resource depth = abi::Resource::texture(f.depth, kInputState);
     abi::Resource vectors = abi::Resource::texture(f.vectors, kInputState);
-    const std::array<abi::ResourceTag, 2> tags{
+    abi::Resource hudless_res = abi::Resource::texture(hudless.resource, kInputState);
+    std::array<abi::ResourceTag, 3> tags{
         abi::ResourceTag::make(&depth, abi::kBufferDepth, abi::kValidUntilPresent, abi::Extent::sized(f.render)),
         abi::ResourceTag::make(&vectors, abi::kBufferMotionVectors, abi::kValidUntilPresent,
                                abi::Extent::sized(f.vectors_size)),
+        abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, abi::Extent::sized(size)),
     };
-    if (const i32 code = sl->set_tag_for_frame(*token, &viewport, tags.data(), static_cast<u32>(tags.size()), nullptr);
-        code != 0) {
+    u32 tag_count = 2;
+    if (use_hudless) {
+      tags[2] = abi::ResourceTag::make(&hudless_res, abi::kBufferHudlessColor, abi::kValidUntilPresent,
+                                       abi::Extent::sized(hudless.size));
+      tag_count = 3;
+    } else if (state.had_hudless) {
+      tag_count = 3;
+    }
+    if (const i32 code = sl->set_tag_for_frame(*token, &viewport, tags.data(), tag_count, nullptr); code != 0) {
       if (first_time(kOnceTag)) warn(std::format("Streamline: slSetTagForFrame: {} ({})", abi::result_name(code), code));
       return false;
     }
+    state.had_hudless = use_hudless;
     if (first_time(kOnceFirstTagged)) {
       info(std::format("Streamline: the first frame with depth and motion vectors tagged render={} motion_vectors={} "
-                       "back_buffer={} camera={} near={} far={} fov={} depth_inverted={} jitter={} mvec_scale={}",
+                       "back_buffer={} camera={} near={} far={} fov={} depth_inverted={} jitter={} mvec_scale={} "
+                       "hudless={}",
                        sizes_debug(f.render), sizes_debug(f.vectors_size), sizes_debug(size), f.has_camera,
                        f32_display(constants.camera_near), f32_display(constants.camera_far),
                        f32_display(constants.camera_fov), constants.depth_inverted,
-                       f32s_debug(constants.jitter_offset), f32s_debug(constants.mvec_scale)));
+                       f32s_debug(constants.jitter_offset), f32s_debug(constants.mvec_scale), use_hudless));
     }
     return true;
   };
   const bool tagged = inputs && tag(*inputs);
   if (!tagged && state.on) {
     // A menu, load or rejected input invalidates the previous tags.
-    const std::array<abi::ResourceTag, 2> tags{
+    const std::array<abi::ResourceTag, 3> tags{
         abi::ResourceTag::make(nullptr, abi::kBufferDepth, abi::kValidUntilPresent, abi::Extent::sized(size)),
         abi::ResourceTag::make(nullptr, abi::kBufferMotionVectors, abi::kValidUntilPresent, abi::Extent::sized(size)),
+        abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, abi::Extent::sized(size)),
     };
     (void)sl->set_tag_for_frame(*token, &viewport, tags.data(), static_cast<u32>(tags.size()), nullptr);
+    state.had_hudless = false;
   }
   (tagged ? g_tagged : g_untagged).fetch_add(1, std::memory_order_relaxed);
-  if (inputs) {
-    state.kept.push_back(std::move(inputs->keep));
-    if (state.kept.size() > 4) state.kept.pop_front();
+  if (tagged && !inputs->has_camera) g_no_camera_frames.fetch_add(1, std::memory_order_relaxed);
+  switch_to(*functions, state, detail::settled_on(state.settle, tagged, state.on), wanted, meta);
+  const bool keep_hudless = tagged && use_hudless;
+  if (tagged && state.on) {
+    state.kept.push_back(KeptFrame{0, std::move(inputs->keep), keep_hudless ? std::move(hudless.keep) : nullptr});
+    if (state.completion_fence == nullptr) {
+      while (state.kept.size() > 4) {
+        retired.push_back(std::move(state.kept.front()));
+        state.kept.pop_front();
+      }
+    } else {
+      // Evict unstamped (fence_value == 0) entries older than the 4 most recent presents without ever evicting the
+      // current present at back().
+      while (state.kept.size() > 4) {
+        const auto oldest_end = state.kept.end() - 4;
+        const auto unstamped =
+            std::find_if(state.kept.begin(), oldest_end, [](const KeptFrame& k) { return k.fence_value == 0; });
+        if (unstamped == oldest_end) break;
+        retired.push_back(std::move(*unstamped));
+        state.kept.erase(unstamped);
+      }
+    }
+    while (state.kept.size() > 16) {
+      retired.push_back(std::move(state.kept.front()));
+      state.kept.pop_front();
+    }
+    state.previous_sizes = sizes;
   }
-  switch_to(*functions, state, detail::settled_on(state.settle, tagged, state.on), wanted, size);
-  if (tagged && state.on) state.previous_sizes = sizes;
 }
 
 void after_present() {
@@ -946,22 +1077,53 @@ void after_present() {
                      "4 HDR format, 8 constants invalid, 16 back buffer index not asked) status={:#x}",
                      state.status));
   }
+  void* const fence = state.inputs_processing_completion_fence;
+  const u64 fence_value = state.last_present_inputs_processing_completion_fence_value;
+  if (fence != nullptr) {
+    const u64 done = calls().fence_completed ? calls().fence_completed(fence) : ~u64{0};
+    std::vector<KeptFrame> retired;
+    void* old_fence = nullptr;
+    {
+      std::lock_guard g(g_state_lock);
+      if (g_state) {
+        old_fence = replace_completion_fence(*g_state, fence);
+        if (fence_value != 0) {
+          for (KeptFrame& k : g_state->kept) {
+            if (k.fence_value == 0) k.fence_value = fence_value;
+          }
+        }
+        drain_completed_at(*g_state, done, retired);
+      }
+    }
+    release(old_fence);
+  }
 }
 
 void resizing() {
   if (!live()) return;
   const auto functions = functions_of();
   if (!functions || functions->dlssg_set_options == nullptr) return;
-  std::lock_guard g(g_state_lock);
-  if (g_state && g_state->on) {
-    const abi::DlssgOptions options = abi::DlssgOptions::make(abi::kDlssgOff);
-    const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
-    (void)functions->dlssg_set_options(&viewport, &options);
-    g_state->on = false;
-    g_state->generated = 0;
-    g_state->previous_sizes.reset();
-    g_fg_per.store(1, std::memory_order_relaxed);
+  std::vector<KeptFrame> retired;
+  void* old_fence = nullptr;
+  {
+    std::lock_guard g(g_state_lock);
+    if (g_state) {
+      drain_completed(*g_state, retired);
+      old_fence = replace_completion_fence(*g_state, nullptr);
+      if (g_state->on) {
+        const abi::DlssgOptions options = abi::DlssgOptions::make(abi::kDlssgOff);
+        const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
+        (void)functions->dlssg_set_options(&viewport, &options);
+        g_state->on = false;
+        g_state->generated = 0;
+        g_state->options_meta.reset();
+        g_state->had_hudless = false;
+        g_state->previous_sizes.reset();
+        g_fg_per.store(1, std::memory_order_relaxed);
+      }
+    }
   }
+  release(old_fence);
 }
 
 u32 shown_per_frame() noexcept { return live() ? g_fg_per.load(std::memory_order_relaxed) : 1; }
@@ -998,10 +1160,11 @@ void line(f64 frames) {
   const f64 per = static_cast<f64>(presents) / std::fmax(frames, 1.0);
   const u64 tagged = g_tagged.exchange(0, std::memory_order_relaxed);
   const u64 untagged = g_untagged.exchange(0, std::memory_order_relaxed);
+  const u64 no_camera = g_no_camera_frames.exchange(0, std::memory_order_relaxed);
   const u64 shown = g_shown.exchange(0, std::memory_order_relaxed);
   debug(std::format("  Streamline frame generation: {} presents ({:.2f} per title frame), {} tagged, {} without "
-                    "inputs, {} frames shown by DLSS-G, status {:#x}",
-                    presents, per, tagged, untagged, shown, g_fg_status.load(std::memory_order_relaxed)));
+                    "inputs, {} without camera, {} frames shown by DLSS-G, status {:#x}",
+                    presents, per, tagged, untagged, no_camera, shown, g_fg_status.load(std::memory_order_relaxed)));
 }
 
 namespace detail {
@@ -1120,17 +1283,28 @@ std::string f32_debug(f32 v) {
 
 void reset_for_tests() {
   {
-    // The present's state dropped: its kept inputs let go in order.
-    std::lock_guard g(g_state_lock);
-    if (g_state) {
-      while (!g_state->kept.empty()) g_state->kept.pop_front();
+    // The present's state dropped: its kept inputs let go in order, completion fence released outside the lock.
+    std::vector<KeptFrame> retired;
+    void* old_fence = nullptr;
+    {
+      std::lock_guard g(g_state_lock);
+      if (g_state) {
+        old_fence = replace_completion_fence(*g_state, nullptr);
+        while (!g_state->kept.empty()) {
+          retired.push_back(std::move(g_state->kept.front()));
+          g_state->kept.pop_front();
+        }
+      }
+      g_state.reset();
     }
-    g_state.reset();
+    retired.clear();
+    release(old_fence);
   }
   g_fg_per = 1;
   g_fg_status = 0;
   g_tagged = 0;
   g_untagged = 0;
+  g_no_camera_frames = 0;
   g_shown = 0;
   g_presents = 0;
   for (auto& o : g_once) o = false;
@@ -1138,6 +1312,7 @@ void reset_for_tests() {
   {
     std::lock_guard g(st.lock);
     st.backend_on.reset();
+    st.hudless_on.reset();
     st.buffers.reset();
     st.init_done = false;
     st.sl.reset();

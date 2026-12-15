@@ -235,13 +235,15 @@ void show() {
   }
   {
     std::lock_guard held(s.copies_lock);
-    if (!s.copies) {
+    const std::shared_ptr<fg::InputCopies>& slot =
+        s.copies_ring[(s.copies_next + fg::kInputRingSize - 1) % fg::kInputRingSize];
+    if (!slot) {
       out += " C-";
     } else {
-      const fg::InputCopies& c = *s.copies;
+      const fg::InputCopies& c = *slot;
       const auto& k = c.made_for;
       out += std::format(" C{}:{} {}x{}f{},{}x{}f{} n{}", id_of(c.depth), id_of(c.vectors), k[0].width, k[0].height,
-                         k[0].format, k[1].width, k[1].height, k[1].format, s.copies.use_count());
+                         k[0].format, k[1].width, k[1].height, k[1].format, slot.use_count());
     }
   }
   out += std::format(" #{},{},{}", s.copied.load(), s.unsubmitted.load(), s.copies_made.load());
@@ -391,10 +393,12 @@ void a_case() {
     }
   }
   {
-    std::shared_ptr<fg::InputCopies> taken;
+    std::array<std::shared_ptr<fg::InputCopies>, fg::kInputRingSize> taken{};
     {
       std::lock_guard held(s.copies_lock);
-      taken = std::exchange(s.copies, nullptr);
+      taken.swap(s.copies_ring);
+      s.copies_key = {};
+      s.copies_next = 0;
     }
   }
   show();

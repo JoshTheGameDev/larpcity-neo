@@ -38,6 +38,7 @@
 #include "larp/gpu/list.h"
 #include "larp/gpu/ownedslab.h"
 #include "larp/gpu/pager.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/pipeline.h"
 #include "larp/gpu/poolheap.h"
 #include "larp/gpu/present_hooks.h"
@@ -170,6 +171,14 @@ void fill_switch_hooks() {
   res.host_device10 = []() -> ID3D12Device10* {
     host::Host* h = host::host();
     return h != nullptr ? h->device10() : nullptr;
+  };
+  res.host_depth_stencil_uav = [](bool* d32s8_interleaved) -> bool {
+    if (!perf_flags::opt_native_depth_uav()) return false;
+    host::Host* h = host::host();
+    if (h == nullptr) return false;
+    const host::DepthStencilUavCaps caps = h->depth_stencil_uav();
+    if (d32s8_interleaved != nullptr) *d32s8_interleaved = caps.d32s8_interleaved;
+    return caps.supported;
   };
   res.host_uav_buffer = [](u64 bytes) -> ID3D12Resource* {
     host::Host* h = host::host();

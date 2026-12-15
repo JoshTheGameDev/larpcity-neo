@@ -51,26 +51,57 @@ D3D12_RESOURCE_DESC like(D3D12_RESOURCE_DESC desc) {
   return desc;
 }
 
-// Our copies for a depth and a motion vector texture of the title: the ones there are if they fit, else new ones.
+// Our copies for a depth and a motion vector texture of the title: an idle ring slot if the key matches, else a new
+// allocation (resetting the ring on key change).
 std::shared_ptr<InputCopies> input_copies(ID3D12Resource* depth, ID3D12Resource* vectors) {
   const auto [depth_desc, depth_key] = describe(depth);
   const auto [vectors_desc, vectors_key] = describe(vectors);
+  const std::array<TextureKey, 2> key{depth_key, vectors_key};
   detail::InputState& s = detail::inputs_state();
-  std::lock_guard held(s.copies_lock);
-  if (s.copies && s.copies->made_for == std::array<TextureKey, 2>{depth_key, vectors_key}) return s.copies;
-  auto made = std::make_shared<InputCopies>();
-  made->depth = texture(like(depth_desc), kInputRest);
-  if (made->depth == nullptr) return nullptr;
-  made->vectors = texture(like(vectors_desc), kInputRest);
-  if (made->vectors == nullptr) return nullptr;  // the depth copy is let go with `made`
-  made->made_for = {depth_key, vectors_key};
-  s.copies_made.fetch_add(1, kRelaxed);
-  say(0, std::format("frame generation: copies of the frame's depth and motion vectors made depth={}x{} format {} "
-                     "motion_vectors={}x{} format {}",
-                     depth_key.width, depth_key.height, depth_key.format, vectors_key.width, vectors_key.height,
-                     vectors_key.format));
-  s.copies = made;
-  return made;
+  std::array<std::shared_ptr<InputCopies>, kInputRingSize> dropped{};
+  std::shared_ptr<InputCopies> picked;
+  bool warn_exhausted = false;
+  {
+    std::lock_guard held(s.copies_lock);
+    if (s.copies_key != key) {
+      dropped.swap(s.copies_ring);
+      s.copies_key = key;
+      s.copies_next = 0;
+    }
+    std::optional<usize> free_idx;
+    for (usize offset = 0; offset < kInputRingSize; ++offset) {
+      const usize idx = (s.copies_next + offset) % kInputRingSize;
+      if (!s.copies_ring[idx] || s.copies_ring[idx].use_count() == 1) {
+        free_idx = idx;
+        break;
+      }
+    }
+    if (free_idx) {
+      const usize idx = *free_idx;
+      if (!s.copies_ring[idx]) {
+        auto made = std::make_shared<InputCopies>();
+        made->depth = texture(like(depth_desc), kInputRest);
+        if (made->depth == nullptr) return nullptr;
+        made->vectors = texture(like(vectors_desc), kInputRest);
+        if (made->vectors == nullptr) return nullptr;  // the depth copy is let go with `made`
+        made->made_for = key;
+        s.copies_made.fetch_add(1, kRelaxed);
+        say(0, std::format("frame generation: copies of the frame's depth and motion vectors made slot={} depth={}x{} "
+                           "format {} motion_vectors={}x{} format {}",
+                           idx, depth_key.width, depth_key.height, depth_key.format, vectors_key.width, vectors_key.height,
+                           vectors_key.format));
+        s.copies_ring[idx] = std::move(made);
+      }
+      picked = s.copies_ring[idx];
+      s.copies_next = (idx + 1) % kInputRingSize;
+    } else {
+      warn_exhausted = !s.ring_exhausted_said.exchange(true, kRelaxed);
+    }
+  }
+  if (warn_exhausted) {
+    say(2, std::format("frame generation: InputCopies ring exhausted ({} slots in flight; said once)", kInputRingSize));
+  }
+  return picked;
 }
 
 }  // namespace
@@ -111,16 +142,20 @@ void reset_inputs_for_tests() {
     }
   }
   {
-    std::shared_ptr<InputCopies> taken;
+    std::array<std::shared_ptr<InputCopies>, kInputRingSize> taken{};
     {
       std::lock_guard held(s.copies_lock);
-      taken = std::exchange(s.copies, nullptr);
+      taken.swap(s.copies_ring);
+      s.copies_key = {};
+      s.copies_next = 0;
     }
+    for (auto& slot : taken) slot.reset();
   }
   s.copied.store(0, kRelaxed);
   s.unsubmitted.store(0, kRelaxed);
   s.copies_made.store(0, kRelaxed);
   s.texture_said.store(false, kRelaxed);
+  s.ring_exhausted_said.store(false, kRelaxed);
 }
 }  // namespace detail
 

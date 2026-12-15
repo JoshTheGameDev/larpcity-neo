@@ -332,12 +332,12 @@ Use an x64 Native Tools command prompt for Visual Studio 2022 with MSVC 14.44 or
 
 ### Continuous integration
 
-[Neo build and test](.github/workflows/neo-ci.yml) runs on pull requests to `main`, pushes to `main`, merge groups and manual dispatch. **Neo CI** combines Python tools with both Windows x64 builds. The NVIDIA job adds `-DLARP_AVX2=ON` to the command below. AMD keeps AVX2 off. Each job builds the default targets plus `mesh_pack` and `pipeline_index`, runs CTest serially and repeats `larp_unit` in reverse and shuffled order. The job summary lists CTest skips. Hosted runners cannot establish physical adapter compatibility or performance.
+[Neo build and test](.github/workflows/neo-ci.yml) runs on pull requests to `main`, pushes to `main`, merge groups and manual dispatch. **Neo CI** combines Python tools with both Windows x64 builds. The NVIDIA job adds `-DLARP_AVX2=ON` to the command below. AMD keeps AVX2 off. Each job builds the default targets plus the mesh, pipeline and two benchmark tools, runs CTest serially and repeats `larp_unit` in reverse and shuffled order. The job summary lists CTest skips. Hosted runners cannot establish physical adapter compatibility or performance.
 
 To reproduce the Python checks in a Python 3.12 virtual environment from the repository root, run
 
 ```bat
-python -m pip install --only-binary=:all: blake3==1.0.12
+python -m pip install --only-binary=:all: -r tests/requirements.txt
 python -X utf8 -m unittest discover -s tests -v
 python -X utf8 -m unittest discover -s tools -v
 ```

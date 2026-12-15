@@ -28,8 +28,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Enable mesh pair checksum tests
-        run: 'python -m pip install --only-binary=:all: blake3==1.0.12'
+      - name: Install mesh checksum and pipeline ranking dependencies
+        run: 'python -m pip install --only-binary=:all: -r tests/requirements.txt'
       - name: Test diagnostics, benchmarks, reports and mesh tools
         run: python -X utf8 -m unittest discover -s tests -v
       - name: Test pipeline ranking
@@ -73,7 +73,7 @@ jobs:
             '-DLARP_RUST_SRC=${{ matrix.flavor }}', '-DLARP_AVX2=${{ matrix.avx2 }}'
           )
           cmake -S . -B build -G Ninja @options
-          cmake --build build --parallel 4 --target all mesh_pack pipeline_index
+          cmake --build build --parallel 4 --target all mesh_pack pipeline_index larp_bench larp_hle_bench
       - name: Run CTest including launcher and shader tests
         run: ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 -j 1 --output-junit results.xml
       - name: Report CTest totals and skipped probes

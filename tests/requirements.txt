@@ -1,0 +1,4 @@
+# Python 3.12 test dependencies for mesh checksums and offline pipeline ranking.
+blake3==1.0.12
+numpy==2.2.6
+scikit-learn==1.6.0

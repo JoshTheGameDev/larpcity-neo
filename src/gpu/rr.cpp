@@ -35,6 +35,7 @@ constexpr usize kMaxPreTransEntries = 8;
 std::atomic<u8> g_asked_override{0};
 std::atomic<u8> g_shadow_bypass_override{0};
 std::atomic<u8> g_holefill_bypass_override{0};
+std::atomic<bool> g_sr_half_res{false};
 std::array<std::atomic<u8>, 3> g_rt_area_override{{0, 0, 0}};
 std::atomic<bool> g_given_up{false};
 std::atomic<u64> g_failed_in_a_row{0};
@@ -853,6 +854,14 @@ void ask_holefill_bypass(std::optional<bool> on) noexcept {
   g_holefill_bypass_override.store(code, std::memory_order_relaxed);
 }
 
+void set_sr_half_res(bool half_res) noexcept {
+  g_sr_half_res.store(half_res, std::memory_order_release);
+}
+
+bool sr_half_res() noexcept {
+  return g_sr_half_res.load(std::memory_order_acquire);
+}
+
 bool holefill_bypass_wanted() {
   if (!ready()) return false;
   switch (g_holefill_bypass_override.load(std::memory_order_relaxed)) {
@@ -918,7 +927,7 @@ bool shadow_bypass_wanted() {
     }
     return std::nullopt;
   }();
-  return override_val.value_or(true);
+  return override_val.value_or(false);
 }
 
 bool skip_denoiser_dispatch(std::string_view shader_hash) {
@@ -934,6 +943,15 @@ bool skip_denoiser_dispatch(std::string_view shader_hash) {
     return true;
   }
   if ((shader_hash == "dce085c07b9414b6" || shader_hash == "6fad2980c2774c90") && holefill_bypass_wanted()) {
+    if (sr_half_res()) {
+      static std::atomic<bool> suppressed_logged{false};
+      if (!suppressed_logged.exchange(true, std::memory_order_relaxed)) {
+        LARP_LOG(Info, kModule,
+                 "Ray Reconstruction: suppressing RT reflection hole-fill bypass while half-res SR is active",
+                 log_arg("shader", shader_hash));
+      }
+      return false;
+    }
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true, std::memory_order_relaxed)) {
       LARP_LOG(Info, kModule,

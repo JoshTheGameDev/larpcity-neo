@@ -81,6 +81,8 @@ void ask(std::optional<bool> on);
 void ask_shadow_bypass(std::optional<bool> on) noexcept;
 void ask_holefill_bypass(std::optional<bool> on) noexcept;
 [[nodiscard]] bool holefill_bypass_wanted();
+void set_sr_half_res(bool half_res) noexcept;
+[[nodiscard]] bool sr_half_res() noexcept;
 
 void ask_rt_area(RtArea area, bool enabled) noexcept;
 [[nodiscard]] bool rt_area_enabled(RtArea area) noexcept;

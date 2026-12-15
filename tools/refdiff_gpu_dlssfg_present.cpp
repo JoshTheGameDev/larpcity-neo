@@ -817,7 +817,7 @@ void state() {
   std::string su = "-";
   {
     std::lock_guard held(in.submitted_lock);
-    if (in.submitted) su = std::format("{}", id_of(in.submitted->copies->depth));
+    if (!in.submitted.empty()) su = std::format("{}", id_of(in.submitted.back().copies->depth));
   }
   const fg::detail::State& st = fg::detail::state();
   std::string failed, generated, features, gave;
@@ -976,7 +976,8 @@ void one_case() {
       if (su != 0 || sk == 0) {
         fg::Inputs made = submitted(size, sk == 0);
         std::lock_guard held(in.submitted_lock);
-        in.submitted = std::move(made);
+        in.submitted.clear();
+        in.submitted.push_back(std::move(made));
       }
       std::vector<fg::Over> over;
       for (u32 i = 0; i < nov; ++i) over.emplace_back(host_texture(511 + i), 28);
@@ -1007,7 +1008,7 @@ void one_case() {
   while (!in.pending.empty()) in.pending.erase(in.pending.begin());
   {
     std::lock_guard held(in.submitted_lock);
-    in.submitted.reset();
+    in.submitted.clear();
   }
   in.copies_ring.fill(nullptr);
   in.copies_key = {};

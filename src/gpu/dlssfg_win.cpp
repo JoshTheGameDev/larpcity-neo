@@ -359,6 +359,13 @@ DlssfgCalls real_dlssfg_calls() noexcept {
   c.texture_made = real_texture_made;
   c.release = [](ID3D12Resource* texture) { texture->Release(); };
   c.uses = [](const list::HostList* list, object::This resource, u32 state) { list::uses(list, resource, state); };
+  c.layout_now = [](const list::HostList* list, object::This resource) -> std::optional<u32> {
+    const std::shared_ptr<resource::HostTexture> copy = resource::host_copy(resource);
+    return (list != nullptr && copy != nullptr) ? list->layout_now(*copy) : std::nullopt;
+  };
+  c.list_record_textures = [](const list::HostList* list, std::span<const barriers::Texture> textures) {
+    if (list != nullptr && list->list != nullptr) barriers::record_textures(list->list, textures);
+  };
   c.cardzones_own = [](const list::HostList* list, const char* name) { cardzones::own(*list, name); };
   c.transitions = real_transitions;
   c.copy_resource = [](const list::HostList* list, ID3D12Resource* to, ID3D12Resource* from) {

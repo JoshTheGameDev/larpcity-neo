@@ -30,16 +30,30 @@ float3 linear_to_pq(float3 nits) {
 }
 float4 texel(Corner c) : SV_Target {
     float4 col = plane.Sample(stretch, c.uv);
-    // flags & 2: SDR UI plane over HDR10 PQ back buffer
+    // flags & 2: premultiplied SDR UI plane over HDR10 PQ back buffer
     if ((flags & 2u) != 0u) {
-        float3 lin709 = pow(saturate(col.rgb), 2.2);
+        float a = saturate(col.a);
+        float max_rgb = max(col.r, max(col.g, col.b));
+        if (a <= 1e-4 && max_rgb <= 1e-4) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+        float3 straight = (a > 1e-4) ? saturate(col.rgb / a) : saturate(col.rgb);
+        float3 lin709 = pow(straight, 2.2);
         float3 lin2020 = float3(
             0.6274039 * lin709.r + 0.3292830 * lin709.g + 0.0433131 * lin709.b,
             0.0690973 * lin709.r + 0.9195404 * lin709.g + 0.0113623 * lin709.b,
             0.0163914 * lin709.r + 0.0880133 * lin709.g + 0.8955953 * lin709.b
         );
-        col.rgb = linear_to_pq(lin2020 * paper_white_nits);
+        float3 pq = linear_to_pq(lin2020 * paper_white_nits);
+        col.rgb = (a > 1e-4) ? (pq * a) : pq;
+        col.a = ((flags & 4u) != 0u) ? ((a > 1e-4) ? a : saturate(max_rgb)) : a;
         return col;
+    }
+    // flags & 4: Streamline kBufferUiColorAndAlpha capture on SDR targets; keep coverage alpha for additive strokes.
+    if ((flags & 4u) != 0u) {
+        float a = saturate(col.a);
+        float max_rgb = max(col.r, max(col.g, col.b));
+        col.a = (a > 1e-4) ? a : saturate(max_rgb);
     }
     if (exposure_mul != 1.0) {
         if ((flags & 1u) != 0u) {

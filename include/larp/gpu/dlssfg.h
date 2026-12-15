@@ -138,6 +138,10 @@ struct DlssfgCalls {
   void (*release)(ID3D12Resource* texture) = nullptr;
   // list::uses(list, resource, state). Unset: nothing.
   void (*uses)(const list::HostList* list, object::This resource, u32 state) = nullptr;
+  // HostList::layout_now of `resource` at this point of recording (nullopt: unknown/multi-subresource).
+  std::optional<u32> (*layout_now)(const list::HostList* list, object::This resource) = nullptr;
+  // barriers::record_textures on the host list's command list.
+  void (*list_record_textures)(const list::HostList* list, std::span<const barriers::Texture> textures) = nullptr;
   // cardzones::own(*list, name). Unset: nothing.
   void (*cardzones_own)(const list::HostList* list, const char* name) = nullptr;
   // One ResourceBarrier on the list's command list: host::transition of `a`, then of `b`, from `before` to `after`.
@@ -457,6 +461,8 @@ struct TextureKey {
 // Depth and motion vector ring slots: covers swapchain buffers + pending/submitted dispatches + lander backlog.
 // Slots are lazily allocated, so raising the cap costs zero extra VRAM unless in-flight depth exceeds 6.
 inline constexpr usize kInputRingSize = 12;
+// Bounded FIFO capacity for submitted dispatches awaiting their matching present.
+inline constexpr usize kSubmittedCap = 4;
 
 // Our copies of a frame's depth and motion vectors, owned (released with the last share, depth first). Whoever names
 // them in a list holds a share until the list has run.
@@ -518,6 +524,10 @@ std::optional<T> take_pending(std::vector<std::pair<usize, T>>& pending, usize l
 void discard_recording(object::This list);
 // The title submits `lists`, in this order, on the thread that presents.
 void submitted(std::span<const object::This> lists);
+// Detaches pending inputs for held lists so List::Reset cannot discard them before the queue runs them.
+[[nodiscard]] std::shared_ptr<void> hold_submitted(std::span<const object::This> lists);
+// Commits previously held inputs into `submitted` when the held part executes.
+void commit_held(std::shared_ptr<void> held);
 // Fills ListHooks::dlssfg_discard_recording, QueueHooks::dlssfg_submitted and HudlessHooks::dlssfg_texture (each table
 // read, only that entry set).
 void install_inputs() noexcept;
@@ -817,7 +827,7 @@ struct InputState {
   std::vector<std::pair<usize, Inputs>> pending;
   std::atomic<bool> pending_any{false};
   std::mutex submitted_lock;
-  std::optional<Inputs> submitted;
+  std::deque<Inputs> submitted;
   std::atomic<u64> copied{0};
   std::atomic<u64> unsubmitted{0};
   std::atomic<u64> copies_made{0};

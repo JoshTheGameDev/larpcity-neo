@@ -118,6 +118,7 @@ inline constexpr u32 kDlssDlaa = 6;
 inline constexpr u32 kDlssgOff = 0;
 inline constexpr u32 kDlssgOn = 1;
 inline constexpr u32 kDlssgRetainResourcesWhenOff = 1u << 3;
+inline constexpr u32 kDlssgEnableFullscreenMenuDetection = 1u << 4;
 
 // sl::ReflexMode.
 inline constexpr u32 kReflexOff = 0;

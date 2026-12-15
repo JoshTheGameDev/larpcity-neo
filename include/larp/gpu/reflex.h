@@ -47,12 +47,17 @@ void frame_built() noexcept;
 void frame_posted(u64 token);
 // The title's submit thread begins a frame at the origin event.
 void submit_begin();
-// The title presents: the frame its submission ends and its present begins
-// with, for present_end; 0 without the mode.
+// The title presents: claims the current frame number (0 without the mode) without emitting markers yet.
+[[nodiscard]] u64 claim_present_frame();
+// Marks the end of GPU command submission for `frame` after the final ExecuteCommandLists.
+void mark_submit_end(u64 frame);
+// Marks the start of Present() for `frame` immediately before IDXGISwapChain::Present().
+void mark_present_start(u64 frame);
+// Wrapper that claims the frame and emits SubmitEnd + PresentStart for callers/tests.
 [[nodiscard]] u64 present_begin();
 // The number of the frame being presented (0: none, Reflex inactive).
 [[nodiscard]] u64 presenting() noexcept;
-// The present present_begin opened has been made.
+// The present mark_present_start/present_begin opened has been made.
 void present_end(u64 frame);
 // The log's lines of what was counted since the last, while the mode is on.
 void line();

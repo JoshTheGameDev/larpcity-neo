@@ -85,12 +85,17 @@ u64 g_completion_value = 0;
 u64 g_fence_done = 0;
 std::vector<u32> g_last_tag_kinds;
 std::vector<void*> g_last_tag_resources;
+std::vector<abi::Extent> g_last_tag_extents;
 bool g_hudless_off_env = false;
+bool g_ui_recomp_off_env = false;
+bool g_menu_detect_on_env = false;
+bool g_reject_ui_recomp = false;
 
 i32 t_dlssg_set(const abi::ViewportHandle*, const abi::DlssgOptions* o) {
   g_last_options = *o;
   g_seen.push_back("dlssg " + std::to_string(o->mode) + " " + std::to_string(o->num_frames_to_generate) + " " +
                    std::to_string(o->num_back_buffers) + " " + std::to_string(o->color_width));
+  if (g_reject_ui_recomp && o->mode == abi::kDlssgOn && o->enable_user_interface_recomposition == abi::kTrue) return 25;
   return o->mode == abi::kDlssgOn && static_cast<i32>(o->num_frames_to_generate) > g_refuse_above ? 2 : 0;
 }
 i32 t_dlssg_state(const abi::ViewportHandle*, abi::DlssgState* s, const abi::DlssgOptions* o) {
@@ -109,9 +114,11 @@ i32 t_set_tags(const abi::FrameToken*, const abi::ViewportHandle*, const abi::Re
   std::string t = "tags";
   g_last_tag_kinds.clear();
   g_last_tag_resources.clear();
+  g_last_tag_extents.clear();
   for (u32 i = 0; i < n; ++i) {
     g_last_tag_kinds.push_back(tags[i].kind);
     g_last_tag_resources.push_back(tags[i].resource != nullptr ? tags[i].resource->native : nullptr);
+    g_last_tag_extents.push_back(tags[i].extent);
     t += tags[i].resource == nullptr ? " null" : " " + std::to_string(tags[i].extent.width);
   }
   g_seen.push_back(t);
@@ -144,6 +151,8 @@ sl::SlfgCalls stand_ins() {
     if (name == "LARP_STREAMLINE_VERIFY") return std::string("0");
     if (name == "LARP_SL_BUFFERS") return std::string("3");
     if (name == "LARP_FG_HUDLESS" && g_hudless_off_env) return std::string("0");
+    if (name == "LARP_SLFG_UI_RECOMP" && g_ui_recomp_off_env) return std::string("0");
+    if (name == "LARP_SLFG_MENU_DETECT" && g_menu_detect_on_env) return std::string("1");
     return std::nullopt;
   };
   c.is_file = [](const std::string&) { return true; };
@@ -522,7 +531,7 @@ TEST(slfg_install_sets_only_its_entries_of_the_host_tables) {
   CK(p.release == present.release);
   const auto& s = larp::gpu::host::show_calls();
   CK(s.slfg_resizing != nullptr && s.slfg_live != nullptr && s.slfg_hudless_enabled != nullptr &&
-     s.slfg_before_present != nullptr && s.slfg_after_present != nullptr);
+     s.slfg_ui_recomp_enabled != nullptr && s.slfg_before_present != nullptr && s.slfg_after_present != nullptr);
   CK(sl::slfg_calls().fence_completed != nullptr);
   larp::gpu::host::set_show_calls(show);
   larp::gpu::host::set_present_calls(present);
@@ -651,8 +660,8 @@ TEST(slfg_onsettle_warmup_fence_refcounting_and_hudless_options_stability) {
   sl::after_present();
   CK(g_refs[fence1] == 2);
 
-  // Toggling hudless absent -> present does NOT re-invoke slDLSSGSetOptions.
-  sl::before_present(2, {1920, 1080}, 24, {});
+  // Steady hudless across frames 2..3 does NOT re-invoke slDLSSGSetOptions.
+  sl::before_present(2, {1920, 1080}, 24, hud);
   sl::after_present();
   sl::before_present(3, {1920, 1080}, 24, hud);
   sl::after_present();
@@ -665,13 +674,15 @@ TEST(slfg_onsettle_warmup_fence_refcounting_and_hudless_options_stability) {
   CK(g_kept_freed == 3);
 
   // Drop FG off (frame=0), then run OnSettle warmup frames while !state.on:
-  // warmup inputs must NOT enter `kept` (freed immediately on return from before_present).
+  // warmup inputs must NOT be tagged or enter `kept` (freed immediately on return from before_present).
   sl::before_present(0, {1920, 1080}, 24, {});
   CK(g_kept_freed == 3);
+  g_seen.clear();
   for (u64 f = 4; f <= 8; ++f) {
     sl::before_present(f, {1920, 1080}, 24, hud);
   }
   CK(g_kept_freed == 8);
+  CK(!contains("constants") && !contains("tags"));
 
   // Complete the 12-frame OnSettle run so FG turns back on, then verify a skipped present (fence_value=0)
   // followed by a stamped present (fence_value=30) stamps and retires both without head-of-line blocking.
@@ -691,6 +702,9 @@ TEST(slfg_onsettle_warmup_fence_refcounting_and_hudless_options_stability) {
   CK(g_refs[fence1] == 1);
   CK(g_refs[fence2] == 2);
 
+  // Dropping FG off before fence 30 completes: after_present() must still drain frames 15..16 once fence 30 lands.
+  sl::before_present(0, {1920, 1080}, 24, {});
+  CK(g_kept_freed == 14);
   g_fence_done = 30;
   sl::after_present();
   CK(g_kept_freed == 16);
@@ -702,6 +716,183 @@ TEST(slfg_onsettle_warmup_fence_refcounting_and_hudless_options_stability) {
   g_completion_fence = nullptr;
   g_completion_value = 0;
   g_fence_done = 0;
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(before);
+}
+
+TEST(slfg_sets_options_before_tagging_tags_ui_recomp_and_handles_fallback_and_untag) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  g_hudless_off_env = false;
+  g_ui_recomp_off_env = false;
+  g_reject_ui_recomp = false;
+  g_last_options = {};
+  g_last_tag_kinds.clear();
+  g_last_tag_resources.clear();
+  g_last_tag_extents.clear();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_asked = 1;
+  g_most = 2;
+  g_refuse_above = 99;
+  g_kept_freed = 0;
+
+  sl::HudlessTag hud;
+  hud.resource = reinterpret_cast<void*>(0x9200);
+  hud.size = {1920, 1080};
+  hud.format = 24;
+  int ui_freed = 0;
+  sl::UiTag ui;
+  ui.resource = reinterpret_cast<void*>(0x9300);
+  ui.size = {1920, 1080};
+  ui.format = 10;
+  ui.keep = std::shared_ptr<void>(reinterpret_cast<void*>(4), [&](void*) { ++ui_freed; });
+
+  sl::before_present(1, {1920, 1080}, 24, hud, ui);
+  ui.keep.reset();
+
+  const auto dlssg_it = std::ranges::find_if(g_seen, [](const std::string& s) { return s.starts_with("dlssg 1 "); });
+  const auto const_it = std::ranges::find_if(g_seen, [](const std::string& s) { return s.starts_with("constants "); });
+  const auto tags_it = std::ranges::find_if(g_seen, [](const std::string& s) { return s.starts_with("tags "); });
+  REQUIRE(dlssg_it != g_seen.end() && const_it != g_seen.end() && tags_it != g_seen.end());
+  CK(dlssg_it < const_it && const_it < tags_it);
+
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor,
+                                           abi::kBufferUiColorAndAlpha}));
+  CK(g_last_tag_resources == (std::vector<void*>{reinterpret_cast<void*>(0x9000), reinterpret_cast<void*>(0x9100),
+                                                 reinterpret_cast<void*>(0x9200), reinterpret_cast<void*>(0x9300)}));
+  CK(g_last_options.ui_buffer_format == 10);
+  CK(g_last_options.enable_user_interface_recomposition == abi::kTrue);
+  CK((g_last_options.flags & abi::kDlssgEnableFullscreenMenuDetection) == 0);
+  CK(ui_freed == 0);
+
+  // Transition true -> false untags all 4 buffers with zero Extent{}.
+  g_last_tag_kinds.clear();
+  g_last_tag_resources.clear();
+  g_last_tag_extents.clear();
+  auto sc_no_inputs = present_stand_ins();
+  sc_no_inputs.for_streamline = [](bool) -> std::optional<sl::Frame> { return std::nullopt; };
+  sl::set_slfg_calls(sc_no_inputs);
+  sl::before_present(2, {1920, 1080}, 24, {}, {});
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor,
+                                           abi::kBufferUiColorAndAlpha}));
+  CK(g_last_tag_resources == (std::vector<void*>{nullptr, nullptr, nullptr, nullptr}));
+  for (const abi::Extent& e : g_last_tag_extents) CK(e == (abi::Extent{}));
+  CK(g_last_options.hud_less_buffer_format == 0);
+
+  // LARP_SLFG_MENU_DETECT=1 explicitly enables fullscreen menu detection.
+  sl::detail::reset_for_tests();
+  g_menu_detect_on_env = true;
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_last_options = {};
+  sl::before_present(1, {1920, 1080}, 24, hud, ui);
+  CK((g_last_options.flags & abi::kDlssgEnableFullscreenMenuDetection) != 0);
+  g_menu_detect_on_env = false;
+
+  // LARP_SLFG_UI_RECOMP=0 disables UI recomposition and kBufferUiColorAndAlpha.
+  sl::detail::reset_for_tests();
+  g_ui_recomp_off_env = true;
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_last_options = {};
+  g_last_tag_kinds.clear();
+  sl::before_present(1, {1920, 1080}, 24, hud, ui);
+  CK(!sl::ui_recomp_enabled());
+  CK(g_last_options.enable_user_interface_recomposition == abi::kFalse);
+  CK(g_last_options.ui_buffer_format == 0);
+  CK((g_last_options.flags & abi::kDlssgEnableFullscreenMenuDetection) == 0);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor}));
+
+  // If slDLSSGSetOptions rejects enable_user_interface_recomposition, it falls back cleanly and latches off.
+  sl::detail::reset_for_tests();
+  g_ui_recomp_off_env = false;
+  g_reject_ui_recomp = true;
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_last_options = {};
+  g_last_tag_kinds.clear();
+  CK(sl::ui_recomp_enabled());
+  sl::before_present(1, {1920, 1080}, 24, hud, ui);
+  CK(!sl::ui_recomp_enabled());
+  CK(g_last_options.enable_user_interface_recomposition == abi::kFalse);
+  CK(g_last_options.ui_buffer_format == 0);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor}));
+
+  g_reject_ui_recomp = false;
+  g_ui_recomp_off_env = false;
+  sl::detail::reset_for_tests();
+  CK(ui_freed == 1);
+  sl::set_slfg_calls(before);
+}
+
+TEST(slfg_options_meta_stays_stable_across_transient_hudless_and_ui_gaps) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  g_hudless_off_env = false;
+  g_ui_recomp_off_env = false;
+  g_reject_ui_recomp = false;
+  g_last_options = {};
+  g_last_tag_kinds.clear();
+  g_last_tag_resources.clear();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_asked = 1;
+  g_most = 2;
+  g_refuse_above = 99;
+  g_kept_freed = 0;
+
+  sl::HudlessTag hud;
+  hud.resource = reinterpret_cast<void*>(0x9200);
+  hud.size = {1920, 1080};
+  hud.format = 24;
+  sl::UiTag ui;
+  ui.resource = reinterpret_cast<void*>(0x9300);
+  ui.size = {1920, 1080};
+  ui.format = 10;
+
+  const auto dlssg_count = []() {
+    return std::ranges::count_if(g_seen, [](const std::string& s) { return s.starts_with("dlssg "); });
+  };
+
+  // Frame 1: steady state with both HUD-less and UI tagged.
+  sl::before_present(1, {1920, 1080}, 24, hud, ui);
+  CK(dlssg_count() == 1);
+  CK(g_last_options.enable_user_interface_recomposition == abi::kTrue);
+  CK(g_last_options.ui_buffer_format == 10);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor,
+                                           abi::kBufferUiColorAndAlpha}));
+
+  // Frame 2: UI gap untags kBufferUiColorAndAlpha and disables ui_recomp / ui_buffer_format so
+  // Streamline does not keep UI recomposition enabled when kBufferUiColorAndAlpha is nullptr.
+  sl::before_present(2, {1920, 1080}, 24, hud, {});
+  CK(dlssg_count() == 2);
+  CK(g_last_options.enable_user_interface_recomposition == abi::kFalse);
+  CK(g_last_options.ui_buffer_format == 0);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor,
+                                           abi::kBufferUiColorAndAlpha}));
+  CK(g_last_tag_resources == (std::vector<void*>{reinterpret_cast<void*>(0x9000), reinterpret_cast<void*>(0x9100),
+                                                 reinterpret_cast<void*>(0x9200), nullptr}));
+
+  // Frame 3: transient HUD-less gap untags kBufferHudlessColor without re-invoking slDLSSGSetOptions.
+  sl::before_present(3, {1920, 1080}, 24, {}, {});
+  CK(dlssg_count() == 2);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor}));
+  CK(g_last_tag_resources ==
+     (std::vector<void*>{reinterpret_cast<void*>(0x9000), reinterpret_cast<void*>(0x9100), nullptr}));
+
+  // Frame 4: both return and re-enable UI recomposition cleanly.
+  sl::before_present(4, {1920, 1080}, 24, hud, ui);
+  CK(dlssg_count() == 3);
+  CK(g_last_options.enable_user_interface_recomposition == abi::kTrue);
+  CK(g_last_options.ui_buffer_format == 10);
+  CK(g_last_tag_kinds == (std::vector<u32>{abi::kBufferDepth, abi::kBufferMotionVectors, abi::kBufferHudlessColor,
+                                           abi::kBufferUiColorAndAlpha}));
+  CK(g_last_tag_resources == (std::vector<void*>{reinterpret_cast<void*>(0x9000), reinterpret_cast<void*>(0x9100),
+                                                 reinterpret_cast<void*>(0x9200), reinterpret_cast<void*>(0x9300)}));
+
   sl::detail::reset_for_tests();
   sl::set_slfg_calls(before);
 }

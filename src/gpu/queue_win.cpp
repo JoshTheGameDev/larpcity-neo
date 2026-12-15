@@ -59,6 +59,7 @@ struct Held {
   Taken taken{};
   std::array<u64, 2> behind{};
   PixOp pix{};
+  std::shared_ptr<void> dlssfg_held{};
 };
 
 std::atomic<u64> g_next_pix_owner{1};
@@ -341,11 +342,16 @@ void submit_cut(This self, std::span<const This> lists) {
     // the path without cuts (execute).
     if (h.list_tables_done != nullptr) h.list_tables_done(lists.first(first));
   }
-  // An upscaler dispatch among them is the one the next present's frame
-  // generation goes by, whether its list runs now or is held at a wait: the
-  // present runs what the queues still hold before it shows anything.
-  if (h.dlssfg_submitted != nullptr) h.dlssfg_submitted(lists);
+  // Immediately executed lists promote their upscaler inputs now; held parts
+  // detach theirs so a list reset cannot discard them and commit on execution.
+  if (first > 0 && h.dlssfg_submitted != nullptr) h.dlssfg_submitted(lists.first(first));
   if (first < lists.size()) {
+    std::shared_ptr<void> held_inputs;
+    if (h.dlssfg_hold_submitted != nullptr && h.dlssfg_commit_held != nullptr) {
+      held_inputs = h.dlssfg_hold_submitted(lists.subspan(first));
+    } else if (h.dlssfg_submitted != nullptr) {
+      h.dlssfg_submitted(lists.subspan(first));
+    }
     std::vector<Part> parts = h.list_detach_parts != nullptr ? h.list_detach_parts(lists.subspan(first)) : std::vector<Part>();
     usize waits_in = 0;
     for (const Part& p : parts) waits_in += p.waits.size();
@@ -355,10 +361,19 @@ void submit_cut(This self, std::span<const This> lists) {
                   log_arg("parts", parts.size()), log_arg("waits", waits_in));
     {
       std::lock_guard held(that.mu);
+      usize last_run = ~usize{0};
       for (Part& part : parts) {
         for (const ValueWait& stood_at : part.waits)
           that.held.push_back(Held{.what = Held::What::Value, .wait = stood_at});
         that.held.push_back(Held{.what = Held::What::Run, .taken = std::move(part.taken)});
+        last_run = that.held.size() - 1;
+      }
+      if (held_inputs != nullptr) {
+        if (last_run != ~usize{0}) {
+          that.held[last_run].dlssfg_held = std::move(held_inputs);
+        } else if (h.dlssfg_commit_held != nullptr) {
+          h.dlssfg_commit_held(std::move(held_inputs));
+        }
       }
     }
     waits(self);
@@ -661,9 +676,7 @@ Hresult present(This, u32 planes, const Plane* plane_parameters, const u8*) {
         HostTexture copy = h.resource_host_copy != nullptr ? h.resource_host_copy(*plane.resources) : HostTexture();
         if (copy != nullptr) over.push_back(std::move(copy));
       }
-      const u64 reflex = h.reflex_present_begin != nullptr ? h.reflex_present_begin() : u64{0};
       if (h.host_present != nullptr) h.host_present(texture, over, frame);
-      if (h.reflex_present_end != nullptr) h.reflex_present_end(reflex);
     }
   }
   if (const auto hook = g_on_present.load(std::memory_order_acquire)) hook();
@@ -899,6 +912,9 @@ void drain_held(bool all) {
               }
               // They have run: their host lists are used again.
               if (ran && h.list_recycle != nullptr) h.list_recycle(std::move(item.taken));
+            }
+            if (item.dlssfg_held != nullptr && h.dlssfg_commit_held != nullptr) {
+              h.dlssfg_commit_held(std::move(item.dlssfg_held));
             }
             if (all)
               LARP_LOG_ONCE(Warn, "gpu",

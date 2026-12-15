@@ -17,6 +17,7 @@
 #include "larp/gpu/cardzones.h"
 #include "larp/gpu/host.h"
 #include "larp/gpu/host_present.h"
+#include "larp/gpu/host_removal.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/host_show.h"
@@ -121,9 +122,18 @@ void real_copy_resource(ID3D12GraphicsCommandList* list, ID3D12Resource* to, ID3
 }
 
 bool real_planes_record(const Host& host, ID3D12GraphicsCommandList* list, ID3D12Resource* back,
-                        std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend) {
+                        std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend,
+                        bool ui_capture) {
   return planes::record(host.device, list, back, size, static_cast<u32>(format), plane, static_cast<u32>(viewed),
-                        blend);
+                        blend, ui_capture);
+}
+
+void real_clear_rtv(const Host& host, ID3D12GraphicsCommandList* list, ID3D12Resource* target) {
+  if (list == nullptr || target == nullptr) return;
+  const D3D12_CPU_DESCRIPTOR_HANDLE handle{rtv(host, 0, target, nullptr)};
+  if (handle.ptr == 0) return;
+  const FLOAT clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  list->ClearRenderTargetView(handle, clear, 0, nullptr);
 }
 
 bool real_overlay_shown() { return overlay::shown(); }
@@ -178,6 +188,10 @@ ID3D12Resource* real_hudless_create(const Host& host, u32 width, u32 height, i32
 ID3D12Resource* real_hudless_presented(ID3D12Resource* shown) { return hudless::presented(shown); }
 
 u64 real_reflex_presenting() { return reflex::presenting(); }
+u64 real_reflex_claim_frame() { return reflex::claim_present_frame(); }
+void real_reflex_submit_end(u64 frame) { reflex::mark_submit_end(frame); }
+void real_reflex_present_start(u64 frame) { reflex::mark_present_start(frame); }
+void real_reflex_present_end(u64 frame) { reflex::present_end(frame); }
 
 i64 real_now_ns() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -217,12 +231,17 @@ ShowCalls detail::real_show_calls() {
   c.barrier = &real_barrier;
   c.copy_resource = &real_copy_resource;
   c.planes_record = &real_planes_record;
+  c.clear_rtv = &real_clear_rtv;
   c.overlay_shown = &real_overlay_shown;
   c.overlay_record = &real_overlay_record;
   c.retire = &real_retire;
   c.hudless_create = &real_hudless_create;
   c.hudless_presented = &real_hudless_presented;
   c.reflex_presenting = &real_reflex_presenting;
+  c.reflex_claim_frame = &real_reflex_claim_frame;
+  c.reflex_submit_end = &real_reflex_submit_end;
+  c.reflex_present_start = &real_reflex_present_start;
+  c.reflex_present_end = &real_reflex_present_end;
   c.now_ns = &real_now_ns;
   c.present_ahead = &real_present_ahead;
   c.meter_frame = &real_meter_frame;

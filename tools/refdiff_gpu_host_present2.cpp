@@ -414,7 +414,8 @@ ho::ShowCalls show_stand_ins() {
     say(std::format("slfg::live -> {}", g.live));
     return g.live;
   };
-  c.slfg_before_present = [](u64 frame, std::array<u32, 2> size, u32, larp::gpu::slfg::HudlessTag) {
+  c.slfg_before_present = [](u64 frame, std::array<u32, 2> size, u32, larp::gpu::slfg::HudlessTag,
+                             larp::gpu::slfg::UiTag) {
     say(std::format("slfg::before_present {} {}x{}", frame, size[0], size[1]));
   };
   c.slfg_after_present = [] { say("slfg::after_present"); };
@@ -498,7 +499,7 @@ ho::ShowCalls show_stand_ins() {
     say(std::format("CopyResource l{} r{} r{}", id_of(list), rid(to), rid(from)));
   };
   c.planes_record = [](const ho::Host&, ID3D12GraphicsCommandList* list, ID3D12Resource* back,
-                       std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend) {
+                       std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend, bool) {
     say(std::format("planes::record l{} r{} {}x{} f{} r{} f{} {}", id_of(list), rid(back), size[0], size[1], format,
                     rid(plane), viewed, blend));
     return true;

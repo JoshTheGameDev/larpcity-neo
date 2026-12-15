@@ -178,6 +178,7 @@ SubmitCalls real_submit_calls() noexcept {
   r.layers_unread = [] { cardzones::layers_unread(); };
   r.skipped = [] { allocators::skipped(); };
   r.hudless_submitted = [](u64 id) { hudless::submitted(id); };
+  r.hudless_discarded = [](u64 id) { hudless::discarded(id); };
   r.pix_capturing = [] { return pix::capturing(); };
   r.opt_skip_untouched_lists = [] { return perf_flags::opt_skip_untouched_lists(); };
   r.opt_copy_batch = [] { return perf_flags::opt_copy_batch(); };

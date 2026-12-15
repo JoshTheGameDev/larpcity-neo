@@ -116,6 +116,7 @@ SubmitCalls filled(const SubmitCalls& calls) {
   fill(r.layers_unread, real.layers_unread);
   fill(r.skipped, real.skipped);
   fill(r.hudless_submitted, real.hudless_submitted);
+  fill(r.hudless_discarded, real.hudless_discarded);
   fill(r.pix_capturing, real.pix_capturing);
   fill(r.opt_skip_untouched_lists, real.opt_skip_untouched_lists);
   fill(r.opt_copy_batch, real.opt_copy_batch);
@@ -424,7 +425,7 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       // Only empty title lists are skipped (never the layer's own lists, present(), rt, capture or passrec, which
       // record onto the host list without touching its Deferred). It stays in `runs` for its allocator's reset.
       k.discard(list);
-      k.hudless_submitted(k.take_hudless(list));
+      k.hudless_discarded(k.take_hudless(list));
     } else {
       // Its title barriers run, in this order: the layouts they leave are the textures' from here.
       k.layouts_submitted(list);

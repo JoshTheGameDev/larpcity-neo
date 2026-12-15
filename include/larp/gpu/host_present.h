@@ -184,6 +184,11 @@ struct Presenter {
   u32 hudless_width = 0;
   u32 hudless_height = 0;
   i32 hudless_format = 0;
+  std::array<std::shared_ptr<HudlessSlot>, kHudlessRingSize> ui_ring{};
+  usize ui_next = 0;
+  u32 ui_width = 0;
+  u32 ui_height = 0;
+  i32 ui_format = 0;
   void* hwnd = nullptr;
   Meter meter;
 

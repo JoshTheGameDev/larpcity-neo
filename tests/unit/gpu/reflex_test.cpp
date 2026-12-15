@@ -122,3 +122,23 @@ TEST(gpu_reflex_posted_frames_past_four_were_not_run) {
   CHECK(!rd::sleeps_line({}));
   rd::reset(std::nullopt);
 }
+
+TEST(gpu_reflex_split_present_markers_order_submit_end_before_present_start) {
+  start();
+  rx::set(rx::Mode::On);
+  rx::tick_begin();
+  rx::frame_built();
+  rx::tick_end();
+  rx::frame_posted(0);
+  rx::submit_begin();
+  g_marks.clear();
+  const u64 frame = rx::claim_present_frame();
+  CHECK(frame == 1);
+  CHECK(rx::presenting() == 1);
+  CHECK(g_marks.empty());
+  rx::mark_submit_end(frame);
+  rx::mark_present_start(frame);
+  rx::present_end(frame);
+  CHECK(g_marks == (Marks{{1, 3}, {1, 4}, {1, 5}}));
+  rd::reset(std::nullopt);
+}

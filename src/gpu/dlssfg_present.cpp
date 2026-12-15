@@ -193,7 +193,10 @@ bool present(void* swap_chain, const resource::HostTexture& shown, std::span<con
   {
     detail::InputState& in = detail::inputs_state();
     std::lock_guard held(in.submitted_lock);
-    submitted = std::exchange(in.submitted, std::nullopt);
+    if (!in.submitted.empty()) {
+      submitted = std::move(in.submitted.front());
+      in.submitted.pop_front();
+    }
   }
   // Why this frame is presented as it is, if it is.
   const auto aside = [](Presenting& q, std::atomic<u64>& counter) {

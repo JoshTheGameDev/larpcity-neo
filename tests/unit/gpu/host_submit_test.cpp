@@ -156,7 +156,8 @@ void stand_tables() {
   k.take_open_uses = [](const HostList&) { return std::vector<gp::bufobj::ObjectRef>(); };
   k.pipelines = [](const HostList&) { return std::set<std::string, std::less<>>(); };
   k.unwatched = [](const sh::Shadow&) { return false; };
-  k.preparing = k.relay_fetched = k.heapfeed_send = k.hudless_submitted = k.sent_at_submission = [](u64) {};
+  k.preparing = k.relay_fetched = k.heapfeed_send = k.hudless_submitted = k.hudless_discarded =
+      k.sent_at_submission = [](u64) {};
   k.take_snapshots = k.ask_once_end = k.make_waiting = k.slotfree_send = k.sparse_send = k.layers_unread = k.skipped =
       [] {};
   k.object_written = [](const gp::bufobj::ObjectRef&) { return gp::bufobj::Closed::BeforeUse; };

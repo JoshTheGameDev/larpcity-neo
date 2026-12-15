@@ -111,7 +111,7 @@ void submit(std::optional<fg::Camera> camera) {
   in.camera = camera;
   fg::detail::InputState& s = fg::detail::inputs_state();
   std::lock_guard held(s.submitted_lock);
-  s.submitted = std::move(in);
+  s.submitted.push_back(std::move(in));
 }
 
 }  // namespace
@@ -216,7 +216,7 @@ TEST(dlssfg_streamline_for_streamline_keeps_the_earlier_camera_between_frames) {
   {
     fg::detail::InputState& s = fg::detail::inputs_state();
     std::lock_guard held(s.submitted_lock);
-    CK(!s.submitted.has_value());
+    CK(s.submitted.empty());
   }
   {
     fg::detail::StreamlineState& sl = fg::detail::streamline_state();
@@ -247,7 +247,7 @@ TEST(dlssfg_streamline_an_infinite_far_plane_keeps_the_dispatch_projection) {
   {
     auto& s = fg::detail::inputs_state();
     std::lock_guard held(s.submitted_lock);
-    s.submitted->planes[0] = std::numeric_limits<f32>::infinity();
+    s.submitted.back().planes[0] = std::numeric_limits<f32>::infinity();
   }
   const auto frame = fg::for_streamline(true);
   REQUIRE(frame.has_value());
@@ -267,14 +267,14 @@ TEST(dlssfg_streamline_a_frame_that_does_not_fit_or_has_no_projection_is_not_giv
   {
     fg::detail::InputState& s = fg::detail::inputs_state();
     std::lock_guard held(s.submitted_lock);
-    s.submitted->render = {1281, 720};
+    s.submitted.back().render = {1281, 720};
   }
   CK(!fg::for_streamline(true));
   submit(std::nullopt);
   {
     fg::detail::InputState& s = fg::detail::inputs_state();
     std::lock_guard held(s.submitted_lock);
-    s.submitted->planes = {0.0f, kFar};
+    s.submitted.back().planes = {0.0f, kFar};
   }
   CK(!fg::for_streamline(true));
   CK(st.no_camera.load() == 1 && st.title_frames.load() == 0);
@@ -325,7 +325,7 @@ TEST(dlssfg_streamline_normalizes_typeless_and_depth_formats) {
     {
       fg::detail::InputState& s = fg::detail::inputs_state();
       std::lock_guard held(s.submitted_lock);
-      s.submitted = std::move(in);
+      s.submitted.push_back(std::move(in));
     }
     const std::optional<fg::ForStreamline> frame = fg::for_streamline(true);
     REQUIRE(frame.has_value());
@@ -350,11 +350,23 @@ TEST(dlssfg_streamline_normalizes_typeless_and_depth_formats) {
     {
       fg::detail::InputState& s = fg::detail::inputs_state();
       std::lock_guard held(s.submitted_lock);
-      s.submitted = std::move(in);
+      s.submitted.push_back(std::move(in));
     }
     const std::optional<fg::ForStreamline> frame = fg::for_streamline(true);
     REQUIRE(frame.has_value());
     CK(frame->depth_format == 56);
     CK(frame->vectors_format == 34);
   }
+}
+
+TEST(dlssfg_streamline_pops_submitted_inputs_in_fifo_order) {
+  Calls calls;
+  submit(camera_at({1.0f, 0.0f, 0.0f}, 0.0f));
+  submit(camera_at({2.0f, 0.0f, 0.0f}, 0.0f));
+  const auto first = fg::for_streamline(true);
+  const auto second = fg::for_streamline(true);
+  REQUIRE(first.has_value() && second.has_value());
+  CK(first->camera && first->camera->view.axes()[3][0] == 1.0f);
+  CK(second->camera && second->camera->view.axes()[3][0] == 2.0f);
+  CK(!fg::for_streamline(true));
 }

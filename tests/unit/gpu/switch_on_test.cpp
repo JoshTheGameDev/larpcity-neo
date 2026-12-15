@@ -199,8 +199,6 @@ namespace {
 #define SWITCH_ON_MODULES(X)                                        \
   X(lg::frame::frame_hooks().reflex_submit_begin)                   \
   X(lg::frame::frame_hooks().slept)                                 \
-  X(lg::queue::queue_hooks().reflex_present_begin)                  \
-  X(lg::queue::queue_hooks().reflex_present_end)                    \
   X(lg::pipeline::pipeline_hooks().rt_is_positions_slot)            \
   X(lg::pipeline::pipeline_hooks().overlay_show_at_top)             \
   X(lg::pipeline::pipeline_hooks().overlay_hide_top)                \

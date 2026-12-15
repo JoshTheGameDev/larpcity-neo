@@ -75,6 +75,11 @@ TEST(gpu_planes_draw_parameters) {
   // A blended plane takes no exposure; over HDR10 it is flag 2.
   d = pd::drawn({1920, 1080}, true, true, 1.0f, 150.0f, std::nullopt, false, 0, 0);
   CHECK(d.constants == (std::array<u32, 3>{one, white, 2}));
+  // UI capture adds bit 4 for Streamline UI color+alpha coverage preservation.
+  d = pd::drawn({1920, 1080}, true, true, 1.0f, 150.0f, std::nullopt, false, 0, 0, std::nullopt, true);
+  CHECK(d.constants == (std::array<u32, 3>{one, white, 6}));
+  d = pd::drawn({1920, 1080}, true, false, 1.0f, 150.0f, std::nullopt, false, 0, 0, std::nullopt, true);
+  CHECK(d.constants == (std::array<u32, 3>{one, white, 4}));
   // Bars: the base plane clears the target first, a blended one does not.
   const auto window = pd::aspect_viewport_for({3840, 2160}, {1920, 1200});
   CHECK(pd::drawn({3840, 2160}, false, false, 0.0f, 150.0f, window, false, 0, 0).clear);
@@ -134,6 +139,12 @@ TEST(gpu_planes_source_and_templates) {
   CHECK(source.ends_with("    return col;\n}\n"));
   CHECK(source.find("Corner corner(uint i : SV_VertexID)") != std::string_view::npos);
   CHECK(source.find("float4 texel(Corner c) : SV_Target") != std::string_view::npos);
+  CHECK(source.find("col.rgb / a") != std::string_view::npos);
+  CHECK(source.find("max_rgb") != std::string_view::npos);
+  CHECK(source.find("linear_to_pq(lin2020 * paper_white_nits)") != std::string_view::npos);
+  CHECK(source.find("(a > 1e-4) ? (pq * a) : pq") != std::string_view::npos);
+  CHECK(source.find("(flags & 4u)") != std::string_view::npos);
+  CHECK(source.find("saturate(max_rgb)") != std::string_view::npos);
   const std::string_view args[] = {"a", "bc"};
   CHECK(gpu::present::format_template("{0}-{1}-{0}", args) == "a-bc-a");
   CHECK(gpu::present::format_template("{2} {} {x} {1", args) == "{2} {} {x} {1");

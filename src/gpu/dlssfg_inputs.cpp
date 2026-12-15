@@ -104,6 +104,17 @@ std::shared_ptr<InputCopies> input_copies(ID3D12Resource* depth, ID3D12Resource*
   return picked;
 }
 
+void push_submitted(detail::InputState& s, Inputs&& inputs) {
+  std::lock_guard held_submitted(s.submitted_lock);
+  while (s.submitted.size() >= kSubmittedCap) {
+    // Propagate reset from an evicted unconsumed entry to the next oldest entry.
+    const bool dropped_reset = s.submitted.front().reset;
+    s.submitted.pop_front();
+    if (dropped_reset && !s.submitted.empty()) s.submitted.front().reset = true;
+  }
+  s.submitted.push_back(std::move(inputs));
+}
+
 }  // namespace
 
 bool Inputs::valid_sampling_inputs() const noexcept {
@@ -135,10 +146,10 @@ void reset_inputs_for_tests() {
   }
   s.pending_any.store(false, kRelaxed);
   {
-    std::optional<Inputs> taken;
+    std::deque<Inputs> taken;
     {
       std::lock_guard held(s.submitted_lock);
-      taken = std::exchange(s.submitted, std::nullopt);
+      taken.swap(s.submitted);
     }
   }
   {
@@ -192,6 +203,21 @@ void dispatched(const list::HostList* list, object::This title_list, const Dispa
     calls().uses(list, d.vectors, kCopySource);
   }
   if (calls().cardzones_own) calls().cardzones_own(list, kCardInputs);
+  std::vector<barriers::Texture> before_copy;
+  std::vector<barriers::Texture> after_copy;
+  if (calls().layout_now && calls().list_record_textures) {
+    const auto check_layout = [&](object::This res_obj, ID3D12Resource* res) {
+      if (const std::optional<u32> layout = calls().layout_now(list, res_obj);
+          layout && !barriers::detail::holds(*layout, barriers::kAccessCopySource)) {
+        const auto [to, from] = barriers::around(res, barriers::kWhole, *layout, barriers::kAccessCopySource);
+        before_copy.push_back(to);
+        after_copy.push_back(from);
+      }
+    };
+    check_layout(d.depth, depth);
+    check_layout(d.vectors, vectors);
+  }
+  if (!before_copy.empty()) calls().list_record_textures(list, before_copy);
   // The title's two textures in the layouts it hands them to its upscaler in, which shaders read and so a copy may
   // (barriers); our two, which every list leaves in their state of rest.
   if (calls().transitions) calls().transitions(list, copies->depth, copies->vectors, kInputRest, kCopyDest);
@@ -200,6 +226,7 @@ void dispatched(const list::HostList* list, object::This title_list, const Dispa
     calls().copy_resource(list, copies->vectors, vectors);
   }
   if (calls().transitions) calls().transitions(list, copies->depth, copies->vectors, kCopyDest, kInputRest);
+  if (!after_copy.empty()) calls().list_record_textures(list, after_copy);
   if (calls().hold) calls().hold(list, std::shared_ptr<void>(copies));
   detail::InputState& s = detail::inputs_state();
   s.copied.fetch_add(1, kRelaxed);
@@ -249,13 +276,36 @@ void submitted(std::span<const object::This> lists) {
   std::lock_guard held(s.pending_lock);
   for (object::This list : lists) {
     if (std::optional<Inputs> inputs = take_pending(s.pending, reinterpret_cast<usize>(list))) {
-      std::lock_guard held_submitted(s.submitted_lock);
-      // A dispatch no present took: its reset still counts.
-      inputs->reset = inputs->reset || (s.submitted && s.submitted->reset);
-      s.submitted = std::move(*inputs);
+      push_submitted(s, std::move(*inputs));
     }
   }
   s.pending_any.store(!s.pending.empty(), kRelaxed);
+}
+
+std::shared_ptr<void> hold_submitted(std::span<const object::This> lists) {
+  detail::InputState& s = detail::inputs_state();
+  if (!s.pending_any.load(kRelaxed)) return nullptr;
+  std::vector<Inputs> detached;
+  {
+    std::lock_guard held(s.pending_lock);
+    for (object::This list : lists) {
+      if (std::optional<Inputs> inputs = take_pending(s.pending, reinterpret_cast<usize>(list))) {
+        detached.push_back(std::move(*inputs));
+      }
+    }
+    s.pending_any.store(!s.pending.empty(), kRelaxed);
+  }
+  if (detached.empty()) return nullptr;
+  return std::make_shared<std::vector<Inputs>>(std::move(detached));
+}
+
+void commit_held(std::shared_ptr<void> held) {
+  if (!held) return;
+  auto* detached = static_cast<std::vector<Inputs>*>(held.get());
+  detail::InputState& s = detail::inputs_state();
+  for (Inputs& inputs : *detached) {
+    push_submitted(s, std::move(inputs));
+  }
 }
 
 void install_inputs() noexcept {
@@ -264,6 +314,8 @@ void install_inputs() noexcept {
   list::set_list_hooks(l);
   queue::QueueHooks q = queue::queue_hooks();
   q.dlssfg_submitted = [](std::span<const object::This> lists) { submitted(lists); };
+  q.dlssfg_hold_submitted = [](std::span<const object::This> lists) { return hold_submitted(lists); };
+  q.dlssfg_commit_held = [](std::shared_ptr<void> held) { commit_held(std::move(held)); };
   queue::set_queue_hooks(q);
   hudless::HudlessHooks h = hudless::hudless_hooks();
   h.dlssfg_texture = [](const D3D12_RESOURCE_DESC* desc, u32 state) -> ID3D12Resource* {

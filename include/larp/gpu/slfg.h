@@ -69,6 +69,15 @@ struct HudlessTag {
   std::shared_ptr<void> keep;
 };
 
+// UI color+alpha rendered on the present list for Streamline's kBufferUiColorAndAlpha tag
+// (R16G16B16A16_FLOAT or R8G8B8A8_UNORM, never R10G10B10A2).
+struct UiTag {
+  void* resource = nullptr;  // ID3D12Resource* in kInputState (NON_PIXEL_SHADER_RESOURCE)
+  std::array<u32, 2> size{};
+  u32 format = 0;            // DXGI_FORMAT
+  std::shared_ptr<void> keep;
+};
+
 // What dlssfg gives a present for Streamline (dlssfg::for_streamline): its input copies of the frame's depth and
 // motion vectors (ID3D12Resource*, borrowed: `keep` holds them alive), in their state of rest; the render and the
 // motion vectors' sizes; the frame's constants (reset_history: the sizes changed since the last frame tagged).
@@ -188,10 +197,12 @@ void swap_chain_made(bool proxied, const WinError* error);
 // --- part 2 (frame generation f6b): frame generation at the present ---
 // Whether HUD-less tagging is enabled (read once from LARP_FG_HUDLESS; on unless 0/off/false/no).
 [[nodiscard]] bool hudless_enabled();
+// Whether UI color+alpha recomposition is enabled (read once from LARP_SLFG_UI_RECOMP; on unless 0/off/false/no).
+[[nodiscard]] bool ui_recomp_enabled();
 // Before the present of frame `frame` (its Reflex number) of a picture of `size` and `format` (the back buffer's):
 // the frame's constants and tags, and frame generation switched as the layer's setting asks. Only on Streamline's
 // swap chain.
-void before_present(u64 frame, std::array<u32, 2> size, u32 format = 0, HudlessTag hudless = {});
+void before_present(u64 frame, std::array<u32, 2> size, u32 format = 0, HudlessTag hudless = {}, UiTag ui = {});
 // After the present: what DLSS-G says it showed.
 void after_present();
 // Before the swap chain's buffers are made again: frame generation off (asked on again at the next present).

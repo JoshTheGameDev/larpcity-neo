@@ -288,3 +288,28 @@ TEST(gpu_overlay_medium_panel) {
   const auto st = pf::detail::straight(px);
   CHK(st[0] == (std::array<u8, 4>{20, 40, 60, 128}) && st[1] == (std::array<u8, 4>{0, 0, 0, 0}));
 }
+
+TEST(gpu_overlay_all_printable_ascii_glyphs_are_accounted_for) {
+  const od::Glyph box = od::glyph(U'\x7F');
+  int upper = 0, lower = 0, digits = 0, symbols = 0;
+  for (char32_t c = 0x20; c <= 0x7E; ++c) {
+    const od::Glyph g = od::glyph(c);
+    usize lit = 0;
+    for (const auto& row : g)
+      for (const bool px : row)
+        if (px) ++lit;
+    if (c == U' ') {
+      CHK(lit == 0);
+      ++symbols;
+    } else {
+      CHK(lit > 0);
+      CHK(g != box);
+      if (c >= U'A' && c <= U'Z') ++upper;
+      else if (c >= U'a' && c <= U'z') ++lower;
+      else if (c >= U'0' && c <= U'9') ++digits;
+      else ++symbols;
+    }
+  }
+  CHK(upper == 26 && lower == 26 && digits == 10 && symbols == 33);
+  CHK(od::glyph(U'C') != od::glyph(U'c'));
+}

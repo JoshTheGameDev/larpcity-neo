@@ -315,6 +315,7 @@ void install() {
   show.slfg_resizing = &resizing;
   show.slfg_live = [] { return live(); };
   show.slfg_hudless_enabled = &hudless_enabled;
+  show.slfg_ui_recomp_enabled = &ui_recomp_enabled;
   show.slfg_before_present = &before_present;
   show.slfg_after_present = &after_present;
   host::set_show_calls(show);

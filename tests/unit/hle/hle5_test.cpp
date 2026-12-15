@@ -60,6 +60,8 @@ TEST(settings_file_default_text_round_trip) {
   const std::string text = sfile::default_text();
   REQUIRE(text.size() > kHeader.size());
   CHECK(std::string_view(text).substr(0, kHeader.size()) == kHeader);
+  CHECK(text.find("\n; Ray tracing quality, denoiser bypasses, and per-area live toggles.\n[ray_tracing]\n") !=
+        std::string::npos);
   CHECK(text.find("\n; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n"
                   "; low, medium, high, ultra.\n[untested]\n") != std::string::npos);
   CHECK(text.find('\r') == std::string::npos);
@@ -71,7 +73,7 @@ TEST(settings_file_default_text_round_trip) {
   CHECK(file.strays().empty());
 
   std::vector<std::string_view> keys;
-  for (const gs::Page page : {gs::Page::Picture, gs::Page::Untested}) {
+  for (const gs::Page page : {gs::Page::Picture, gs::Page::RayTracing, gs::Page::Untested}) {
     for (const gs::Setting& s : gs::SETTINGS) {
       if (s.page != page) continue;
       keys.push_back(s.key);

@@ -63,6 +63,17 @@ struct Layer {
   // Experimental radar placement and scale. The GPU applies them only on native ultrawide output.
   void (*hud_ask_placement)(double placement) = nullptr;
   void (*hud_ask_scale)(double scale) = nullptr;
+  // Live Ray Tracing and Ray Reconstruction controls (C++ GPU layer).
+  void (*rr_ask)(bool has, bool on) = nullptr;
+  void (*rr_ask_shadow_bypass)(bool has, bool on) = nullptr;
+  void (*rr_ask_holefill_bypass)(bool has, bool on) = nullptr;
+  void (*rt_area_set)(u8 area, bool enabled) = nullptr;
+  void (*rt_ultra_set_mode)(u8 mode) = nullptr;
+  void (*rt_ultra_set_sr_res)(u8 mode) = nullptr;
+  void (*rt_ultra_set_probes)(u8 probes) = nullptr;
+  void (*rt_ultra_set_dist_scale)(f32 scale) = nullptr;
+  void (*rt_ultra_set_rtgi_batch)(u32 batch) = nullptr;
+  void (*dof_set_skip)(bool skip) = nullptr;
   // The active C++ renderer accepts the extended generator and upscaler
   // choices. It also reads LARP_CVV directly at device startup.
   bool cpp_gpu = false;

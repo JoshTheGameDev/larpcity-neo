@@ -116,6 +116,7 @@ std::optional<i64> parse_i64(std::string_view s) noexcept {
 std::string_view section(Page page) noexcept {
   switch (page) {
     case Page::Picture: return "picture";
+    case Page::RayTracing: return "ray_tracing";
     case Page::Untested: return "untested";
   }
   return "untested";
@@ -296,11 +297,14 @@ std::string default_text() {
       "; each change here at once, keeping these comments. An environment variable that sets the same thing\n"
       "; (each option's comment names it) wins over this file. Unknown keys and values not listed are\n"
       "; reported in the log and ignored.\n";
-  for (const Page page : {Page::Picture, Page::Untested}) {
+  for (const Page page : {Page::Picture, Page::RayTracing, Page::Untested}) {
     out.push_back('\n');
     switch (page) {
       case Page::Picture:
         out += "; Settings whose effect was read in the title's code.\n";
+        break;
+      case Page::RayTracing:
+        out += "; Ray tracing quality, denoiser bypasses, and per-area live toggles.\n";
         break;
       case Page::Untested:
         out +=

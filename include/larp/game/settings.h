@@ -84,6 +84,30 @@ struct Target {
     /// Display language of the layer's menu, overlay and advisor: an index
     /// into the language tags, or none for auto.
     Language,
+    /// DLSS Ray Reconstruction: 0 off, 1 on.
+    DlssRr,
+    /// Bypass title spatial shadow mask denoiser when RR is active: 0 off, 1 on.
+    RrShadowBypass,
+    /// Bypass title RT reflection hole-fill pass when RR is active: 0 off, 1 on.
+    RrHolefillBypass,
+    /// RT Ultra reflection denoiser / Q3 direct mode: 0 off, 1 crisp, 2 raw.
+    RtUltraMode,
+    /// SR reflection ray-trace resolution: 0 auto, 1 half, 2 full.
+    RtSrResolution,
+    /// RT Ultra RTGI probe spacing: 0 (32px), 1 (16px), 2 (8px).
+    RtUltraProbes,
+    /// RT Ultra reflection trace distance scale: 0.5 to 2.0.
+    RtUltraDistScale,
+    /// RT Ultra RTGI update batch count: 2 to 16.
+    RtUltraRtgiBatch,
+    /// Live GPU pass gate for RTGI ray tracing: 0 off, 1 on.
+    RtGiTrace,
+    /// Live GPU pass gate for RT reflections ray tracing: 0 off, 1 on.
+    RtReflectionsTrace,
+    /// Live GPU pass gate for RT shadows ray tracing: 0 off, 1 on.
+    RtShadowsTrace,
+    /// Optional Depth of Field pass skip: 0 off (skip), 1 on.
+    DepthOfField,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// `size`'s.
@@ -129,6 +153,18 @@ struct Target {
   static constexpr Target nvapi_cvv() noexcept { return unit(Tag::NvapiCvv); }
   static constexpr Target first_person() noexcept { return unit(Tag::FirstPerson); }
   static constexpr Target language() noexcept { return unit(Tag::Language); }
+  static constexpr Target dlss_rr() noexcept { return unit(Tag::DlssRr); }
+  static constexpr Target rr_shadow_bypass() noexcept { return unit(Tag::RrShadowBypass); }
+  static constexpr Target rr_holefill_bypass() noexcept { return unit(Tag::RrHolefillBypass); }
+  static constexpr Target rt_ultra_mode() noexcept { return unit(Tag::RtUltraMode); }
+  static constexpr Target rt_sr_resolution() noexcept { return unit(Tag::RtSrResolution); }
+  static constexpr Target rt_ultra_probes() noexcept { return unit(Tag::RtUltraProbes); }
+  static constexpr Target rt_ultra_dist_scale() noexcept { return unit(Tag::RtUltraDistScale); }
+  static constexpr Target rt_ultra_rtgi_batch() noexcept { return unit(Tag::RtUltraRtgiBatch); }
+  static constexpr Target rt_gi_trace() noexcept { return unit(Tag::RtGiTrace); }
+  static constexpr Target rt_reflections_trace() noexcept { return unit(Tag::RtReflectionsTrace); }
+  static constexpr Target rt_shadows_trace() noexcept { return unit(Tag::RtShadowsTrace); }
+  static constexpr Target depth_of_field() noexcept { return unit(Tag::DepthOfField); }
 
   /// The text of what the layer does with one of its own options left at
   /// default; nullopt for a field of the title's, whose default is the
@@ -151,6 +187,18 @@ struct Target {
       case Tag::NvapiCvv: return std::string_view("off");
       case Tag::Language: return std::string_view("auto");
       case Tag::FirstPerson: return std::string_view("off");
+      case Tag::DlssRr: return std::string_view("off");
+      case Tag::RrShadowBypass: return std::string_view("on");
+      case Tag::RrHolefillBypass: return std::string_view("off");
+      case Tag::RtUltraMode: return std::string_view("off");
+      case Tag::RtSrResolution: return std::string_view("auto");
+      case Tag::RtUltraProbes: return std::string_view("32px");
+      case Tag::RtUltraDistScale: return std::string_view("1.5");
+      case Tag::RtUltraRtgiBatch: return std::string_view("12");
+      case Tag::RtGiTrace: return std::string_view("on");
+      case Tag::RtReflectionsTrace: return std::string_view("on");
+      case Tag::RtShadowsTrace: return std::string_view("on");
+      case Tag::DepthOfField: return std::string_view("on");
     }
     return std::nullopt;
   }
@@ -227,6 +275,8 @@ enum class Page : u8 {
   /// Fields whose effect was read in the title's code, and the layer's own
   /// option.
   Picture,
+  /// Ray tracing quality, denoiser bypasses, and per-area live toggles.
+  RayTracing,
   /// Fields the title reads whose effect on this host is not known.
   Untested,
 };
@@ -234,6 +284,7 @@ enum class Page : u8 {
 constexpr std::string_view debug_name(Page v) noexcept {
   switch (v) {
     case Page::Picture: return "Picture";
+    case Page::RayTracing: return "RayTracing";
     case Page::Untested: return "Untested";
   }
   return "Page";

@@ -73,9 +73,10 @@ void hide_panel() {
   g_shown.reset();
 }
 
-// Whether a row of a page is one of the three and no option.
+// Whether a row of a page is one of the special action rows and no option.
 constexpr usize SHADOW_OFF_ROW = IMPORT_ROW - 1;
-constexpr bool special(usize o) noexcept { return o >= SHADOW_OFF_ROW; }
+constexpr usize RT_SHADOWS_ONLY_ROW = SHADOW_OFF_ROW - 1;
+constexpr bool special(usize o) noexcept { return o >= RT_SHADOWS_ONLY_ROW; }
 
 // Where `pick` stands in an option's picks: the default first.
 constexpr usize index_of(Pick pick) noexcept { return pick ? *pick + 1 : 0; }
@@ -210,15 +211,18 @@ std::string_view setting_about(const Setting& def) {
   return texts::lookup(std::format("setting.{}.about", def.key)).value_or(def.about);
 }
 
-// The options of a settings page (TAB_PICTURE or TAB_UNTESTED), by index.
+// The options of a settings page (TAB_PICTURE, TAB_RAY_TRACING, or TAB_UNTESTED), by index.
 std::vector<usize> on_page(const State& s, usize page) {
   std::vector<usize> list;
-  if (page != TAB_PICTURE && page != TAB_UNTESTED) return list;
-  const Page target = page == TAB_PICTURE ? Page::Picture : Page::Untested;
+  if (page != TAB_PICTURE && page != TAB_RAY_TRACING && page != TAB_UNTESTED) return list;
+  const Page target = page == TAB_PICTURE        ? Page::Picture
+                      : page == TAB_RAY_TRACING ? Page::RayTracing
+                                                : Page::Untested;
   for (usize i = 0; i < s.opts.size(); ++i)
     if (s.opts[i].def->page == target) list.push_back(i);
   // The first page ends with the menu's style and the export and import of
   // the settings.
+  if (page == TAB_RAY_TRACING) list.insert(list.begin(), RT_SHADOWS_ONLY_ROW);
   if (page == TAB_UNTESTED) list.insert(list.begin(), SHADOW_OFF_ROW);
   if (page == TAB_PICTURE) list.insert(list.end(), {STYLE_ROW, EXPORT_ROW, IMPORT_ROW});
   return list;
@@ -310,6 +314,7 @@ Row title_row(usize page) {
   std::vector<Span> title{span(1, texts::text("menu.title"), Tone::Heading)};
   const std::string_view page_names[PAGE_COUNT] = {
       texts::text("menu.page.picture"),
+      "Ray Tracing",
       texts::lookup("menu.page.controls").value_or("Controls"),
       texts::text("menu.page.untested"),
   };
@@ -376,10 +381,13 @@ void show(const State& s) {
   const usize top = s.menu.top[page];
   std::vector<Row> rows;
   rows.push_back(title_row(page));
-  rows.push_back(
-      row(Band::Plain,
-          {span(1, texts::text(page == TAB_PICTURE ? "menu.page_about.picture" : "menu.page_about.untested"), Tone::Dim),
-           span(WHEN_AT + 6, std::format("{}/{}", at + 1, list.size()), Tone::Dim)}));
+  const std::string_view subtitle =
+      page == TAB_PICTURE       ? texts::text("menu.page_about.picture")
+      : page == TAB_RAY_TRACING ? std::string_view("Ray tracing quality, denoiser bypasses, and per-area live toggles.")
+                                : texts::text("menu.page_about.untested");
+  rows.push_back(row(Band::Plain,
+                     {span(1, subtitle, Tone::Dim),
+                      span(WHEN_AT + 6, std::format("{}/{}", at + 1, list.size()), Tone::Dim)}));
   rows.push_back(rule());
   for (usize slot = 0; slot < VISIBLE; ++slot) {
     if (top + slot >= list.size()) {
@@ -388,6 +396,12 @@ void show(const State& s) {
     }
     const usize o = list[top + slot];
     const bool selected = top + slot == at;
+    if (o == RT_SHADOWS_ONLY_ROW) {
+      rows.push_back(row(selected ? Band::Selected : Band::Plain,
+                         {span(LABEL_AT, "Preset: RT Shadows only (RTGI/Refl off)",
+                               selected ? Tone::Heading : Tone::Text)}));
+      continue;
+    }
     if (o == SHADOW_OFF_ROW) {
       rows.push_back(row(selected ? Band::Selected : Band::Plain,
                          {span(LABEL_AT, "Turn off five shadow effects", selected ? Tone::Heading : Tone::Text)}));
@@ -436,6 +450,10 @@ void show(const State& s) {
   std::vector<std::string> about;
   if (selected != nullptr) {
     about = detail::wrap(setting_about(*selected->def), COLUMNS - 2);
+  } else if (cursor_row == RT_SHADOWS_ONLY_ROW) {
+    about = detail::wrap(
+        "Disables RTGI and RT reflection ray tracing live, sets GI to low, and keeps RT sun/local shadows active.",
+        COLUMNS - 2);
   } else if (cursor_row == SHADOW_OFF_ROW) {
     about = detail::wrap("Turn off distant-light RT, moving-object RT, tinted, long and particle shadows.", COLUMNS - 2);
   } else if (cursor_row == STYLE_ROW) {
@@ -573,6 +591,63 @@ void act_on(State& s, u32 act, Instant now) {
   const usize at = std::min(s.menu.cursor[page], list.size() - 1);
   const usize o = list[at];
   s.menu.note.reset();
+  if (o == RT_SHADOWS_ONLY_ROW && (act & CONFIRM)) {
+    constexpr std::pair<std::string_view, std::string_view> kPreset[] = {
+        {"rt_gi_trace", "off"},
+        {"rt_reflections_trace", "off"},
+        {"rt_shadows_trace", "on"},
+        {"global_illumination_quality", "low"},
+        {"rt_directional_shadows", "high"},
+        {"rt_local_shadows", "medium"},
+    };
+    if (s.protect_file) {
+      s.menu.note = "Not saved. The settings file was unreadable at startup.";
+      return;
+    }
+    std::array<std::pair<Opt*, Pick>, std::size(kPreset)> changes{};
+    auto updated = s.file;
+    bool reset_needed = false;
+    bool restart = false;
+    for (usize i = 0; i < changes.size(); ++i) {
+      const auto it = std::ranges::find_if(s.opts, [&](const Opt& opt) { return opt.def->key == kPreset[i].first; });
+      if (it == s.opts.end() || it->env || it->def->page != game::settings::Page::RayTracing) {
+        s.menu.note = "No changes. An RT preset option is unavailable or fixed by env.";
+        return;
+      }
+      const auto to = parse(*it->def, kPreset[i].second);
+      if (!to || !*to || unavailable(*it, *to)) {
+        s.menu.note = "No changes. An RT preset option is unavailable.";
+        return;
+      }
+      updated.set(it->def->key, kPreset[i].second, it->def->page);
+      changes[i] = {&*it, *to};
+      const When w = when_of(*it, s.live);
+      reset_needed |= w.tag == When::Tag::Reset;
+      restart |= w.tag == When::Tag::Start;
+    }
+    std::string why;
+    if (!save(s.path, updated.text(), &why)) {
+      s.menu.note = "Not saved. Check that you can write to the settings folder.";
+      return;
+    }
+    s.file = std::move(updated);
+    bool queued_any = false;
+    for (auto& [opt, to] : changes) {
+      opt->wanted = to;
+      if (!opt->def->target.in_block()) {
+        opt->running = to;
+        ours(opt->def->target, opt->def->choices[*to].value);
+      } else if (when_of(*opt, s.live).tag != When::Tag::Start) {
+        opt->queued = to;
+        queued_any = true;
+      }
+    }
+    if (queued_any && s.live) g_queued.store(true, std::memory_order_release);
+    s.menu.note = restart       ? "RT Shadows only preset saved (restart/reset for engine GI)."
+                  : reset_needed ? "RT Shadows only preset active (engine GI resets)."
+                                 : "RT Shadows only preset active.";
+    return;
+  }
   if (o == SHADOW_OFF_ROW && (act & CONFIRM)) {
     constexpr std::string_view keys[] = {"rt_lod_light_shadows", "rt_dynamic_shadows", "shadow_alpha_tinted_shadows",
                                          "shadow_long_shadows", "shadow_particle_shadows"};
@@ -587,7 +662,8 @@ void act_on(State& s, u32 act, Instant now) {
     bool restart = false;
     for (usize i = 0; i < changes.size(); ++i) {
       const auto it = std::ranges::find_if(s.opts, [&](const Opt& opt) { return opt.def->key == keys[i]; });
-      if (it == s.opts.end() || it->env || it->def->page != game::settings::Page::Untested) {
+      if (it == s.opts.end() || it->env ||
+          (it->def->page != game::settings::Page::Untested && it->def->page != game::settings::Page::RayTracing)) {
         s.menu.note = "No changes. A shadow setting is unavailable.";
         return;
       }

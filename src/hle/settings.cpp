@@ -231,6 +231,12 @@ std::optional<std::pair<std::string, double>> env_of(const Setting& s) {
     }
   }
   if (raw == nullptr) raw = std::getenv(var.c_str());
+  if (raw == nullptr && s.target.tag == Tag::DlssRr) {
+    if ((raw = std::getenv("LARP_DLSS_RR")) != nullptr) var = "LARP_DLSS_RR";
+  }
+  if (raw == nullptr && s.target.tag == Tag::RrShadowBypass) {
+    if ((raw = std::getenv("LARP_DLSS_RR_SHADOW_DENOISER")) != nullptr) var = "LARP_DLSS_RR_SHADOW_DENOISER";
+  }
   if (raw == nullptr) return std::nullopt;
   const std::string text(raw);
   const std::string_view t = trim(text);
@@ -312,6 +318,56 @@ std::optional<std::pair<std::string, double>> env_of(const Setting& s) {
       if (same_text(t, "auto") || same_text(t, "system")) value = -1.0;
       else value = choice_of(s, t);
       break;
+    case Tag::DlssRr:
+    case Tag::RrHolefillBypass:
+    case Tag::RtGiTrace:
+    case Tag::RtReflectionsTrace:
+    case Tag::RtShadowsTrace:
+    case Tag::DepthOfField:
+      if (t == "0" || same_text(t, "off") || same_text(t, "false") || same_text(t, "no")) value = 0.0;
+      else if (t == "1" || same_text(t, "on") || same_text(t, "true") || same_text(t, "yes")) value = 1.0;
+      break;
+    case Tag::RrShadowBypass:
+      if (var == "LARP_DLSS_RR_SHADOW_DENOISER") {
+        if (t == "0" || same_text(t, "off") || same_text(t, "bypass") || same_text(t, "raw") ||
+            same_text(t, "false") || same_text(t, "no")) {
+          value = 1.0;
+        } else if (t == "1" || same_text(t, "on") || same_text(t, "stock") || same_text(t, "true") ||
+                   same_text(t, "yes")) {
+          value = 0.0;
+        }
+      } else {
+        if (t == "0" || same_text(t, "off") || same_text(t, "false") || same_text(t, "no")) value = 0.0;
+        else if (t == "1" || same_text(t, "on") || same_text(t, "true") || same_text(t, "yes")) value = 1.0;
+      }
+      break;
+    case Tag::RtUltraMode:
+      if (t == "0" || same_text(t, "off") || same_text(t, "false") || same_text(t, "no")) value = 0.0;
+      else if (t == "1" || same_text(t, "on") || same_text(t, "true") || same_text(t, "crisp")) value = 1.0;
+      else if (t == "2" || same_text(t, "raw") || same_text(t, "bypass")) value = 2.0;
+      break;
+    case Tag::RtSrResolution:
+      if (t == "0" || same_text(t, "auto") || same_text(t, "default")) value = 0.0;
+      else if (t == "1" || same_text(t, "half")) value = 1.0;
+      else if (t == "2" || same_text(t, "full")) value = 2.0;
+      break;
+    case Tag::RtUltraProbes:
+      if (t == "32" || same_text(t, "32px") || same_text(t, "fast")) value = 0.0;
+      else if (t == "16" || same_text(t, "16px") || same_text(t, "ultra")) value = 1.0;
+      else if (t == "8" || same_text(t, "8px") || same_text(t, "native")) value = 2.0;
+      break;
+    case Tag::RtUltraDistScale:
+      value = choice_of(s, t);
+      if (!value) {
+        if (const auto v = number_of<double>(t); v && *v >= 0.5 && *v <= 4.0) value = v;
+      }
+      break;
+    case Tag::RtUltraRtgiBatch:
+      value = choice_of(s, t);
+      if (!value) {
+        if (const auto r = number_of<u32>(t); r && *r >= 1 && *r <= 32) value = static_cast<double>(*r);
+      }
+      break;
   }
   if (!value) {
     warn("settings: {}={} is not a value this option takes, not used", var, text);
@@ -379,6 +435,42 @@ void ours(const Target& target, std::optional<double> value) {
     // The title's first-person view, where the program placed its hook.
     case Tag::FirstPerson:
       if (menu::host().first_person_set) menu::host().first_person_set(value == 1.0);
+      break;
+    case Tag::DlssRr:
+      if (g_layer.rr_ask) g_layer.rr_ask(value.has_value(), value == 1.0);
+      break;
+    case Tag::RrShadowBypass:
+      if (g_layer.rr_ask_shadow_bypass) g_layer.rr_ask_shadow_bypass(value.has_value(), value == 1.0);
+      break;
+    case Tag::RrHolefillBypass:
+      if (g_layer.rr_ask_holefill_bypass) g_layer.rr_ask_holefill_bypass(value.has_value(), value == 1.0);
+      break;
+    case Tag::RtGiTrace:
+      if (g_layer.rt_area_set) g_layer.rt_area_set(0, value.value_or(1.0) != 0.0);
+      break;
+    case Tag::RtReflectionsTrace:
+      if (g_layer.rt_area_set) g_layer.rt_area_set(1, value.value_or(1.0) != 0.0);
+      break;
+    case Tag::RtShadowsTrace:
+      if (g_layer.rt_area_set) g_layer.rt_area_set(2, value.value_or(1.0) != 0.0);
+      break;
+    case Tag::RtUltraMode:
+      if (g_layer.rt_ultra_set_mode) g_layer.rt_ultra_set_mode(static_cast<u8>(as_u32(value.value_or(0.0))));
+      break;
+    case Tag::RtSrResolution:
+      if (g_layer.rt_ultra_set_sr_res) g_layer.rt_ultra_set_sr_res(static_cast<u8>(as_u32(value.value_or(0.0))));
+      break;
+    case Tag::RtUltraProbes:
+      if (g_layer.rt_ultra_set_probes) g_layer.rt_ultra_set_probes(static_cast<u8>(as_u32(value.value_or(0.0))));
+      break;
+    case Tag::RtUltraDistScale:
+      if (g_layer.rt_ultra_set_dist_scale) g_layer.rt_ultra_set_dist_scale(static_cast<f32>(value.value_or(1.5)));
+      break;
+    case Tag::RtUltraRtgiBatch:
+      if (g_layer.rt_ultra_set_rtgi_batch) g_layer.rt_ultra_set_rtgi_batch(as_u32(value.value_or(12.0)));
+      break;
+    case Tag::DepthOfField:
+      if (g_layer.dof_set_skip) g_layer.dof_set_skip(value.value_or(1.0) == 0.0);
       break;
   }
 }

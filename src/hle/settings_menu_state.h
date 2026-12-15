@@ -15,10 +15,11 @@
 
 namespace larp::hle::settings::menu {
 
-inline constexpr usize PAGE_COUNT = 3;
+inline constexpr usize PAGE_COUNT = 4;
 inline constexpr usize TAB_PICTURE = 0;
-inline constexpr usize TAB_CONTROLS = 1;
-inline constexpr usize TAB_UNTESTED = 2;
+inline constexpr usize TAB_RAY_TRACING = 1;
+inline constexpr usize TAB_CONTROLS = 2;
+inline constexpr usize TAB_UNTESTED = 3;
 
 struct Menu {
   bool open = false;

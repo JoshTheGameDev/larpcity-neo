@@ -7,14 +7,17 @@
 #include <d3d12.h>
 
 #include <array>
+#include <atomic>
 #include <format>
-#include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "larp/core/log.h"
+#include "larp/gpu/cardmem.h"
 #include "larp/gpu/descriptor.h"
+#include "larp/gpu/host_device.h"
 #include "larp/gpu/host_relay.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/perf_flags.h"
@@ -40,46 +43,58 @@ D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint_of(const Footprint& f) noexcept {
 
 bool async_texture_copy_supported(ID3D12GraphicsCommandList* list) {
 #ifdef __ID3D12GraphicsCommandList12_INTERFACE_DEFINED__
-  if (list == nullptr || !perf_flags::opt_async_copy_batch()) return false;
-  ID3D12Device* dev = nullptr;
-  if (FAILED(list->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
-    return false;
+  if (list == nullptr || !perf_flags::opt_async_tex_copy_batch()) return false;
+  static std::atomic<u8> cached_state{0};
+  const u8 state = cached_state.load(std::memory_order_acquire);
+  if (state != 0) return state == 2;
+  const u32 impl = cached_agility_caps().async_commands_impl;
+  bool has_list12 = false;
+  if (impl == 2) {
+    ID3D12GraphicsCommandList12* list12 = nullptr;
+    const HRESULT qi_hr = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
+    has_list12 = SUCCEEDED(qi_hr) && list12 != nullptr;
+    if (list12 != nullptr) list12->Release();
   }
-  static std::mutex mu;
-  static ID3D12Device* cached_dev = nullptr;
-  static bool cached_supported = false;
-  {
-    const std::lock_guard lock(mu);
-    if (cached_dev == dev) {
-      const bool out = cached_supported;
-      dev->Release();
-      return out;
-    }
+  const bool supported = impl == 2 && has_list12;
+  u8 expected = 0;
+  if (cached_state.compare_exchange_strong(expected, supported ? u8{2} : u8{1}, std::memory_order_acq_rel)) {
+    log_text(Level::Info, "larp_gpu::host",
+             std::format("async texture copy batch (ID3D12GraphicsCommandList12::CopyTextureRegions): enabled={} "
+                         "impl={} list12={}",
+                         supported, impl, has_list12));
   }
-  struct AsyncCommandsData {
-    u32 impl = 0;
-  } data{};
-  const HRESULT feat_hr = dev->CheckFeatureSupport(static_cast<D3D12_FEATURE>(63), &data, sizeof data);
-  ID3D12GraphicsCommandList12* list12 = nullptr;
-  const HRESULT qi_hr = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
-  const bool has_list12 = SUCCEEDED(qi_hr) && list12 != nullptr;
-  if (list12 != nullptr) list12->Release();
-  const bool supported = SUCCEEDED(feat_hr) && data.impl == 2 && has_list12;
-  {
-    const std::lock_guard lock(mu);
-    cached_dev = dev;
-    cached_supported = supported;
-  }
-  dev->Release();
-  log_text(Level::Info, "larp_gpu::host",
-           std::format("async texture copy batch (ID3D12GraphicsCommandList12::CopyTextureRegions): enabled={} "
-                       "impl={} list12={}",
-                       supported, data.impl, has_list12));
-  return supported;
+  return cached_state.load(std::memory_order_acquire) == 2;
 #else
   (void)list;
   return false;
 #endif
+}
+
+std::string format_copy_formats(std::span<const TextureBufferCopy> copies) {
+  std::string out;
+  const usize limit = copies.size() < 8 ? copies.size() : 8;
+  for (usize i = 0; i < limit; ++i) {
+    if (i > 0) out += ',';
+    out += std::format("{}", copies[i].src_footprint.format);
+  }
+  if (copies.size() > limit) out += ",...";
+  return out;
+}
+
+void log_async_copy_diag(std::span<const TextureBufferCopy> copies, std::string_view fallback_reason) {
+  if (!perf_flags::ui_tex_diag()) return;
+  static std::atomic<u32> diag_count{0};
+  const u32 n = diag_count.fetch_add(1, std::memory_order_relaxed);
+  if (n >= 32) return;
+  if (fallback_reason.empty()) {
+    log_text(Level::Info, "larp_gpu::host",
+             std::format("async texture copy diag #{}: CopyTextureRegions count={} formats=[{}]", n + 1,
+                         copies.size(), format_copy_formats(copies)));
+  } else {
+    log_text(Level::Info, "larp_gpu::host",
+             std::format("async texture copy diag #{}: fallback count={} formats=[{}] reason={}", n + 1,
+                         copies.size(), format_copy_formats(copies), fallback_reason));
+  }
 }
 
 bool real_copy_textures_async(ID3D12GraphicsCommandList* list, std::span<const TextureBufferCopy> copies) {
@@ -88,18 +103,35 @@ bool real_copy_textures_async(ID3D12GraphicsCommandList* list, std::span<const T
       !async_texture_copy_supported(list)) {
     return false;
   }
+  if (const std::string_view reason = detail::async_texture_copy_reject_reason(copies, cardmem::share_pool());
+      !reason.empty()) {
+    log_async_copy_diag(copies, reason);
+    return false;
+  }
   ID3D12GraphicsCommandList12* list12 = nullptr;
   const HRESULT qi = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
-  if (FAILED(qi) || list12 == nullptr) return false;
-  static constexpr D3D12_TEXTURE_COPY_REGION kFullSubresourceRegion{0, 0, 0, nullptr};
+  if (FAILED(qi) || list12 == nullptr) {
+    log_async_copy_diag(copies, "qi_list12_failed");
+    return false;
+  }
+  thread_local std::vector<D3D12_BOX> boxes;
+  thread_local std::vector<D3D12_TEXTURE_COPY_REGION> regions;
   thread_local std::vector<D3D12_TEXTURE_COPY_DESC> descs;
+  boxes.clear();
+  regions.clear();
   descs.clear();
+  // Reserve all three vectors up front so element addresses remain stable during population.
+  boxes.reserve(copies.size());
+  regions.reserve(copies.size());
   descs.reserve(copies.size());
-  for (const TextureBufferCopy& copy : copies) {
+  for (usize i = 0; i < copies.size(); ++i) {
+    const TextureBufferCopy& copy = copies[i];
+    boxes.push_back(D3D12_BOX{0, 0, 0, copy.src_footprint.width, copy.src_footprint.height, copy.src_footprint.depth});
+    regions.push_back(D3D12_TEXTURE_COPY_REGION{0, 0, 0, &boxes[i]});
     D3D12_TEXTURE_COPY_DESC desc{};
     desc.Type = D3D12_TEXTURE_COPY_DESC_TYPE_BUFFER_TO_TEXTURE;
     desc.NumRegions = 1;
-    desc.pCopyRegions = &kFullSubresourceRegion;
+    desc.pCopyRegions = &regions[i];
     desc.BufferTextureCopy.pBuffer = copy.src_buffer;
     desc.BufferTextureCopy.pTexture = copy.dst_texture;
     desc.BufferTextureCopy.SubresourceIndex = copy.dst_subresource;
@@ -107,6 +139,12 @@ bool real_copy_textures_async(ID3D12GraphicsCommandList* list, std::span<const T
     descs.push_back(desc);
   }
   list12->CopyTextureRegions(static_cast<UINT>(descs.size()), descs.data());
+  static std::atomic<bool> logged_once{false};
+  if (!logged_once.exchange(true, std::memory_order_relaxed)) {
+    log_text(Level::Info, "larp_gpu::host",
+             std::format("async texture copy batch: first CopyTextureRegions executed (count={})", descs.size()));
+  }
+  log_async_copy_diag(copies, {});
   list12->Release();
   return true;
 #else
@@ -117,6 +155,38 @@ bool real_copy_textures_async(ID3D12GraphicsCommandList* list, std::span<const T
 }
 
 }  // namespace
+
+namespace detail {
+
+std::string_view async_texture_copy_reject_reason(std::span<const TextureBufferCopy> copies,
+                                                  bool share_pool_active) noexcept {
+  if (share_pool_active) {
+    return "poolheap_alias_active";
+  }
+  for (usize i = 0; i < copies.size(); ++i) {
+    const TextureBufferCopy& copy = copies[i];
+    if (copy.dst_texture == nullptr || copy.src_buffer == nullptr) {
+      return "null_resource";
+    }
+    if (copy.src_footprint.width == 0 || copy.src_footprint.height == 0 || copy.src_footprint.depth == 0) {
+      return "zero_extent";
+    }
+    if (copy.src_footprint.format == static_cast<u32>(DXGI_FORMAT_A8_UNORM)) {
+      return "a8_unorm_format";
+    }
+    for (usize j = 0; j < i; ++j) {
+      if (copies[j].dst_texture == copy.dst_texture) {
+        return "shared_dst_texture";
+      }
+      if (copies[j].src_buffer == copy.src_buffer) {
+        return "shared_src_buffer";
+      }
+    }
+  }
+  return {};
+}
+
+}  // namespace detail
 
 TexSendCalls real_texsend_calls() noexcept {
   TexSendCalls c;
@@ -152,7 +222,7 @@ TexSendCalls real_texsend_calls() noexcept {
         [] { return std::string("by the end of a linger"); });
   };
   c.host_texture = [](const resource::HostTexture& host) { return host.texture; };
-  c.bracket = [](const resource::HostTexture& host) { return barriers::bracket(host, barriers::kAccessCopyDest); };
+  c.bracket = [](const resource::HostTexture& host) { return barriers::bracket_copy_dest(host); };
   c.record_textures = [](ID3D12GraphicsCommandList* list, std::span<const barriers::Texture> b) {
     barriers::record_textures(list, b);
   };
@@ -182,6 +252,8 @@ TexSendCalls real_texsend_calls() noexcept {
     list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
   };
   c.copy_textures_async = &real_copy_textures_async;
+  c.copy_textures_async_enabled = &async_texture_copy_supported;
+  c.copy_barrier = [](ID3D12GraphicsCommandList* list) { barriers::record_copy_barrier(list); };
   c.copy_texture = [](ID3D12GraphicsCommandList* list, ID3D12Resource* to_texture, u32 to_sub,
                       ID3D12Resource* from_texture, u32 from_sub) {
     D3D12_TEXTURE_COPY_LOCATION to{};

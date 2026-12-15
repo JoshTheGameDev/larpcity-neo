@@ -15,6 +15,7 @@
 
 #include "larp/core/log.h"
 #include "larp/gpu/cardzones.h"
+#include "larp/gpu/host_device.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/perf_flags.h"
@@ -51,46 +52,30 @@ ID3D12GraphicsCommandList12 : public ID3D12GraphicsCommandList11 {
 };
 #endif
 
-constexpr D3D12_FEATURE kFeatureAsyncCommands = static_cast<D3D12_FEATURE>(63);
 constexpr u32 kAsyncCommandsImplNative = 2;
 
 bool async_copy_supported(ID3D12GraphicsCommandList* list) {
   if (list == nullptr || !perf_flags::opt_async_copy_batch()) return false;
-  ID3D12Device* dev = nullptr;
-  if (FAILED(list->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
-    return false;
+  static std::atomic<u8> cached_state{0};
+  const u8 state = cached_state.load(std::memory_order_acquire);
+  if (state != 0) return state == 2;
+  const u32 impl = cached_agility_caps().async_commands_impl;
+  bool has_list12 = false;
+  if (impl == kAsyncCommandsImplNative) {
+    ID3D12GraphicsCommandList12* list12 = nullptr;
+    const HRESULT qi_hr = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
+    has_list12 = SUCCEEDED(qi_hr) && list12 != nullptr;
+    if (list12 != nullptr) list12->Release();
   }
-  static std::mutex mu;
-  static ID3D12Device* cached_dev = nullptr;
-  static bool cached_supported = false;
-  {
-    const std::lock_guard lock(mu);
-    if (cached_dev == dev) {
-      const bool out = cached_supported;
-      dev->Release();
-      return out;
-    }
+  const bool supported = impl == kAsyncCommandsImplNative && has_list12;
+  u8 expected = 0;
+  if (cached_state.compare_exchange_strong(expected, supported ? u8{2} : u8{1}, std::memory_order_acq_rel)) {
+    log_text(Level::Info, "larp_gpu::host",
+             std::format("async copy batch (ID3D12GraphicsCommandList12, D3D12_FEATURE_ASYNC_COMMANDS): enabled={} "
+                         "impl={} list12={}",
+                         supported, impl, has_list12));
   }
-  struct AsyncCommandsData {
-    u32 impl = 0;
-  } data{};
-  const HRESULT feat_hr = dev->CheckFeatureSupport(kFeatureAsyncCommands, &data, sizeof data);
-  ID3D12GraphicsCommandList12* list12 = nullptr;
-  const HRESULT qi_hr = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList12), reinterpret_cast<void**>(&list12));
-  const bool has_list12 = SUCCEEDED(qi_hr) && list12 != nullptr;
-  if (list12 != nullptr) list12->Release();
-  const bool supported = SUCCEEDED(feat_hr) && data.impl == kAsyncCommandsImplNative && has_list12;
-  {
-    const std::lock_guard lock(mu);
-    cached_dev = dev;
-    cached_supported = supported;
-  }
-  dev->Release();
-  log_text(Level::Info, "larp_gpu::host",
-           std::format("async copy batch (ID3D12GraphicsCommandList12, D3D12_FEATURE_ASYNC_COMMANDS): enabled={} "
-                       "impl={} list12={}",
-                       supported, data.impl, has_list12));
-  return supported;
+  return cached_state.load(std::memory_order_acquire) == 2;
 }
 
 bool real_copy_regions_async(ID3D12GraphicsCommandList* list, std::span<const BufferCopyRegion> regions) {

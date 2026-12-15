@@ -19,6 +19,7 @@
 #include "larp/core/prof.h"
 #include "larp/gpu/descriptor_host.h"
 #include "larp/gpu/device.h"
+#include "larp/gpu/formats.h"
 #include "larp/gpu/perf_flags.h"
 #include "larp/gpu/pix.h"
 #include "larp/gpu/record_priority.h"
@@ -47,6 +48,90 @@ const ListHooks& hooks() noexcept {
 bool host_there() {
   const auto f = hooks().host;
   return f != nullptr && f();
+}
+
+std::optional<u64> checked_mul(u64 a, u64 b) noexcept {
+  if (a != 0 && b > std::numeric_limits<u64>::max() / a) return std::nullopt;
+  return a * b;
+}
+
+std::optional<u64> checked_add(u64 a, u64 b) noexcept {
+  if (b > std::numeric_limits<u64>::max() - a) return std::nullopt;
+  return a + b;
+}
+
+u64 div_ceil(u64 a, u64 b) noexcept { return a / b + (a % b != 0 ? 1 : 0); }
+
+// Tight byte span in `fp` covering [0, source_box->bottom) (and [0, right) when
+// `clamp_width` is true) so sub-rect uploads at the end of an upload buffer are
+// not dropped when the full unboxed footprint would exceed the buffer.
+std::optional<u64> tight_footprint_bytes(const resource::PlacedFootprint& fp, const std::array<u32, 6>& box,
+                                         bool clamp_width) noexcept {
+  if (box[3] <= box[0] || box[4] <= box[1] || box[5] <= box[2]) return std::nullopt;
+  const auto el = formats::element(fp.format);
+  if (!el) return std::nullopt;
+  const auto [element, block] = *el;
+  const u64 right = std::min(box[3], fp.width);
+  const u64 bottom = std::min(box[4], fp.height);
+  const u64 back = std::min(box[5], fp.depth);
+  if (right == 0 || bottom == 0 || back == 0) return std::nullopt;
+  const u64 bottom_rows = div_ceil(bottom, block);
+  const u64 last_blocks = div_ceil(clamp_width ? right : u64{fp.width}, block);
+  const auto last_row_bytes = checked_mul(last_blocks, element);
+  const auto tail_rows_bytes = checked_mul(u64{fp.row_pitch}, bottom_rows - 1);
+  if (!last_row_bytes || !tail_rows_bytes) return std::nullopt;
+  const auto tail = checked_add(*tail_rows_bytes, *last_row_bytes);
+  if (!tail) return std::nullopt;
+  if (back == 1) return tail;
+  const auto slice_bytes = checked_mul(u64{fp.row_pitch}, div_ceil(fp.height, block));
+  const auto prior_slices = slice_bytes ? checked_mul(*slice_bytes, back - 1) : std::nullopt;
+  return prior_slices ? checked_add(*prior_slices, *tail) : std::nullopt;
+}
+
+struct RepitchPlan {
+  u32 aligned_pitch = 0;
+  u64 total_bytes = 0;
+  u64 row_bytes = 0;
+  u64 rows_per_slice = 0;
+  u64 slices = 0;
+};
+
+std::optional<RepitchPlan> plan_repitch(const resource::PlacedFootprint& fp) noexcept {
+  const auto el = formats::element(fp.format);
+  if (!el) return std::nullopt;
+  const auto [bpe, block] = *el;
+  if (fp.width == 0 || fp.height == 0) return std::nullopt;
+  const auto min_row_bytes = checked_mul(div_ceil(fp.width, block), bpe);
+  if (!min_row_bytes || *min_row_bytes == 0) return std::nullopt;
+  const u64 min_pitch = std::max<u64>(fp.row_pitch, *min_row_bytes);
+  const auto padded = checked_add(min_pitch, 255u);
+  if (!padded) return std::nullopt;
+  const u64 aligned_pitch_u64 = *padded & ~u64{255};
+  if (aligned_pitch_u64 == 0 || aligned_pitch_u64 > std::numeric_limits<u32>::max()) return std::nullopt;
+  const u64 rows_per_slice = div_ceil(fp.height, block);
+  const u64 slices = std::max<u64>(fp.depth, 1);
+  const auto total_rows = checked_mul(rows_per_slice, slices);
+  if (!total_rows || *total_rows == 0) return std::nullopt;
+  const auto total_bytes = checked_mul(aligned_pitch_u64, *total_rows);
+  if (!total_bytes) return std::nullopt;
+  const u64 row_bytes = fp.row_pitch == 0 ? *min_row_bytes : std::min<u64>(fp.row_pitch, *min_row_bytes);
+  return RepitchPlan{
+      static_cast<u32>(aligned_pitch_u64),
+      *total_bytes,
+      row_bytes,
+      rows_per_slice,
+      slices,
+  };
+}
+
+void warn_unaligned_pitch(const resource::PlacedFootprint& fp) {
+  static std::atomic<u64> unaligned_hits{0};
+  const u64 hit = unaligned_hits.fetch_add(1, std::memory_order_relaxed);
+  if (hit == 0 || (perf_flags::ui_tex_diag() && hit < 64)) {
+    LARP_LOG(Warn, "gpu", "copies: footprint row_pitch is not 256-byte aligned", log_arg("row_pitch", fp.row_pitch),
+             log_arg("offset", fp.offset), log_arg("width", fp.width), log_arg("height", fp.height),
+             log_arg("format", fp.format));
+  }
 }
 
 // A reference to a host object, released when this goes.
@@ -1337,29 +1422,114 @@ void copy_texture_region(This self, const CopyLocation* dst_at, u32 x, u32 y, u3
   if (unlike(dst.resource, src.resource)) return;
   CopyLocation from = src;
   Ref<ID3D12Resource> upload;  // keeps the source alive while this call records it
+  u64 diag_copy_bytes = 0;
+  bool diag_owned = false;
   if (src.kind == kFootprint) {
     const auto bytes = src.footprint.bytes();
     if (!host_there() || !bytes) return;
-    u8* const data = buffer_range(src.resource, src.footprint.offset, *bytes);
-    if (data == nullptr) return;
+    u64 copy_bytes = *bytes;
+    u8* data = buffer_range(src.resource, src.footprint.offset, copy_bytes);
+    if (data == nullptr && source_box != nullptr) {
+      bool used_clamp_width = false;
+      if (const auto tight = tight_footprint_bytes(src.footprint, *source_box, false)) {
+        data = buffer_range(src.resource, src.footprint.offset, *tight);
+        if (data != nullptr) copy_bytes = *tight;
+      }
+      if (data == nullptr) {
+        if (const auto tight = tight_footprint_bytes(src.footprint, *source_box, true)) {
+          data = buffer_range(src.resource, src.footprint.offset, *tight);
+          if (data != nullptr) {
+            copy_bytes = *tight;
+            used_clamp_width = true;
+          }
+        }
+      }
+      if (data != nullptr) {
+        if (const auto el = formats::element(src.footprint.format)) {
+          const u64 block = el->second;
+          from.footprint.depth = std::min(src.footprint.depth, (*source_box)[5]);
+          if (from.footprint.depth == 1) {
+            const u64 clamped_h = div_ceil(std::min((*source_box)[4], src.footprint.height), block) * block;
+            from.footprint.height = static_cast<u32>(std::min<u64>(src.footprint.height, clamped_h));
+          }
+          if (used_clamp_width) {
+            const u64 clamped_w = div_ceil(std::min((*source_box)[3], src.footprint.width), block) * block;
+            from.footprint.width = static_cast<u32>(std::min<u64>(src.footprint.width, clamped_w));
+          }
+        }
+      }
+    }
+    if (data == nullptr) {
+      static std::atomic<u64> range_drops{0};
+      const u64 hit = range_drops.fetch_add(1, std::memory_order_relaxed);
+      if (hit == 0 || (perf_flags::ui_tex_diag() && hit < 64)) {
+        LARP_LOG(Warn, "gpu", "copies: footprint source outside its buffer; dropped",
+                 log_arg("offset", src.footprint.offset), log_arg("bytes", *bytes),
+                 log_arg("row_pitch", src.footprint.row_pitch), log_arg("format", src.footprint.format),
+                 log_arg("has_box", source_box != nullptr));
+      }
+      return;
+    }
     u64 offset = 0;
     // Memory the GPU owns: from its host copy, on the card.
-    if (regions_owned(reinterpret_cast<usize>(data), static_cast<usize>(*bytes))) {
-      auto placed = owned_footprint_source(list, reinterpret_cast<u64>(data), *bytes);
+    if (regions_owned(reinterpret_cast<usize>(data), static_cast<usize>(copy_bytes))) {
+      diag_owned = true;
+      if (src.footprint.row_pitch % 256 != 0) warn_unaligned_pitch(src.footprint);
+      auto placed = owned_footprint_source(list, reinterpret_cast<u64>(data), copy_bytes);
       if (!placed) return;
       upload = std::move(placed->first);
       offset = placed->second;
+    } else if (from.footprint.row_pitch % 256 != 0) {
+      const auto plan = plan_repitch(from.footprint);
+      if (!plan) {
+        warn_unaligned_pitch(from.footprint);
+        return;
+      }
+      const ListHooks& h = hooks();
+      ID3D12Resource* buffer = nullptr;
+      u8* staging = nullptr;
+      if (h.host_list_upload == nullptr || !h.host_list_upload(list, plan->total_bytes, &buffer, &staging)) return;
+      upload = Ref<ID3D12Resource>(buffer);
+      if (perf_flags::ui_tex_diag()) {
+        static std::atomic<u64> repitch_hits{0};
+        if (repitch_hits.fetch_add(1, std::memory_order_relaxed) < 64) {
+          LARP_LOG(Info, "gpu", "copies: repitched unaligned footprint row_pitch",
+                   log_arg("src_pitch", from.footprint.row_pitch), log_arg("aligned_pitch", plan->aligned_pitch),
+                   log_arg("width", from.footprint.width), log_arg("height", from.footprint.height),
+                   log_arg("depth", from.footprint.depth), log_arg("format", from.footprint.format));
+        }
+      }
+      const u64 src_pitch = from.footprint.row_pitch;
+      const u64 dst_pitch = plan->aligned_pitch;
+      const u64 src_slice_stride = plan->rows_per_slice * src_pitch;
+      const u64 dst_slice_stride = plan->rows_per_slice * dst_pitch;
+      for (u64 slice = 0; slice < plan->slices; ++slice) {
+        for (u64 row = 0; row < plan->rows_per_slice; ++row) {
+          const u64 src_off = slice * src_slice_stride + row * src_pitch;
+          const u64 dst_off = slice * dst_slice_stride + row * dst_pitch;
+          const u64 len = src_off < copy_bytes ? std::min<u64>(plan->row_bytes, copy_bytes - src_off) : 0;
+          if (len > 0 && h.host_list_defer_fill != nullptr) {
+            h.host_list_defer_fill(list, staging + dst_off, data + src_off, static_cast<usize>(len),
+                                   StepFrom::FillFootprint);
+          }
+          if (dst_pitch > len) {
+            std::memset(staging + dst_off + len, 0, static_cast<usize>(dst_pitch - len));
+          }
+        }
+      }
+      from.footprint.row_pitch = plan->aligned_pitch;
     } else {
       const ListHooks& h = hooks();
       ID3D12Resource* buffer = nullptr;
       u8* staging = nullptr;
-      if (h.host_list_upload == nullptr || !h.host_list_upload(list, *bytes, &buffer, &staging)) return;
+      if (h.host_list_upload == nullptr || !h.host_list_upload(list, copy_bytes, &buffer, &staging)) return;
       upload = Ref<ID3D12Resource>(buffer);
       // The list owns this mapped D3D12 upload buffer. Wine can report its
       // address as MEM_FREE, so use the host-upload path.
       if (h.host_list_defer_fill != nullptr)
-        h.host_list_defer_fill(list, staging, data, static_cast<usize>(*bytes), StepFrom::FillFootprint);
+        h.host_list_defer_fill(list, staging, data, static_cast<usize>(copy_bytes), StepFrom::FillFootprint);
     }
+    diag_copy_bytes = copy_bytes;
     from.resource = as_this(upload.get());
     from.footprint.offset = offset;
   } else {
@@ -1374,6 +1544,22 @@ void copy_texture_region(This self, const CopyLocation* dst_at, u32 x, u32 y, u3
     }
     uses(list, src.resource, kCopySource);
     from.resource = as_this(texture);
+  }
+  if (perf_flags::ui_tex_diag() && src.kind == kFootprint && (source_box != nullptr || x != 0 || y != 0)) {
+    static std::atomic<u64> subrect_hits{0};
+    if (subrect_hits.fetch_add(1, std::memory_order_relaxed) < 64) {
+      const std::string box_str =
+          source_box != nullptr
+              ? std::format("[{},{},{}-{},{},{}]", (*source_box)[0], (*source_box)[1], (*source_box)[2],
+                            (*source_box)[3], (*source_box)[4], (*source_box)[5])
+              : std::string("none");
+      LARP_LOG(Info, "gpu", "copies: sub-rect CopyTextureRegion upload",
+               log_arg("dst", std::format("0x{:x}", reinterpret_cast<usize>(dst.resource))),
+               log_arg("shape", resource::shape(dst.resource)),
+               log_arg("pos", std::format("{},{},{}", x, y, z)), log_arg("box", box_str),
+               log_arg("fmt_pitch", std::format("f{} pitch={}", from.footprint.format, from.footprint.row_pitch)),
+               log_arg("bytes_owned", std::format("{} owned={}", diag_copy_bytes, diag_owned)));
+    }
   }
   uses(list, dst.resource, kCopyDest);
   texture_host_written(dst.resource);

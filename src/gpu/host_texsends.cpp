@@ -105,28 +105,50 @@ struct MipsSeen {
   u32 state;
 };
 
-void flush_texture_copy_batch(ID3D12GraphicsCommandList* list, std::vector<TextureBufferCopy>& batch) {
-  if (batch.empty()) return;
+bool flush_texture_copy_batch(ID3D12GraphicsCommandList* list, std::vector<TextureBufferCopy>& batch) {
+  if (batch.empty()) return false;
   const auto async_fn = t().copy_textures_async;
   if (batch.size() > 1 && async_fn != nullptr && async_fn(list, batch)) {
     batch.clear();
-    return;
+    return true;
   }
   for (const TextureBufferCopy& copy : batch) {
     t().copy_from_buffer(list, copy.dst_texture, copy.dst_subresource, copy.src_buffer, copy.src_footprint);
   }
   batch.clear();
+  return false;
 }
 
+struct SubresourceKey {
+  ID3D12Resource* dst_texture;
+  u32 subresource;
+  friend constexpr bool operator==(const SubresourceKey&, const SubresourceKey&) = default;
+};
+
+struct SubresourceKeyHash {
+  u64 operator()(const SubresourceKey& k) const noexcept {
+    return mix64(reinterpret_cast<uptr>(k.dst_texture) ^
+                 (static_cast<u64>(k.subresource) * 0x9e37'79b9'7f4a'7c15u));
+  }
+};
+
 void push_texture_copy(ID3D12GraphicsCommandList* list, std::vector<TextureBufferCopy>& batch,
-                       const TextureBufferCopy& copy) {
-  if (t().copy_textures_async == nullptr) {
+                       const TextureBufferCopy& copy, bool async_enabled) {
+  if (!async_enabled || t().copy_textures_async == nullptr) {
     t().copy_from_buffer(list, copy.dst_texture, copy.dst_subresource, copy.src_buffer, copy.src_footprint);
     return;
   }
   for (const TextureBufferCopy& prev : batch) {
-    if (prev.dst_texture == copy.dst_texture && prev.dst_subresource == copy.dst_subresource) {
-      flush_texture_copy_batch(list, batch);
+    // CopyTextureRegions forbids repeating a destination resource within one call
+    // (D3D12_MESSAGE_ID_COPYTEXTUREREGIONS_REPEATED_DEST_RESOURCE), mip tails can share tiles,
+    // and consecutive ObjectUpload cuts can share one upload arena buffer (src_buffer).
+    if (prev.dst_texture == copy.dst_texture || prev.src_buffer == copy.src_buffer) {
+      (void)flush_texture_copy_batch(list, batch);
+      // Emit copy_barrier unconditionally even after a size-1 legacy flush, because
+      // the next batch may execute asynchronously via CopyTextureRegions.
+      if (t().copy_barrier != nullptr) {
+        t().copy_barrier(list);
+      }
       break;
     }
   }
@@ -168,10 +190,8 @@ void record_mips_ops(ID3D12GraphicsCommandList* list, std::span<const mips::Op> 
     }
   };
   std::vector<Transition> barriers;
-  std::vector<TextureBufferCopy> upload_batch;
   auto flush = [&] {
     if (!barriers.empty()) {
-      flush_texture_copy_batch(list, upload_batch);
       t().transitions(list, std::exchange(barriers, {}));
     }
   };
@@ -185,8 +205,7 @@ void record_mips_ops(ID3D12GraphicsCommandList* list, std::span<const mips::Op> 
         move_to(*i, kCopyDest, barriers);
         flush();
         for (const auto& [subresource, footprint] : op.copies) {
-          push_texture_copy(list, upload_batch,
-                            TextureBufferCopy{seen[*i].texture, subresource, op.buffer.get(), footprint});
+          t().copy_from_buffer(list, seen[*i].texture, subresource, op.buffer.get(), footprint);
         }
         break;
       }
@@ -210,7 +229,6 @@ void record_mips_ops(ID3D12GraphicsCommandList* list, std::span<const mips::Op> 
       }
     }
   }
-  flush_texture_copy_batch(list, upload_batch);
   for (usize i = 0; i < seen.size(); ++i) move_to(i, t().hosted_rest(seen[i].hosted), barriers);
   if (!barriers.empty()) t().transitions(list, barriers);
 }
@@ -359,7 +377,6 @@ void mips_and_tex_send(Host& host, u64 number, std::vector<mips::Op> ops, texeve
       }
     }
     if (!to_copy.empty()) t().transitions(list.get(), to_copy);
-    std::vector<TextureBufferCopy> upload_batch;
     for (const texevents::Upload& upload : drained.uploads) {
       if (!upload.hosted) continue;
       std::optional<std::vector<std::pair<u32, Footprint>>> copies = t().upload_copies(upload);
@@ -367,11 +384,9 @@ void mips_and_tex_send(Host& host, u64 number, std::vector<mips::Op> ops, texeve
       ID3D12Resource* const texture = t().hosted_made(upload.hosted);
       if (texture == nullptr) continue;
       for (const auto& [subresource, footprint] : *copies) {
-        push_texture_copy(list.get(), upload_batch,
-                          TextureBufferCopy{texture, subresource, upload.buffer(), footprint});
+        t().copy_from_buffer(list.get(), texture, subresource, upload.buffer(), footprint);
       }
     }
-    flush_texture_copy_batch(list.get(), upload_batch);
     if (!to_read.empty()) t().transitions(list.get(), to_read);
     return send_graphics(host, list.get());
   }();
@@ -447,6 +462,13 @@ void set_texsend_calls(const TexSendCalls& calls) noexcept {
   fill(g_calls.copy_from_buffer, real.copy_from_buffer);
   if (calls.copy_textures_async == nullptr && calls.copy_from_buffer == nullptr) {
     g_calls.copy_textures_async = real.copy_textures_async;
+  }
+  if (calls.copy_textures_async_enabled == nullptr && calls.copy_textures_async == nullptr &&
+      calls.copy_from_buffer == nullptr) {
+    g_calls.copy_textures_async_enabled = real.copy_textures_async_enabled;
+  }
+  if (calls.copy_barrier == nullptr && calls.copy_textures_async == nullptr && calls.copy_from_buffer == nullptr) {
+    g_calls.copy_barrier = real.copy_barrier;
   }
   fill(g_calls.copy_texture, real.copy_texture);
   fill(g_calls.retire_buffer, real.retire_buffer);
@@ -536,7 +558,6 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
     // then), footprints inside them.
     auto sent = [&]() -> std::expected<void, WinError> {
       if (!to_copy.empty()) t().transitions(list.get(), to_copy);
-      std::vector<TextureBufferCopy> upload_batch;
       for (const texevents::Upload& upload : drained.uploads) {
         if (!upload.hosted) continue;
         std::optional<std::vector<std::pair<u32, Footprint>>> copies = t().upload_copies(upload);
@@ -544,11 +565,9 @@ void texture_drain(Host& host, u64 number, texevents::Drained drained) {
         ID3D12Resource* const texture = t().hosted_made(upload.hosted);
         if (texture == nullptr) continue;
         for (const auto& [subresource, footprint] : *copies) {
-          push_texture_copy(list.get(), upload_batch,
-                            TextureBufferCopy{texture, subresource, upload.buffer(), footprint});
+          t().copy_from_buffer(list.get(), texture, subresource, upload.buffer(), footprint);
         }
       }
-      flush_texture_copy_batch(list.get(), upload_batch);
       if (!to_read.empty()) t().transitions(list.get(), to_read);
       return send_graphics(host, list.get());
     }();
@@ -593,7 +612,7 @@ void object_send(Host& host, u64 number) {
   std::vector<barriers::Texture> to_copy;
   std::vector<barriers::Texture> back;
   for (const texevents::ObjectUpload& u : uploads) {
-    if (!seen.insert(reinterpret_cast<usize>(u.host.get())).second) continue;
+    if (!seen.insert(reinterpret_cast<usize>(t().host_texture(*u.host))).second) continue;
     auto [there, from] = t().bracket(*u.host);
     to_copy.insert(to_copy.end(), there.begin(), there.end());
     back.insert(back.end(), from.begin(), from.end());
@@ -604,18 +623,35 @@ void object_send(Host& host, u64 number) {
   ListRef list = std::move(got->list);
   got.reset();
   l().layer(list.get(), current_prelude_lists() == nullptr, "layer: uploads into texture objects");
+  // Coalesce repeated full-subresource uploads to the same (dst_texture, subresource)
+  // so superseded snapshots are never replayed (while still retiring every buffer below).
+  FlatMap<SubresourceKey, std::pair<usize, usize>, SubresourceKeyHash> latest_copy;
+  for (usize ui = 0; ui < uploads.size(); ++ui) {
+    ID3D12Resource* const dst = t().host_texture(*uploads[ui].host);
+    for (usize ci = 0; ci < uploads[ui].copies.size(); ++ci) {
+      latest_copy[SubresourceKey{dst, uploads[ui].copies[ci].first}] = {ui, ci};
+    }
+  }
   // The list's last submission finished; live textures and upload buffers (retired below, held until then),
   // footprints inside them.
   auto sent = [&]() -> std::expected<void, WinError> {
     t().record_textures(list.get(), to_copy);
+    const bool async_enabled =
+        t().copy_textures_async != nullptr &&
+        (t().copy_textures_async_enabled == nullptr || t().copy_textures_async_enabled(list.get()));
     std::vector<TextureBufferCopy> upload_batch;
-    for (const texevents::ObjectUpload& u : uploads) {
-      for (const auto& [subresource, footprint] : u.copies) {
+    for (usize ui = 0; ui < uploads.size(); ++ui) {
+      const texevents::ObjectUpload& u = uploads[ui];
+      ID3D12Resource* const dst = t().host_texture(*u.host);
+      for (usize ci = 0; ci < u.copies.size(); ++ci) {
+        const auto& [subresource, footprint] = u.copies[ci];
+        const auto* const win = latest_copy.find(SubresourceKey{dst, subresource});
+        if (win != nullptr && (win->first != ui || win->second != ci)) continue;
         push_texture_copy(list.get(), upload_batch,
-                          TextureBufferCopy{t().host_texture(*u.host), subresource, u.buffer.get(), footprint});
+                          TextureBufferCopy{dst, subresource, u.buffer.get(), footprint}, async_enabled);
       }
     }
-    flush_texture_copy_batch(list.get(), upload_batch);
+    if (async_enabled) flush_texture_copy_batch(list.get(), upload_batch);
     t().record_textures(list.get(), back);
     return send_graphics(host, list.get());
   }();

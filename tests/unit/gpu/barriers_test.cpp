@@ -16,6 +16,7 @@
 #include "larp/gpu/device.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/texevents.h"
 
 using namespace larp;
 namespace ob = larp::gpu::object;
@@ -160,6 +161,14 @@ TEST(gpu_barriers_global_barriers_the_host_takes_and_the_waits) {
   CHECK(undefined[0].access == (std::array<u32, 2>{kNoAccess, 0x80}) && undefined[0].layout[1] == 6);
   CHECK(undefined[1].access == (std::array<u32, 2>{0x80, kNoAccess}) && undefined[1].flags == 0);
   CHECK(br::around(fake, br::kWhole, 0, br::kAccessCopyDest)[0].layout[1] == 8);
+  // Uploading into an UNDEFINED subresource must leave it in COMMON, never back to UNDEFINED.
+  const auto undef_copy = br::detail::around_copy_dest(fake, br::kWhole, br::kLayoutUndefined);
+  CHECK(undef_copy[0].sync == (std::array<u32, 2>{kSyncNone, kSyncCopy}));
+  CHECK(undef_copy[0].access == (std::array<u32, 2>{kNoAccess, br::kAccessCopyDest}));
+  CHECK(undef_copy[0].layout == (std::array<u32, 2>{br::kLayoutUndefined, br::kLayoutCopyDest}));
+  CHECK(undef_copy[1].sync == (std::array<u32, 2>{kSyncCopy, kSyncAll}));
+  CHECK(undef_copy[1].access == (std::array<u32, 2>{br::kAccessCopyDest, br::kAccessCommon}));
+  CHECK(undef_copy[1].layout == (std::array<u32, 2>{br::kLayoutCopyDest, br::kLayoutCommon}));
 }
 
 TEST(gpu_barriers_title_calls_are_read_with_no_host) {
@@ -428,6 +437,58 @@ TEST(gpu_barriers_title_calls_recorded_by_the_host) {
   CHECK(g_twinned[0].sub == br::kWhole && g_noted == noted + 1);
   CHECK(g_order == (std::vector<char>{'s', 'n', 'i'}));
   side.host->stated(g_stated[0].sub, g_stated[0].layout);
+  {
+    const auto [cthere, cback] = br::bracket_copy_dest(*side.host);
+    REQUIRE(cthere.size() == 1 && cback.size() == 1);
+    CHECK(cthere[0].layout == (std::array<u32, 2>{br::kLayoutCommon, br::kLayoutCommon}));
+    CHECK(cthere[0].sync == (std::array<u32, 2>{kSyncAll, kSyncCopy}));
+    CHECK(cthere[0].access == (std::array<u32, 2>{br::kAccessCommon, br::kAccessCopyDest}));
+    CHECK(cback[0].layout == (std::array<u32, 2>{br::kLayoutCommon, br::kLayoutCommon}));
+    CHECK(cback[0].sync == (std::array<u32, 2>{kSyncCopy, kSyncAll}));
+    CHECK(cback[0].access == (std::array<u32, 2>{br::kAccessCopyDest, br::kAccessCommon}));
+    br::record_textures(plain, cthere);
+    br::record_textures(plain, cback);
+  }
+  {
+    const ob::This copy_tex = title_texture(tex2d(32, 32, 28, 1, 0), br::kLayoutCopyDest);
+    REQUIRE(copy_tex != nullptr);
+    const rs::Made copy_side = rs::host_side(copy_tex);
+    REQUIRE(copy_side);
+    const auto [dthere, dback] = br::bracket_copy_dest(*copy_side.host);
+    REQUIRE(dthere.size() == 1 && dback.size() == 1);
+    CHECK(dthere[0].layout == (std::array<u32, 2>{br::kLayoutCopyDest, br::kLayoutCopyDest}));
+    CHECK(dthere[0].sync == (std::array<u32, 2>{kSyncCopy, kSyncCopy}));
+    CHECK(dthere[0].access == (std::array<u32, 2>{br::kAccessCopyDest, br::kAccessCopyDest}));
+    CHECK(dback[0].layout == (std::array<u32, 2>{br::kLayoutCopyDest, br::kLayoutCopyDest}));
+    br::record_textures(plain, dthere);
+    br::record_copy_barrier(plain);
+    br::record_textures(plain, dback);
+    CHECK(drop(copy_tex) == 0);
+  }
+  {
+    // A texture tracked as UNDEFINED leaves UNDEFINED to COPY_DEST -> COMMON and updates tracked layout to COMMON.
+    const ob::This undef_tex = title_texture(tex2d(32, 32, 28, 1, 0), br::kLayoutUndefined);
+    REQUIRE(undef_tex != nullptr);
+    const rs::Made undef_side = rs::host_side(undef_tex);
+    REQUIRE(undef_side);
+    undef_side.host->stated(br::kWhole, br::kLayoutUndefined);
+    const auto [uthere, uback] = br::bracket_copy_dest(*undef_side.host);
+    REQUIRE(uthere.size() == 1 && uback.size() == 1);
+    CHECK(uthere[0].layout == (std::array<u32, 2>{br::kLayoutUndefined, br::kLayoutCopyDest}));
+    CHECK(uback[0].layout == (std::array<u32, 2>{br::kLayoutCopyDest, br::kLayoutCommon}));
+    const auto tracked = undef_side.host->layouts();
+    REQUIRE(tracked.size() == 1);
+    CHECK(tracked[0].second == br::kLayoutCommon);
+    br::record_textures(plain, uthere);
+    br::record_textures(plain, uback);
+    const auto [cthere2, cback2] = br::bracket_copy_dest(*undef_side.host);
+    REQUIRE(cthere2.size() == 1 && cback2.size() == 1);
+    CHECK(cthere2[0].layout == (std::array<u32, 2>{br::kLayoutCommon, br::kLayoutCommon}));
+    CHECK(cback2[0].layout == (std::array<u32, 2>{br::kLayoutCommon, br::kLayoutCommon}));
+    br::record_textures(plain, cthere2);
+    br::record_textures(plain, cback2);
+    CHECK(drop(undef_tex) == 0);
+  }
   const auto pass = br::depth_written(*side.host);
   CHECK(pass[0].layout == (std::array<u32, 2>{0, 4}) && pass[1].layout == (std::array<u32, 2>{4, 0}));
   CHECK(pass[0].resource == side.host->texture && pass[0].sub == br::kWhole);
@@ -476,6 +537,61 @@ TEST(gpu_barriers_title_calls_recorded_by_the_host) {
   exposure(Mode::Full, "e622b718b6d9b057", 1);
   exposure(Mode::Full, "d511f57ab09c0a90", 0);
   exposure(Mode::Full, "214cae4f6e1ef745a", 0);
+  {
+    // CPU-uploaded textures (filled && object_told) rewrite UNDEFINED/DISCARD barriers to COMMON without DISCARD,
+    // while untold and render-target textures preserve UNDEFINED and DISCARD.
+    namespace tx = larp::gpu::texevents;
+    tx::detail::reset_objects();
+    const ob::This cpu_tex = title_texture(tex2d(32, 32, 28, 1, 0), br::kLayoutUndefined);
+    const ob::This untold_tex = title_texture(tex2d(32, 32, 28, 1, 0), br::kLayoutUndefined);
+    const ob::This rt_tex = title_texture(tex2d(32, 32, 28, 1, 1), br::kLayoutUndefined);
+    REQUIRE(cpu_tex != nullptr && untold_tex != nullptr && rt_tex != nullptr);
+
+    tx::object_mapped(cpu_tex);
+    tx::object_unmapped(cpu_tex);
+    CHECK(tx::object_told(cpu_tex));
+
+    tx::object_mapped(rt_tex);
+    tx::unlocking(u8{2});
+    tx::object_unmapped(rt_tex);
+    tx::unlocking(std::nullopt);
+    CHECK(tx::object_told(rt_tex));
+
+    const auto read_undef_discard = [](ob::This tex) {
+      const TextureRecord rec{{kSyncNone, 0x10},
+                              {kNoAccess, br::kAccessShaderResource},
+                              {br::kLayoutUndefined, br::kLayoutShaderResource},
+                              reinterpret_cast<usize>(tex),
+                              br::kWhole,
+                              1,
+                              0};
+      const Group g{br::detail::kGroupTexture, 1, bytes_of(&rec)};
+      br::detail::Read r;
+      br::detail::read(1, bytes_of(&g), r);
+      return r;
+    };
+
+    const br::detail::Read cpu_read = read_undef_discard(cpu_tex);
+    REQUIRE(cpu_read.textures.size() == 1);
+    CHECK(cpu_read.textures[0].layout == (std::array<u32, 2>{br::kLayoutCommon, br::kLayoutGenericRead}));
+    CHECK(cpu_read.textures[0].access ==
+          (std::array<u32, 2>{br::kAccessCommon, br::kAccessShaderResource | br::kAccessCopySource}));
+    CHECK(cpu_read.textures[0].sync == (std::array<u32, 2>{kSyncAll, 0x10 | kSyncCopy}));
+    CHECK(cpu_read.textures[0].flags == 0);
+
+    for (const ob::This preserved : {untold_tex, rt_tex}) {
+      const br::detail::Read r = read_undef_discard(preserved);
+      REQUIRE(r.textures.size() == 1);
+      CHECK(r.textures[0].layout == (std::array<u32, 2>{br::kLayoutUndefined, br::kLayoutGenericRead}));
+      CHECK(r.textures[0].access ==
+            (std::array<u32, 2>{kNoAccess, br::kAccessShaderResource | br::kAccessCopySource}));
+      CHECK(r.textures[0].sync == (std::array<u32, 2>{kSyncNone, 0x10 | kSyncCopy}));
+      CHECK(r.textures[0].flags == 1);
+    }
+
+    CHECK(drop(rt_tex) == 0 && drop(untold_tex) == 0 && drop(cpu_tex) == 0);
+    tx::detail::reset_objects();
+  }
   CHECK(SUCCEEDED(plain->Close()));
   ID3D12CommandList* const lists[1] = {plain};
   queue->ExecuteCommandLists(1, lists);

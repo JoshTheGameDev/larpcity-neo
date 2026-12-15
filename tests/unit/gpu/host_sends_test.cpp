@@ -630,3 +630,112 @@ TEST(gpu_host_sends_async_copy_rejects_cross_buffer_alias) {
     g_opt = saved_opt;
   });
 }
+
+TEST(gpu_host_sends_empty_batch_and_completed_fence_emit_no_signals_or_waits) {
+  g_opt = true;
+  g_no_list = false;
+  g_heap_queued = false;
+  g_completed = 0;
+  with_stand_ins([](ho::Host& host) {
+    auto c = ho::send_calls();
+    c.pieces_take = [] { return std::vector<gpu::pieces::CopyUp>{}; };
+    c.owned_sends_waiting = [] { return false; };
+    c.heap_queued = [] { return false; };
+    ho::set_send_calls(c);
+
+    // Zero pending copies followed by behind_copies emits zero signals and zero waits.
+    ho::small_and_heap_send(host, 1);
+    ho::signal_copies(host);
+    ho::behind_copies(host, 0);
+    ho::behind_copies(host, 1);
+    CK(g_said.empty());
+    CK(host.copy_sent.load() == 0);
+
+    // Once copy_fence has already completed past copy_sent, behind_copies emits zero waits.
+    host.copy_sent.store(7);
+    g_completed = 7;
+    ho::behind_copies(host, 0);
+    ho::behind_copies(host, 1);
+    CK(g_said.empty());
+    CK(host.copy_waited.value[0] == 7 && host.copy_waited.value[1] == 7);
+  });
+  g_opt = false;
+  g_completed = 0;
+}
+
+TEST(gpu_host_sends_async_copy_rejects_zero_length_region) {
+  static std::vector<std::vector<ho::BufferCopyRegion>> g_batches;
+  g_batches.clear();
+  with_stand_ins([&](ho::Host& host) {
+    const bool saved_opt = g_opt;
+    g_opt = true;
+    ho::SendCalls sc = ho::send_calls();
+    sc.copy_regions_async = [](ID3D12GraphicsCommandList*, std::span<const ho::BufferCopyRegion> regions) -> bool {
+      g_batches.emplace_back(regions.begin(), regions.end());
+      return true;
+    };
+    ho::set_send_calls(sc);
+
+    const std::array<ho::CopyUp, 2> with_zero = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 32},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(3), 0, 0, 0},
+    };
+    ho::copy_send(host, 1, with_zero);
+    CK(g_batches.empty());
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L1 R0@0 <- R1@0 32"; }));
+    CK(std::ranges::any_of(g_said, [](const std::string& s) { return s == "copy L1 R2@0 <- R3@0 0"; }));
+    g_opt = saved_opt;
+  });
+}
+
+TEST(gpu_host_sends_async_copy_splits_overlapping_same_dst_ranges) {
+  static std::vector<std::vector<ho::BufferCopyRegion>> g_batches;
+  g_batches.clear();
+  g_cast7 = true;
+  g_no_list = false;
+  with_stand_ins([&](ho::Host& host) {
+    const bool saved_opt = g_opt;
+    g_opt = true;
+    ho::SendCalls sc = ho::send_calls();
+    sc.copy_regions_async = [](ID3D12GraphicsCommandList* l, std::span<const ho::BufferCopyRegion> regions) -> bool {
+      g_batches.emplace_back(regions.begin(), regions.end());
+      say(std::format("async {} {}", name(l), regions.size()));
+      return true;
+    };
+    ho::set_send_calls(sc);
+
+    // R0[32..96) overlaps R0[0..64), so it must split across runs with a copy_barrier between batches.
+    const std::array<ho::CopyUp, 4> copies = {
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 0, 0, 64},
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 64, 128, 64},
+        ho::CopyUp{ho::CopyClass::Object, res(0), res(1), 128, 32, 64},
+        ho::CopyUp{ho::CopyClass::Object, res(2), res(3), 0, 0, 32},
+    };
+    ho::copy_send(host, 1, copies);
+    REQUIRE(g_batches.size() == 2);
+    const auto first_async = std::ranges::find(g_said, std::string("async L1 2"));
+    REQUIRE(first_async != g_said.end());
+    const auto barrier_it = std::find(std::next(first_async), g_said.end(), std::string("barrier L1"));
+    REQUIRE(barrier_it != g_said.end());
+    const auto second_async = std::find(std::next(barrier_it), g_said.end(), std::string("async L1 2"));
+    CHECK(second_async != g_said.end());
+
+    for (const auto& batch : g_batches) {
+      for (usize i = 0; i < batch.size(); ++i) {
+        for (usize j = i + 1; j < batch.size(); ++j) {
+          if (batch[i].dst != batch[j].dst) continue;
+          const u64 a0 = batch[i].dst_offset;
+          const u64 a1 = a0 + batch[i].bytes;
+          const u64 b0 = batch[j].dst_offset;
+          const u64 b1 = b0 + batch[j].bytes;
+          CHECK((a1 <= b0 || b1 <= a0));
+        }
+      }
+    }
+    CHECK(g_batches[0][0].dst == res(0) && g_batches[0][0].dst_offset == 0 && g_batches[0][0].bytes == 64);
+    CHECK(g_batches[0][1].dst == res(0) && g_batches[0][1].dst_offset == 128 && g_batches[0][1].bytes == 64);
+    CHECK(g_batches[1][0].dst == res(0) && g_batches[1][0].dst_offset == 32 && g_batches[1][0].bytes == 64);
+    CHECK(g_batches[1][1].dst == res(2) && g_batches[1][1].dst_offset == 0 && g_batches[1][1].bytes == 32);
+    g_opt = saved_opt;
+  });
+}

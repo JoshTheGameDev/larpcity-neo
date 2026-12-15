@@ -860,3 +860,136 @@ TEST(gpu_heapfeed_gap_bridging_coalesces_adjacent_and_respects_gpu_owned) {
   hf::set_heapfeed_hooks(before);
   st::set_staging_hooks(staging_before);
 }
+
+TEST(gpu_heapfeed_gap_256_boundary_and_cards_own_exclusion) {
+  namespace pf = gpu::perf_flags;
+  namespace rg = gpu::regions;
+  const auto staging_before = st::staging_hooks();
+  const auto before = hf::heapfeed_hooks();
+  hd::reset();
+  rg::detail::reset();
+  pf::detail::force_copy_coalesce_gap(256);
+  g_finished = 0;
+  g_no_memory = false;
+  g_times = false;
+  st::set_staging_hooks(plain_staging());
+  hf::set_heapfeed_hooks(plain_feed());
+  hf::hooked();
+
+  constexpr usize kHeap = 4096;
+  std::vector<u8> title(kHeap, 0);
+  for (usize i = 0; i < kHeap; ++i) title[i] = static_cast<u8>((i * 7 + 3) & 0xFF);
+  const usize start = reinterpret_cast<usize>(title.data());
+  REQUIRE(hf::fill(std::make_shared<const int>(1), start, kHeap, nullptr));
+  REQUIRE(hf::take_for_send(1).has_value());
+
+  // 1) Exact gap == 256 merges a 3-copy run into 1 copy; gap == 257 splits.
+  hf::written(start + 100, 64, hf::Event::Flip);
+  hf::written(start + 420, 64, hf::Event::Flip);   // gap [164..420) = 256 bytes (merges)
+  hf::written(start + 488, 32, hf::Event::Flip);   // gap [484..488) = 4 bytes (3rd distinct queued copy)
+  hf::written(start + 777, 32, hf::Event::Flip);   // gap [520..777) = 257 bytes (splits)
+
+  auto taken = hf::take_for_send(2);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 2);
+  CHECK(taken->first[0].at == 100 && taken->first[0].len == 420 && taken->first[0].pieces == 3);
+  CHECK(taken->first[1].at == 777 && taken->first[1].len == 32 && taken->first[1].pieces == 1);
+
+  // 2) A 3-copy run whose middle gap overlaps cards_own must NOT bridge the GPU-owned bytes.
+  const Range own[] = {{start + 1200, start + 1264}};
+  hf::cards_own(own);
+  hf::written(start + 1000, 64, hf::Event::Flip);
+  hf::written(start + 1068, 32, hf::Event::Flip);
+  hf::written(start + 1300, 64, hf::Event::Flip);  // gap [1100..1300) = 200 bytes, overlaps [1200..1264)
+  taken = hf::take_for_send(3);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 3);
+  CHECK(taken->first[0].at == 1000 && taken->first[0].len == 64);
+  CHECK(taken->first[1].at == 1068 && taken->first[1].len == 32);
+  CHECK(taken->first[2].at == 1300 && taken->first[2].len == 64);
+  hf::cards_own({});
+
+  pf::detail::force_copy_coalesce_gap(std::nullopt);
+  rg::detail::reset();
+  hd::reset();
+  free_blocks();
+  hf::set_heapfeed_hooks(before);
+  st::set_staging_hooks(staging_before);
+}
+
+TEST(gpu_heapfeed_transient_pool_partial_drain_and_overlap_split_safety) {
+  namespace pf = gpu::perf_flags;
+  namespace rg = gpu::regions;
+  const auto staging_before = st::staging_hooks();
+  const auto before = hf::heapfeed_hooks();
+  hd::reset();
+  rg::detail::reset();
+  pf::detail::force_copy_coalesce_gap(256);
+  g_finished = 0;
+  g_no_memory = false;
+  g_times = false;
+  st::set_staging_hooks(plain_staging());
+  hf::set_heapfeed_hooks(plain_feed());
+  hf::hooked();
+
+  constexpr usize kHeap = 6 << 20;
+  std::vector<u8> title(kHeap, 0x11);
+  const usize start = reinterpret_cast<usize>(title.data());
+  REQUIRE(hf::fill(std::make_shared<const int>(1), start, kHeap, nullptr));
+  REQUIRE(hf::take_for_send(1).has_value());
+
+  // 1) A <=256-byte gap overlapping transient_pool(from, to) must NOT be bridged.
+  hf::transient_pool(start + 150, start + 250);
+  hf::written(start + 100, 64, hf::Event::Flip);
+  hf::written(start + 260, 64, hf::Event::Flip);  // gap [164..260) = 96 bytes, overlaps [150..250)
+  hf::written(start + 340, 32, hf::Event::Flip);  // gap [324..340) = 16 bytes, outside transient_pool
+  auto taken = hf::take_for_send(2);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 3);
+  CHECK(taken->first[0].at == 100 && taken->first[0].len == 64 && taken->first[0].pieces == 1);
+  CHECK(taken->first[1].at == 260 && taken->first[1].len == 64 && taken->first[1].pieces == 1);
+  CHECK(taken->first[2].at == 340 && taken->first[2].len == 32 && taken->first[2].pieces == 1);
+  hf::transient_pool(0, 0);
+
+  // 2) Partial take_for_send(n, most) must NOT bridge <=256-byte gaps via live memory.
+  hf::written(start + 1000, 64, hf::Event::Flip);
+  hf::written(start + 1100, 64, hf::Event::Flip);
+  hf::written(start + 1200, 64, hf::Event::Flip);
+  hf::written(start + 1300, 64, hf::Event::Flip);
+  taken = hf::take_for_send(3, 3);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 3);
+  CHECK(taken->first[0].at == 1000 && taken->first[0].len == 64 && taken->first[0].pieces == 1);
+  CHECK(taken->first[1].at == 1100 && taken->first[1].len == 64 && taken->first[1].pieces == 1);
+  CHECK(taken->first[2].at == 1200 && taken->first[2].len == 64 && taken->first[2].pieces == 1);
+  auto tail = hf::take_for_send(4);
+  REQUIRE(tail.has_value());
+  REQUIRE(tail->first.size() == 1);
+  CHECK(tail->first[0].at == 1300 && tail->first[0].len == 64 && tail->first[0].pieces == 1);
+
+  // 3) Overlapping writes spanning > kArenaPieceMost (4 MiB) must fall back to original arrival order.
+  g_finished = 4;
+  constexpr usize kMiB = 1u << 20;
+  constexpr usize kLen = kMiB + (kMiB / 2);  // 1.5 MiB
+  // Arrival order: [3 MiB, 4.5 MiB), [0, 1.5 MiB), [1 MiB, 2.5 MiB), [2 MiB, 3.5 MiB).
+  // Sorted by offset, the first 3 form a 3-member group [0..3.5 MiB), and the 4th overlaps
+  // [2 MiB..3.5 MiB) while pushing total span to 4.5 MiB > kArenaPieceMost.
+  hf::written(start + 3 * kMiB, kLen, hf::Event::Flip);
+  hf::written(start + 0 * kMiB, kLen, hf::Event::Flip);
+  hf::written(start + 1 * kMiB, kLen, hf::Event::Flip);
+  hf::written(start + 2 * kMiB, kLen, hf::Event::Flip);
+  taken = hf::take_for_send(5);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->first.size() == 4);
+  CHECK(taken->first[0].at == 3 * kMiB && taken->first[0].len == kLen && taken->first[0].pieces == 1);
+  CHECK(taken->first[1].at == 0 * kMiB && taken->first[1].len == kLen && taken->first[1].pieces == 1);
+  CHECK(taken->first[2].at == 1 * kMiB && taken->first[2].len == kLen && taken->first[2].pieces == 1);
+  CHECK(taken->first[3].at == 2 * kMiB && taken->first[3].len == kLen && taken->first[3].pieces == 1);
+
+  pf::detail::force_copy_coalesce_gap(std::nullopt);
+  rg::detail::reset();
+  hd::reset();
+  free_blocks();
+  hf::set_heapfeed_hooks(before);
+  st::set_staging_hooks(staging_before);
+}

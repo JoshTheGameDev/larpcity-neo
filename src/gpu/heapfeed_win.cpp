@@ -190,13 +190,15 @@ void lie_line(f64 frames) {
   if (const auto text = lie_text(c, frames)) log_text(Level::Info, kModule, *text);
 }
 
-bool can_bridge_gap(usize heap_start, u64 gap_at, u64 gap_len, std::span<const Range> cards_own) noexcept {
+bool can_bridge_gap(usize heap_start, u64 gap_at, u64 gap_len, std::span<const Range> cards_own,
+                    usize transient_from, usize transient_to) noexcept {
   if (gap_len == 0) return true;
   if (gap_at > ~u64{0} - heap_start) return false;
   const u64 from64 = heap_start + gap_at;
   if (gap_len > ~u64{0} - from64) return false;
   const usize abs_from = static_cast<usize>(from64);
   const usize abs_to = abs_from + static_cast<usize>(gap_len);
+  if (transient_from < transient_to && abs_from < transient_to && abs_to > transient_from) return false;
   const OutsidePieces out = outside(abs_from, abs_to, cards_own);
   if (out.size() != 1 || out[0].first != abs_from || out[0].second != abs_to) return false;
   return !regions::touches_owned(abs_from, static_cast<usize>(gap_len));
@@ -217,6 +219,7 @@ struct CoalesceGroup {
 std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most = ~usize{0}) {
   const bool cursor = most != ~usize{0} && perf_flags::opt_feed_cursor();
   const u32 gap_limit = perf_flags::copy_coalesce_gap();
+  const u32 effective_gap = (most == ~usize{0}) ? gap_limit : 0u;
   std::optional<std::pair<std::vector<Queued>, Kept>> out;
   std::optional<Made> upload;
   std::vector<Queued> copies;
@@ -262,7 +265,7 @@ std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most
     heap_buffer = feed.heap->buffer;
     heap_start = feed.heap->start;
 
-    bool can_coalesce = gap_limit > 0 && copies.size() >= 3;
+    bool can_coalesce = effective_gap > 0 && copies.size() >= 3;
     if (can_coalesce) {
       src_ptrs.clear();
       src_ptrs.reserve(copies.size());
@@ -297,7 +300,10 @@ std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most
 
     groups.clear();
     gaps.clear();
+    const usize transient_from = static_cast<usize>(g_transient[0].load(std::memory_order_relaxed));
+    const usize transient_to = static_cast<usize>(g_transient[1].load(std::memory_order_relaxed));
     bool any_merged = false;
+    bool overlap_split = false;
     for (usize oi = 0; oi < order.size(); ++oi) {
       const usize idx = order[oi];
       const Queued& c = copies[idx];
@@ -312,19 +318,27 @@ std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most
             continue;
           }
           const u64 gap = c.at - g.end;
-          if (gap <= gap_limit && can_bridge_gap(heap_start, g.end, gap, cards_own_snap)) {
+          if (gap <= effective_gap &&
+              can_bridge_gap(heap_start, g.end, gap, cards_own_snap, transient_from, transient_to)) {
             gaps.emplace_back(g.end, gap);
             g.gap_count += 1;
             g.end = new_end;
             g.member_count += 1;
             continue;
           }
+        } else if (c.at < g.end) {
+          overlap_split = true;
+          break;
         }
       }
       if (!groups.empty() && groups.back().member_count >= 3) any_merged = true;
       groups.push_back(CoalesceGroup{c.at, c_end, oi, 1, gaps.size(), 0});
     }
-    if (!groups.empty() && groups.back().member_count >= 3) any_merged = true;
+    if (overlap_split) {
+      any_merged = false;
+    } else if (!groups.empty() && groups.back().member_count >= 3) {
+      any_merged = true;
+    }
 
     if (!any_merged) {
       {

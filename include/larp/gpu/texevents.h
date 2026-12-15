@@ -394,7 +394,9 @@ struct ObjectUpload {
 // The lock mode of the unlock the calling thread is in (the title's lock
 // call, the hle's): none outside one. Mode 1 is a read lock.
 void unlocking(std::optional<u8> mode);
-// resource.rs's events of a texture object.
+// resource.rs's events of a texture object. Explicit write locks flush immediately
+// even while a nested map remains open; unstated nested unmaps debounce for 2 frames.
+// Set LARP_UI_TEX_DIAG=1 to log skipped unmaps.
 void object_created(object::This resource, resource::Creation kind);
 void object_released(object::This resource);
 void object_mapped(object::This resource);
@@ -547,6 +549,8 @@ void reset();
 [[nodiscard]] std::span<const u8> title_runs(u64 address, usize size, std::span<const std::pair<u64, u64>> runs);
 // An object upload for the next drain.
 void push_object(ObjectUpload upload);
+// Flushes pending written nested-mapped objects into object uploads ahead of submission.
+void flush_pending_objects();
 // What the objects part holds: addresses stated or filled, objects with a
 // layout kept, objects mapped.
 struct ObjectSizes {

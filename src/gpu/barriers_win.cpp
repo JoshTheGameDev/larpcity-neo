@@ -10,6 +10,7 @@
 #include "larp/core/log.h"
 #include "larp/core/platform.h"
 #include "larp/core/switch.h"
+#include "larp/gpu/texevents.h"
 #include "larp/shader/emit/emit.h"
 
 namespace larp::gpu::barriers {
@@ -78,6 +79,22 @@ std::pair<std::vector<Texture>, std::vector<Texture>> bracket(const resource::Ho
   return {std::move(there), std::move(back)};
 }
 
+std::pair<std::vector<Texture>, std::vector<Texture>> bracket_copy_dest(const resource::HostTexture& texture) {
+  std::vector<Texture> there;
+  std::vector<Texture> back;
+  for (const auto& [sub, layout] : texture.layouts()) {
+    const auto [to, from] = detail::around_copy_dest(texture.texture, sub, layout);
+    there.push_back(to);
+    back.push_back(from);
+    if (layout == kLayoutUndefined) {
+      // Leaving UNDEFINED to COMMON preserves uploaded texels; HostTexture is
+      // heap-allocated and mutex-protected, so update its tracked layout now.
+      const_cast<resource::HostTexture&>(texture).stated(sub, kLayoutCommon);
+    }
+  }
+  return {std::move(there), std::move(back)};
+}
+
 std::array<Texture, 2> around(ID3D12Resource* texture, const std::array<u32, 6>& sub, u32 layout,
                               u32 access) noexcept {
   u32 to = kLayoutCopySource, used = kSyncCopy;
@@ -105,6 +122,17 @@ void record_textures(ID3D12GraphicsCommandList* list, std::span<const Texture> b
   list7->Release();
 }
 
+void record_copy_barrier(ID3D12GraphicsCommandList* list) {
+  if (list == nullptr) return;
+  ID3D12GraphicsCommandList7* list7 = nullptr;
+  const HRESULT cast = list->QueryInterface(__uuidof(ID3D12GraphicsCommandList7), reinterpret_cast<void**>(&list7));
+  if (FAILED(cast) || list7 == nullptr)
+    fail(std::format("a host list is no ID3D12GraphicsCommandList7 ({:#010x})", static_cast<u32>(cast)));
+  const Global copy{{kSyncCopy, kSyncCopy}, {kAccessCopyDest, kAccessCopyDest}};
+  record(list7, {&copy, 1}, {});
+  list7->Release();
+}
+
 std::array<Texture, 2> depth_written(const resource::HostTexture& texture) noexcept {
   void* const resource = texture.texture;
   const u32 common = kLayoutCommon, write = kLayoutDepthStencilWrite;
@@ -115,6 +143,24 @@ std::array<Texture, 2> depth_written(const resource::HostTexture& texture) noexc
 }
 
 namespace detail {
+
+std::array<Texture, 2> around_copy_dest(ID3D12Resource* texture, const std::array<u32, 6>& sub, u32 layout) noexcept {
+  if (layout == kLayoutUndefined) {
+    // Transitioning back to UNDEFINED after uploading texels allows D3D12 to
+    // discard contents; leave the subresource in COMMON with full post-copy sync.
+    return {Texture{{kSyncNone, kSyncCopy}, {kAccessNoAccess, kAccessCopyDest}, {kLayoutUndefined, kLayoutCopyDest},
+                    texture, sub, 0},
+            Texture{{kSyncCopy, kSyncAll}, {kAccessCopyDest, kAccessCommon}, {kLayoutCopyDest, kLayoutCommon},
+                    texture, sub, 0}};
+  }
+  if (!detail::holds(layout, kAccessCopyDest)) return around(texture, sub, layout, kAccessCopyDest);
+  if (layout == kLayoutCommon || layout == 18) {
+    return {Texture{{kSyncAll, kSyncCopy}, {kAccessCommon, kAccessCopyDest}, {layout, layout}, texture, sub, 0},
+            Texture{{kSyncCopy, kSyncAll}, {kAccessCopyDest, kAccessCommon}, {layout, layout}, texture, sub, 0}};
+  }
+  return {Texture{{kSyncCopy, kSyncCopy}, {kAccessCopyDest, kAccessCopyDest}, {layout, layout}, texture, sub, 0},
+          Texture{{kSyncCopy, kSyncCopy}, {kAccessCopyDest, kAccessCopyDest}, {layout, layout}, texture, sub, 0}};
+}
 
 void read(u32 count, const u8* groups, Read& read) {
   read.kept.clear();
@@ -187,8 +233,20 @@ void Read::texture(const TextureRecord& r) {
   // HostTexture::rest): its uses move it.
   if (copy->rest().has_value()) return;
   const bool depth_unordered = resource::depth_and_unordered(resource) && !resource::native_depth_uav(resource);
-  const Side before = side(r.layout[0], r.access[0], r.sync[0], depth_unordered);
+  Side before = side(r.layout[0], r.access[0], r.sync[0], depth_unordered);
   const Side after = side(r.layout[1], r.access[1], r.sync[1], depth_unordered);
+  const bool read_after = after.layout == kLayoutCommon || after.layout == kLayoutGenericRead ||
+                          after.layout == kLayoutShaderResource || after.layout == kLayoutCopySource ||
+                          after.layout == kLayoutDirectGenericRead;
+  u32 flags = r.flags;
+  if (read_after && copy->filled() && texevents::object_told(resource)) {
+    // Preserve CPU-uploaded texels when the title leaves UNDEFINED or sets DISCARD
+    // (valid on console UMA, destructive on discrete PC D3D12).
+    if (before.layout == kLayoutUndefined) {
+      before = Side{kLayoutCommon, kAccessCommon, kSyncAll};
+    }
+    flags &= ~u32{1};  // clear D3D12_TEXTURE_BARRIER_FLAG_DISCARD
+  }
   usize at = 0;
   while (at < copies.size() && copies[at] != copy) ++at;
   if (at == copies.size()) copies.push_back(copy);
@@ -209,7 +267,7 @@ void Read::texture(const TextureRecord& r) {
                              {before.layout, after.layout},
                              copy->texture,
                              r.sub,
-                             r.flags});
+                             flags});
   says.emplace_back(at, written_layout(r.layout[1]));
 }
 

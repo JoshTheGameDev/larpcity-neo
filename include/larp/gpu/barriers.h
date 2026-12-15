@@ -303,6 +303,14 @@ void read(u32 count, const u8* groups, Read& read);
   return {{kSyncCopy, kSyncAll}, {kAccessCopySource | kAccessCopyDest, kAccessCommon}};
 }
 
+// The two barriers taking subresources `sub` of `texture` in `layout` to
+// COPY_DEST and back, including same-layout sync/cache-flush barriers when
+// `layout` already holds COPY_DEST (COMMON, DIRECT_QUEUE_COMMON, COPY_DEST,
+// DIRECT_QUEUE_COPY_DEST). A subresource in UNDEFINED transitions to COPY_DEST
+// and exits to COMMON so uploaded texels are never discarded.
+[[nodiscard]] std::array<Texture, 2> around_copy_dest(ID3D12Resource* texture, const std::array<u32, 6>& sub,
+                                                      u32 layout) noexcept;
+
 }  // namespace detail
 
 constexpr bool Global::global_takes() const noexcept {
@@ -337,6 +345,13 @@ constexpr bool Global::known() const noexcept {
 [[nodiscard]] std::pair<std::vector<Texture>, std::vector<Texture>> bracket(const resource::HostTexture& texture,
                                                                            u32 access);
 
+// Like bracket(texture, kAccessCopyDest), but emits same-layout sync/cache-flush
+// barriers for subresources already in COMMON or COPY_DEST layouts so deferred
+// prelude uploads synchronize with commands in the same ExecuteCommandLists batch,
+// and updates any UNDEFINED subresource to COMMON after leaving UNDEFINED.
+[[nodiscard]] std::pair<std::vector<Texture>, std::vector<Texture>> bracket_copy_dest(
+    const resource::HostTexture& texture);
+
 // The two barriers that take the subresources `sub` of `texture` from
 // `layout` to the layout of `access` (COPY_SOURCE, COPY_DEST or
 // SHADER_RESOURCE) and back.
@@ -346,6 +361,10 @@ constexpr bool Global::known() const noexcept {
 // One Barrier call of the texture barriers `barriers` into `list`, a list of
 // the layer's own (nothing for none).
 void record_textures(ID3D12GraphicsCommandList* list, std::span<const Texture> barriers);
+
+// Records a global COPY -> COPY (COPY_DEST -> COPY_DEST) enhanced barrier into
+// `list` to order split async texture copy batches targeting the same resource.
+void record_copy_barrier(ID3D12GraphicsCommandList* list);
 
 // The barriers that take the whole of a depth texture from the common layout
 // to DEPTH_STENCIL_WRITE and back: around the pass that draws a depth plane's

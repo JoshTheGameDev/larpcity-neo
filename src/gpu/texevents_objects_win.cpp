@@ -7,6 +7,7 @@
 #include <d3d12.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <functional>
@@ -18,7 +19,9 @@
 
 #include "larp/core/log.h"
 #include "larp/gpu/descriptor_host.h"
+#include "larp/gpu/formats.h"
 #include "larp/gpu/frame.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/texevents.h"
 
 namespace larp::gpu::texevents {
@@ -81,10 +84,81 @@ thread_local u8 t_unlocking = 0;
 
 usize key_of(object::This resource) noexcept { return reinterpret_cast<usize>(resource); }
 
+bool is_dynamic_2d_atlas(object::This resource) noexcept {
+  const auto memory = resource::texture_memory(resource);
+  if (!memory) return false;
+  const formats::ResourceDesc& desc = memory->second;
+  return desc.dimension == formats::kTexture2d && desc.mip_levels == 1 &&
+         desc.depth_or_array_size >= 1 && desc.depth_or_array_size <= 8 &&
+         desc.width <= 4096 && desc.height <= 4096;
+}
+
 std::string hex(u64 v) {
   char text[24];
   std::snprintf(text, sizeof text, "0x%llx", static_cast<unsigned long long>(v));
   return text;
+}
+
+enum class SkipReason : usize {
+  NestedDeferred = 0,
+  ReadLock,
+  HostSideUnstated,
+  NotEvented,
+  NoMemory,
+  FeedEmpty,
+  Count,
+};
+
+constexpr const char* skip_reason_name(SkipReason reason) noexcept {
+  switch (reason) {
+    case SkipReason::NestedDeferred: return "nested_deferred";
+    case SkipReason::ReadLock: return "read_lock";
+    case SkipReason::HostSideUnstated: return "host_side_unstated";
+    case SkipReason::NotEvented: return "not_evented";
+    case SkipReason::NoMemory: return "no_memory";
+    case SkipReason::FeedEmpty: return "feed_empty";
+    case SkipReason::Count: return "unknown";
+  }
+  return "unknown";
+}
+
+void log_skipped_unmap(SkipReason reason, object::This resource, u8 mode, bool host_side, usize open_maps,
+                       bool stated_now, bool evented, bool flagged, bool wrote,
+                       std::optional<bool> has_mem = std::nullopt,
+                       std::optional<std::string_view> excluded = std::nullopt) {
+  if (!perf_flags::ui_tex_diag()) return;
+  constexpr u64 kReadLockCap = 8;
+  constexpr u64 kOtherReasonCap = 64;
+  static std::array<std::atomic<u64>, static_cast<usize>(SkipReason::Count)> counts{};
+  const u64 cap = reason == SkipReason::ReadLock ? kReadLockCap : kOtherReasonCap;
+  if (counts[static_cast<usize>(reason)].fetch_add(1, kRelaxed) >= cap) return;
+  std::string line = "texture events: skipped object_unmapped reason=" + std::string(skip_reason_name(reason)) +
+                     " resource=" + hex(key_of(resource)) + " mode=" + std::to_string(mode) +
+                     " host_side=" + (host_side ? "true" : "false") +
+                     " flagged=" + (flagged ? "true" : "false") +
+                     " wrote=" + (wrote ? "true" : "false") +
+                     " open_maps=" + std::to_string(open_maps) +
+                     " stated_now=" + (stated_now ? "true" : "false") +
+                     " evented=" + (evented ? "true" : "false");
+  if (has_mem.has_value()) line += std::string(" has_mem=") + (*has_mem ? "true" : "false");
+  if (excluded.has_value()) line += " excluded=" + std::string(*excluded);
+  line += " shape=" + resource::shape(resource);
+  log_text(Level::Info, kModule, line);
+}
+
+void log_uploaded_object(object::This resource, u64 address, u8 mode, usize open_maps, bool from_pending,
+                         usize uploaded) {
+  if (!perf_flags::ui_tex_diag()) return;
+  const auto memory = resource::texture_memory(resource);
+  if (!memory || memory->second.dimension != formats::kTexture2d) return;
+  static std::atomic<u64> count{0};
+  if (count.fetch_add(1, kRelaxed) >= 64) return;
+  const std::string line = "texture events: uploaded object resource=" + hex(key_of(resource)) +
+                           " at=" + hex(address) + " mode=" + std::to_string(mode) +
+                           " open_maps=" + std::to_string(open_maps) +
+                           " from_pending=" + (from_pending ? "true" : "false") +
+                           " uploaded=" + std::to_string(uploaded) + " shape=" + resource::shape(resource);
+  log_text(Level::Info, kModule, line);
 }
 
 // The title stated the memory at `address` and nothing was uploaded for it
@@ -248,7 +322,7 @@ std::string layouts_text(const resource::HostTexture& host) {
 
 // A lock that may write wrote a texture the host writes or wrote: its memory
 // goes into its host copy.
-void lock_written(object::This resource, u8 mode, bool flagged, bool wrote) {
+void lock_written(object::This resource, u8 mode, bool flagged, bool wrote, usize open_depth, bool from_pending) {
   const auto memory = resource::texture_memory(resource);
   if (!memory) return;
   if (const auto why = resource::lock_excluded(resource)) {
@@ -286,10 +360,16 @@ void lock_written(object::This resource, u8 mode, bool flagged, bool wrote) {
                    " seen=(its creation chain: diagnostics builds)");
     }
   }
-  if (!host) return;
   std::vector<resource::AtAddress> found;
-  found.push_back(resource::AtAddress{resource, false, memory->second, std::move(host)});
-  (void)feed(address, std::move(found), Fill::Unmap, true, 0);
+  if (host) found.push_back(resource::AtAddress{resource, false, memory->second, std::move(host)});
+  if (resource::addressed(resource)) {
+    for (resource::AtAddress& at : resource::textures_at(address)) {
+      if (at.resource != resource) found.push_back(std::move(at));
+    }
+  }
+  if (found.empty()) return;
+  const usize uploaded = feed(address, std::move(found), Fill::Unmap, true, 0);
+  if (uploaded > 0) log_uploaded_object(resource, address, mode, open_depth, from_pending, uploaded);
 }
 
 void video_plane(u64 address, usize at, u32 plane, u32 set) {
@@ -352,48 +432,79 @@ void object_unmapped(object::This resource) {
   const bool flagged = !resource::title_fills(resource);
   const bool wrote = resource::host_wrote(resource);
   const bool host_side = flagged || wrote;
+  const bool atlas_immediate = !host_side && is_dynamic_2d_atlas(resource);
   // A read lock writes nothing; an unmap with no lock mode is not a
   // statement that the title wrote.
   bool written = mode != kReadLock;
   bool stated_now = mode != 0 && mode != kReadLock;
   const u64 frame = frame::current();
+  usize open_depth = 0;
   {
     const std::lock_guard lock(g_objects_mu);
     const usize key = key_of(resource);
     if (const auto e = g_objects.open.find(key); e != g_objects.open.end()) {
       Open& open = e->second;
       if (!open.maps.empty()) open.maps.pop_back();
+      open_depth = open.maps.size();
       open.written = open.written || written;
       open.stated = open.stated || stated_now;
       written = open.written;
       stated_now = open.stated;
       if (open.maps.empty()) {
         g_objects.open.erase(e);
-      } else if (written && !open.recent(frame)) {
-        // (Kept open by a map with no unmap: what was written goes up now.)
+      } else if (written && (stated_now || atlas_immediate || !open.recent(frame))) {
+        // Explicit write lock/unlock and 1-mip 2D dynamic atlases flush immediately even while
+        // a nested/persistent map remains open; keep the 2-frame debounce for unstated nested
+        // unmaps on multi-mip textures.
         open.written = false;
         open.stated = false;
       } else {
         // Not the last unmap.
+        log_skipped_unmap(SkipReason::NestedDeferred, resource, mode, host_side, open_depth, stated_now,
+                          resource::evented(resource), flagged, wrote);
         return;
       }
     }
   }
-  if (!written) return;
-  if (host_side) {
-    if (stated_now) lock_written(resource, mode, flagged, wrote);
+  const bool evented = resource::evented(resource);
+  if (!written) {
+    log_skipped_unmap(SkipReason::ReadLock, resource, mode, host_side, open_depth, stated_now, evented, flagged, wrote);
     return;
   }
-  if (!resource::evented(resource)) return;
+  if (host_side) {
+    if (stated_now) {
+      lock_written(resource, mode, flagged, wrote, open_depth, false);
+      return;
+    }
+    const auto memory = resource::texture_memory(resource);
+    const auto excluded = resource::lock_excluded(resource);
+    log_skipped_unmap(SkipReason::HostSideUnstated, resource, mode, host_side, open_depth, stated_now, evented,
+                      flagged, wrote, memory.has_value(), excluded);
+    return;
+  }
+  if (!evented) {
+    log_skipped_unmap(SkipReason::NotEvented, resource, mode, host_side, open_depth, stated_now, evented, flagged,
+                      wrote);
+    return;
+  }
   const auto memory = resource::texture_memory(resource);
-  if (!memory) return;
+  if (!memory) {
+    log_skipped_unmap(SkipReason::NoMemory, resource, mode, host_side, open_depth, stated_now, evented, flagged,
+                      wrote);
+    return;
+  }
   const u64 address = reinterpret_cast<u64>(memory->first);
   std::vector<resource::AtAddress> found;
   if (resource::addressed(resource))
     found = resource::textures_at(address);
   else
     found.push_back(resource::AtAddress{resource, false, memory->second, resource::host_copy_made(resource)});
-  (void)feed(address, std::move(found), Fill::Unmap, false, 0);
+  const usize uploaded = feed(address, std::move(found), Fill::Unmap, false, 0);
+  if (uploaded > 0)
+    log_uploaded_object(resource, address, mode, open_depth, false, uploaded);
+  else
+    log_skipped_unmap(SkipReason::FeedEmpty, resource, mode, host_side, open_depth, stated_now, evented, flagged, wrote,
+                      true);
 }
 
 void object_made(object::This resource, const std::shared_ptr<resource::HostTexture>& host) {
@@ -482,6 +593,53 @@ void install() {
 }
 
 namespace detail {
+
+void flush_pending_objects() {
+  struct Pending {
+    usize key = 0;
+    bool stated = false;
+    usize open_maps = 0;
+  };
+  std::vector<Pending> pending;
+  {
+    const std::lock_guard lock(g_objects_mu);
+    for (auto& [key, open] : g_objects.open) {
+      if (!open.written) continue;
+      pending.push_back(Pending{key, open.stated, open.maps.size()});
+      open.written = false;
+      open.stated = false;
+    }
+  }
+  for (const Pending& item : pending) {
+    // Pin the title object outside g_objects_mu to prevent concurrent release
+    // and avoid lock-order inversion with resource tables.
+    const resource::TextureHold hold(item.key);
+    if (!hold) continue;
+    const object::This resource = hold.get();
+    const bool flagged = !resource::title_fills(resource);
+    const bool wrote = resource::host_wrote(resource);
+    const bool host_side = flagged || wrote;
+    if (host_side) {
+      if (item.stated) lock_written(resource, 0, flagged, wrote, item.open_maps, true);
+      continue;
+    }
+    if (!resource::evented(resource)) continue;
+    const auto memory = resource::texture_memory(resource);
+    if (!memory) continue;
+    const u64 address = reinterpret_cast<u64>(memory->first);
+    std::vector<resource::AtAddress> found;
+    if (resource::addressed(resource))
+      found = resource::textures_at(address);
+    else
+      found.push_back(resource::AtAddress{resource, false, memory->second, resource::host_copy_made(resource)});
+    const usize uploaded = feed(address, std::move(found), Fill::Unmap, false, 0);
+    if (uploaded > 0)
+      log_uploaded_object(resource, address, 0, item.open_maps, true, uploaded);
+    else
+      log_skipped_unmap(SkipReason::FeedEmpty, resource, 0, host_side, item.open_maps, item.stated, true, flagged,
+                        wrote, true);
+  }
+}
 
 ObjectSizes object_sizes() {
   const std::lock_guard lock(g_objects_mu);

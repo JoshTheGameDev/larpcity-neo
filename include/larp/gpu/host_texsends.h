@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -109,6 +110,9 @@ struct TexSendCalls {
                            const Footprint& footprint) = nullptr;
   // Returns true if emitted via ID3D12GraphicsCommandList12::CopyTextureRegions; false falls back to copy_from_buffer.
   bool (*copy_textures_async)(ID3D12GraphicsCommandList* list, std::span<const TextureBufferCopy> copies) = nullptr;
+  // Returns true when copy_textures_async is active for `list`; null falls back to checking copy_textures_async != nullptr.
+  bool (*copy_textures_async_enabled)(ID3D12GraphicsCommandList* list) = nullptr;
+  void (*copy_barrier)(ID3D12GraphicsCommandList* list) = nullptr;
   void (*copy_texture)(ID3D12GraphicsCommandList* list, ID3D12Resource* to, u32 to_sub, ID3D12Resource* from,
                        u32 from_sub) = nullptr;
   // ---- held until the submission finished: host::retire ----
@@ -172,6 +176,10 @@ void fill_texsends_hooks();
 namespace detail {
 // card_ready's answer forgotten (tests, the refdiff's cases).
 void reset_card_ready() noexcept;
+// Returns empty string_view when `copies` may execute via CopyTextureRegions;
+// otherwise returns a stable diagnostic reason string for fallback.
+[[nodiscard]] std::string_view async_texture_copy_reject_reason(
+    std::span<const TextureBufferCopy> copies, bool share_pool_active) noexcept;
 }  // namespace detail
 
 }  // namespace larp::gpu::host

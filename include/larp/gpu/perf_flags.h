@@ -45,12 +45,16 @@ namespace larp::gpu::perf_flags {
 [[nodiscard]] bool opt_rt_tlas_fast_build();
 // Opt-in (1 or on): batch disjoint copy-queue buffer copies via ID3D12GraphicsCommandList12::CopyBufferRegions.
 [[nodiscard]] bool opt_async_copy_batch();
+// Opt-in (1 or on): batch disjoint Enhanced-Barrier texture uploads via ID3D12GraphicsCommandList12::CopyTextureRegions.
+[[nodiscard]] bool opt_async_tex_copy_batch();
 // Opt-in (1 or on): native depth/stencil UAVs (Agility 1.621) to skip depth colour twins.
 [[nodiscard]] bool opt_native_depth_uav();
 // Opt-in (1 or on): GPU timeline CopyDescriptors (Agility 1.722 preview, ResourceBindingTier >= 4).
 [[nodiscard]] bool opt_gpu_copy_descriptors();
 // Opt-in (1 or on): ID3D12GraphicsCommandList11 SignalBarrier/WaitBarrier on copy-queue lists.
 [[nodiscard]] bool opt_fence_barriers();
+// Opt-in (1 or on): log UI/dynamic texture upload and async copy batch diagnostics.
+[[nodiscard]] bool ui_tex_diag();
 [[nodiscard]] bool opted_in(std::optional<std::string_view> value) noexcept;
 
 // For tests: a switch's answer whatever the environment says (0 off, 1 on;
@@ -67,9 +71,11 @@ enum class Flag : u8 {
   OptFeedCursor,
   OptRtTlasFastBuild,
   OptAsyncCopyBatch,
+  OptAsyncTexCopyBatch,
   OptNativeDepthUav,
   OptGpuCopyDescriptors,
   OptFenceBarriers,
+  UiTexDiag,
   Count,
 };
 namespace detail {

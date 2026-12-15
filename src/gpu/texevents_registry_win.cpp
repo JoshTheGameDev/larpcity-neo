@@ -1183,6 +1183,7 @@ std::vector<u64> slots_showing(u64 address) {
 // ---- The drain ----
 
 std::vector<ObjectUpload> take_objects() {
+  detail::flush_pending_objects();
   const std::lock_guard lock(g_queue_mu);
   return std::exchange(g_queue.objects, {});
 }

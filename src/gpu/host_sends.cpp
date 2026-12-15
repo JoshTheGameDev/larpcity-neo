@@ -115,7 +115,7 @@ void emit_copy_run(ID3D12GraphicsCommandList* list, copy_stream::Runs& runs, usi
   bool multi_dst = false;
   runs.emit(k, info, opt, [&](usize i, u64 len) {
     const CopyRef& x = copies[i];
-    if (x.to == x.from) safe_batch = false;
+    if (x.to == x.from || len == 0) safe_batch = false;
     if (first_dst == nullptr) {
       first_dst = x.to;
     } else if (x.to != first_dst) {
@@ -151,7 +151,7 @@ bool record_copy_and_scatter(Host& host, u64 number, std::span<const CopyRef> na
   ID3D12Resource* const heap_dst = heap_copies.front().to;
   if (!heap_dst) return false;
   for (const CopyRef& x : native_copies) {
-    if (x.to == heap_dst) return false;
+    if (x.to == heap_dst || x.from == heap_dst) return false;
   }
   for (const CopyRef& h : heap_copies) {
     if (h.class_ != CopyClass::Heap || h.to != heap_dst || !h.from || h.from == heap_dst ||

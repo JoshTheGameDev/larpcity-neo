@@ -119,6 +119,11 @@ bool opt_async_copy_batch() {
   return answer(Flag::OptAsyncCopyBatch, on);
 }
 
+bool opt_async_tex_copy_batch() {
+  static const bool on = read("LARP_ASYNC_TEX_COPY_BATCH", "batched async CopyTextureRegions", false);
+  return answer(Flag::OptAsyncTexCopyBatch, on);
+}
+
 bool opt_native_depth_uav() {
   static const bool on = read("LARP_NATIVE_DEPTH_UAV", "native depth/stencil UAVs (1.621)", false);
   return answer(Flag::OptNativeDepthUav, on);
@@ -132,6 +137,11 @@ bool opt_gpu_copy_descriptors() {
 bool opt_fence_barriers() {
   static const bool on = read("LARP_FENCE_BARRIERS", "command-list fence barriers (1.620+)", false);
   return answer(Flag::OptFenceBarriers, on);
+}
+
+bool ui_tex_diag() {
+  static const bool on = read("LARP_UI_TEX_DIAG", "UI texture upload diagnostics", false);
+  return answer(Flag::UiTexDiag, on);
 }
 
 u32 copy_coalesce_gap() {

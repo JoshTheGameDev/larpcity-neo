@@ -1438,14 +1438,14 @@ bool run(FakeHost* h) {
   return g_dev->GetDeviceRemovedReason() == S_OK;
 }
 
-ob::This make_texture(u32 width, u32 height, u32 flags) {
+ob::This make_texture(u32 width, u32 height, u32 flags, u32 format = 28) {
   rs::ResourceDesc d{};
   d.dimension = fm::kTexture2d;
   d.width = width;
   d.height = height;
   d.depth_or_array_size = 1;
   d.mip_levels = 1;
-  d.format = 28;  // R8G8B8A8_UNORM
+  d.format = format;
   d.sample_count = 1;
   d.flags = flags;
   ob::This t = nullptr;
@@ -1665,8 +1665,93 @@ TEST(gpu_list_copies_and_clears_through_host_d3d12) {
   li::recycle(std::move(taken));
   CHECK(li::detail::idle().first == 1 && host->kept.empty() && host->backs.empty());
   CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk && host_of(list)->open);
+  // Tight sub-rect footprint near end of buffer must not drop (RGBA8 and BC1), while OOB drops safely.
+  const ob::This bc1 = make_texture(64, 64, 0, 71);
+  REQUIRE(bc1 != nullptr);
+  FakeHost* const tight_host = host_of(list);
+  tight_host->fills.clear();
+  std::memset(bytes_of(source) + 65536 - 512, 0x3c, 512);
+  const li::CopyLocation tight_rgba_src{source, 1, {65536 - 512, 28, 16, 16, 1, 256}};
+  const std::array<u32, 6> box_rgba{0, 0, 0, 16, 2, 1};
+  copy_texture(list, &to_filled, 0, 0, 0, &tight_rgba_src, &box_rgba);
+  REQUIRE(tight_host->fills.size() == 1);
+  CHECK(tight_host->fills[0].len == 256 + 16 * 4);
+  const li::CopyLocation to_bc1{bc1, 0, {}};
+  const li::CopyLocation tight_bc1_src{source, 1, {65536 - 512, 71, 64, 64, 1, 256}};
+  const std::array<u32, 6> box_bc1{0, 0, 0, 16, 8, 1};
+  copy_texture(list, &to_bc1, 0, 0, 0, &tight_bc1_src, &box_bc1);
+  REQUIRE(tight_host->fills.size() == 2);
+  CHECK(tight_host->fills[1].len == 256 + (64 / 4) * 8);
+  const std::array<u32, 6> box_oob{0, 0, 0, 16, 16, 1};
+  copy_texture(list, &to_filled, 0, 0, 0, &tight_rgba_src, &box_oob);
+  CHECK(tight_host->fills.size() == 2);
   CHECK(at<Plain>(list, 9)(list) == ob::kOk);
+  qu::Taken tight_taken = li::detach(std::span(&list, 1));
+  REQUIRE(run(tight_host));
+  li::recycle(std::move(tight_taken));
   CHECK(g_dev->GetDeviceRemovedReason() == S_OK);
+  CHECK(drop(bc1) == 0);
+
+  // Unaligned CPU-staged footprints (row_pitch not a multiple of 256) are repitched to 256-byte rows.
+  CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk && host_of(list)->open);
+  FakeHost* const repitch_host = host_of(list);
+  repitch_host->fills.clear();
+  repitch_host->backs.clear();
+  u8* const unaligned_rgba = bytes_of(source) + 2048;
+  for (usize row = 0; row < 16; ++row) {
+    for (usize i = 0; i < 64; ++i) unaligned_rgba[row * 64 + i] = static_cast<u8>((row * 37 + i + 3) & 0xff);
+  }
+  const li::CopyLocation unaligned_rgba_src{source, 1, {2048, 28, 16, 16, 1, 64}};
+  copy_texture(list, &to_filled, 0, 0, 0, &unaligned_rgba_src, nullptr);
+  REQUIRE(repitch_host->fills.size() == 16);
+  for (usize row = 0; row < 16; ++row) {
+    CHECK(repitch_host->fills[row].len == 64);
+    CHECK(repitch_host->fills[row].src == unaligned_rgba + row * 64);
+    CHECK(repitch_host->fills[row].dst == repitch_host->fills[0].dst + row * 256);
+    CHECK(repitch_host->fills[row].from == li::StepFrom::FillFootprint);
+  }
+  const li::CopyLocation to_back_rgba_repitch{back, 1, {32768, 28, 16, 16, 1, 64}};
+  const li::CopyLocation from_filled{filled, 0, {}};
+  copy_texture(list, &to_back_rgba_repitch, 0, 0, 0, &from_filled, nullptr);
+
+  const ob::This r8 = make_texture(32, 8, 0, 61);
+  REQUIRE(r8 != nullptr);
+  u8* const unaligned_r8 = bytes_of(source) + 4096;
+  std::memset(unaligned_r8, 0xaa, 8 * 128);
+  for (usize row = 0; row < 8; ++row) {
+    for (usize i = 0; i < 32; ++i) unaligned_r8[row * 128 + i] = static_cast<u8>((row * 29 + i + 11) & 0xff);
+  }
+  const li::CopyLocation unaligned_r8_src{source, 1, {4096, 61, 32, 8, 1, 128}};
+  const li::CopyLocation to_r8{r8, 0, {}};
+  copy_texture(list, &to_r8, 0, 0, 0, &unaligned_r8_src, nullptr);
+  REQUIRE(repitch_host->fills.size() == 24);
+  for (usize row = 0; row < 8; ++row) {
+    const auto& f = repitch_host->fills[16 + row];
+    CHECK(f.len == 32);
+    CHECK(f.src == unaligned_r8 + row * 128);
+    CHECK(f.dst == repitch_host->fills[16].dst + row * 256);
+    CHECK(f.from == li::StepFrom::FillFootprint);
+  }
+  const li::CopyLocation to_back_r8_repitch{back, 1, {40960, 61, 32, 8, 1, 32}};
+  const li::CopyLocation from_r8{r8, 0, {}};
+  copy_texture(list, &to_back_r8_repitch, 0, 0, 0, &from_r8, nullptr);
+
+  CHECK(at<Plain>(list, 9)(list) == ob::kOk);
+  qu::Taken repitch_taken = li::detach(std::span(&list, 1));
+  REQUIRE(run(repitch_host));
+  bool rgba_repitch_ok = true;
+  for (usize row = 0; row < 16; ++row) {
+    rgba_repitch_ok = rgba_repitch_ok && std::memcmp(got + 32768 + row * 64, unaligned_rgba + row * 64, 64) == 0;
+  }
+  CHECK(rgba_repitch_ok);
+  bool r8_repitch_ok = true;
+  for (usize row = 0; row < 8; ++row) {
+    r8_repitch_ok = r8_repitch_ok && std::memcmp(got + 40960 + row * 32, unaligned_r8 + row * 128, 32) == 0;
+  }
+  CHECK(r8_repitch_ok);
+  CHECK(g_dev->GetDeviceRemovedReason() == S_OK);
+  li::recycle(std::move(repitch_taken));
+  CHECK(drop(r8) == 0);
 
   VirtualFree(reserved, 0, MEM_RELEASE);
   block->Release();

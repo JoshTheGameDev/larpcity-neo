@@ -730,15 +730,55 @@ TEST(gpu_texevents_a_texture_object_goes_up_at_the_titles_statements) {
   lock_cycle(texture, std::nullopt);
   uploads = tx::take_objects();
   CK(uploads.size() == 2 && uploads[0].host == host && uploads[1].copies.size() == 3);
-  // Mapped twice: the upload comes with the last unmap.
+  // Mapped twice with unstated inner unmaps: debounced until submission (take_objects), coalescing into one upload.
+  tx::object_mapped(texture);
+  tx::object_mapped(texture);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(texture);
+  tx::object_mapped(texture);
+  tx::object_unmapped(texture);
+  CK(tx::take_objects().size() == 1 && tx::detail::object_sizes().open == 1);
+  CK(tx::take_objects().empty() && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(texture);
+  tx::unlocking(std::nullopt);
+  CK(tx::take_objects().empty() && tx::detail::object_sizes().open == 0);
+  // Mapped twice with an explicit write lock: flushes immediately without duplicating on outer read unmap.
   tx::object_mapped(texture);
   tx::object_mapped(texture);
   tx::unlocking(u8{2});
   tx::object_unmapped(texture);
-  CK(tx::take_objects().empty() && tx::detail::object_sizes().open == 1);
+  CK(tx::take_objects().size() == 1 && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
   tx::object_unmapped(texture);
   tx::unlocking(std::nullopt);
-  CK(tx::take_objects().size() == 1 && tx::detail::object_sizes().open == 0);
+  CK(tx::take_objects().empty() && tx::detail::object_sizes().open == 0);
+  // 1-mip 64x64 2D dynamic atlas: nested map + unstated unmap flushes immediately.
+  rs::ResourceDesc atlas_desc = d;
+  atlas_desc.mip_levels = 1;
+  ob::This atlas = nullptr;
+  REQUIRE(slot_of<CreateCommitted>(dev, 27)(dev, &kDefaultHeap, 0, &atlas_desc, 0x400, nullptr,
+                                            &rs::kResourceIids[0], &atlas) == ob::kOk);
+  REQUIRE(atlas != nullptr);
+  const auto atlas_mem = rs::texture_memory(atlas);
+  REQUIRE(atlas_mem.has_value() && atlas_mem->first != nullptr);
+  const auto atlas_layout = rs::texture_layout(atlas_mem->second);
+  REQUIRE(atlas_layout.has_value() && !atlas_layout->planes.empty());
+  u8* const atlas_bytes = const_cast<u8*>(atlas_mem->first);
+  for (usize i = 0; i < atlas_layout->planes.front().layout.size; ++i)
+    atlas_bytes[i] = static_cast<u8>((i * 7) ^ 0x5a);
+  lock_cycle(atlas, u8{2});
+  CK(tx::take_objects().size() == 1);
+  tx::object_mapped(atlas);
+  tx::object_mapped(atlas);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(atlas);
+  CK(tx::take_objects().size() == 1 && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(atlas);
+  tx::unlocking(std::nullopt);
+  CK(tx::take_objects().empty() && tx::detail::object_sizes().open == 0);
+  CK(slot_of<ReleaseFn>(atlas, 2)(atlas) == 0);
   // Released: nothing is kept of the object.
   uploads.clear();
   CK(slot_of<ReleaseFn>(texture, 2)(texture) == 0);

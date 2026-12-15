@@ -1,10 +1,12 @@
 // The host-free part of texevents.rs: shapes, runs, and the comparisons a
 // slot's hold is decided by.
+#include <bit>
 #include <cstring>
 #include <utility>
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/device.h"
 #include "larp/gpu/formats.h"
 #include "larp/gpu/texevents.h"
 
@@ -187,4 +189,162 @@ TEST(gpu_texevents_same_texture_and_same_but_place) {
   // 1D views are not compared.
   old[1] = fresh[1] = 2;
   CK(!tx::detail::same_texture(big, old, small, fresh) && !tx::detail::same_but_place(big, old, big, fresh));
+}
+
+TEST(gpu_texevents_object_unmapped_nested_write_flushes_and_read_lock_skips) {
+  using ob = larp::gpu::object::This;
+  using CreateCommitted = larp::gpu::object::Hresult (*)(ob, const rs::HeapProperties*, u32, const rs::ResourceDesc*,
+                                                         u32, const void*, const larp::gpu::object::Iid*, ob*);
+  using Release = u32 (*)(ob);
+  constexpr rs::HeapProperties kDefault = {1, 0, 0, 1, 1};
+  const auto make_tex = [&](u32 flags, u16 mips = 1, u16 slices = 1, u64 width = 64, u32 height = 64) -> ob {
+    const ob dev = gpu::device::device();
+    rs::ResourceDesc d{};
+    d.dimension = gpu::formats::kTexture2d;
+    d.width = width;
+    d.height = height;
+    d.depth_or_array_size = slices;
+    d.mip_levels = mips;
+    d.format = 28;
+    d.sample_count = 1;
+    d.flags = flags;
+    ob out = nullptr;
+    const auto create = std::bit_cast<CreateCommitted>(dev->table()[27]);
+    const auto hr = create(dev, &kDefault, 0, &d, 0, nullptr, &rs::kResourceIids[0], &out);
+    CK(hr == larp::gpu::object::kOk);
+    return out;
+  };
+  const auto drop = [](ob o) { return std::bit_cast<Release>(o->table()[2])(o); };
+
+  tx::detail::reset_objects();
+  const ob tex = make_tex(0);
+  const ob mip_tex = make_tex(0, 3);
+  const ob rt_tex = make_tex(1);
+  const ob rt_tex2 = make_tex(1);
+  REQUIRE(tex != nullptr && mip_tex != nullptr && rt_tex != nullptr && rt_tex2 != nullptr);
+
+  // 1. Read-only unmap (kReadLock = 1) never uploads.
+  tx::object_mapped(tex);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(tex);
+  tx::unlocking(std::nullopt);
+  CK(!tx::object_told(tex));
+  CK(tx::detail::object_sizes().filled == 0 && tx::detail::object_sizes().open == 0);
+
+  // 2. Nested map + explicit write unmap within the same frame flushes immediately.
+  tx::object_mapped(tex);
+  tx::object_mapped(tex);
+  tx::unlocking(u8{2});
+  tx::object_unmapped(tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::object_told(tex));
+  CK(tx::detail::object_sizes().filled == 1 && tx::detail::object_sizes().open == 1);
+
+  // Closing the outer map with a read lock removes the open entry without re-uploading.
+  tx::unlocking(u8{1});
+  tx::object_unmapped(tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::detail::object_sizes().open == 0);
+
+  // 3. Nested map + unstated unmap (mode == 0): 1-mip 2D dynamic atlas flushes immediately,
+  //    while multi-mip textures keep the 2-frame debounce until outer unmap.
+  tx::detail::reset_objects();
+  tx::object_mapped(tex);
+  tx::object_mapped(tex);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(tex);
+  CK(tx::object_told(tex) && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::detail::object_sizes().open == 0);
+
+  tx::detail::reset_objects();
+  tx::object_mapped(mip_tex);
+  tx::object_mapped(mip_tex);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(mip_tex);
+  CK(!tx::object_told(mip_tex) && tx::detail::object_sizes().open == 1);
+  tx::object_unmapped(mip_tex);
+  CK(tx::object_told(mip_tex) && tx::detail::object_sizes().open == 0);
+
+  // 4. Host-side RT texture: nested map + explicit write unmap flushes via lock_written;
+  //    unstated unmap does not overwrite GPU-rendered targets.
+  tx::detail::reset_objects();
+  tx::object_mapped(rt_tex);
+  tx::object_mapped(rt_tex);
+  tx::unlocking(u8{2});
+  tx::object_unmapped(rt_tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::object_told(rt_tex));
+  tx::unlocking(u8{1});
+  tx::object_unmapped(rt_tex);
+  tx::unlocking(std::nullopt);
+
+  tx::object_mapped(rt_tex2);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(rt_tex2);
+  CK(!tx::object_told(rt_tex2));
+
+  CK(drop(rt_tex2) == 0 && drop(rt_tex) == 0 && drop(mip_tex) == 0 && drop(tex) == 0);
+  tx::detail::reset_objects();
+}
+
+TEST(gpu_texevents_take_objects_flushes_pending_and_wide_2d_array_immediate) {
+  using ob = larp::gpu::object::This;
+  using CreateCommitted = larp::gpu::object::Hresult (*)(ob, const rs::HeapProperties*, u32, const rs::ResourceDesc*,
+                                                         u32, const void*, const larp::gpu::object::Iid*, ob*);
+  using Release = u32 (*)(ob);
+  constexpr rs::HeapProperties kDefault = {1, 0, 0, 1, 1};
+  const auto make_tex = [&](u16 mips, u16 slices, u64 width, u32 height) -> ob {
+    const ob dev = gpu::device::device();
+    rs::ResourceDesc d{};
+    d.dimension = gpu::formats::kTexture2d;
+    d.width = width;
+    d.height = height;
+    d.depth_or_array_size = slices;
+    d.mip_levels = mips;
+    d.format = 28;
+    d.sample_count = 1;
+    d.flags = 0;
+    ob out = nullptr;
+    const auto create = std::bit_cast<CreateCommitted>(dev->table()[27]);
+    const auto hr = create(dev, &kDefault, 0, &d, 0, nullptr, &rs::kResourceIids[0], &out);
+    CK(hr == larp::gpu::object::kOk);
+    return out;
+  };
+  const auto drop = [](ob o) { return std::bit_cast<Release>(o->table()[2])(o); };
+
+  tx::detail::reset_objects();
+  const ob mip_tex = make_tex(3, 1, 64, 64);
+  const ob array_tex = make_tex(1, 4, 4096, 64);
+  REQUIRE(mip_tex != nullptr && array_tex != nullptr);
+
+  // 1. Nested unstated unmap on mipped texture stays debounced after unmap, then flushes on take_objects().
+  tx::object_mapped(mip_tex);
+  tx::object_mapped(mip_tex);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(mip_tex);
+  CK(!tx::object_told(mip_tex) && tx::detail::object_sizes().open == 1);
+  (void)tx::take_objects();
+  CK(tx::object_told(mip_tex) && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(mip_tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::detail::object_sizes().open == 0);
+
+  // 2. 1-mip 2D array up to 4096x4096 / 8 slices flushes immediately on nested unmap.
+  tx::detail::reset_objects();
+  tx::object_mapped(array_tex);
+  tx::object_mapped(array_tex);
+  tx::unlocking(std::nullopt);
+  tx::object_unmapped(array_tex);
+  CK(tx::object_told(array_tex) && tx::detail::object_sizes().open == 1);
+  tx::unlocking(u8{1});
+  tx::object_unmapped(array_tex);
+  tx::unlocking(std::nullopt);
+  CK(tx::detail::object_sizes().open == 0);
+
+  CK(drop(array_tex) == 0 && drop(mip_tex) == 0);
+  tx::detail::reset_objects();
 }

@@ -85,4 +85,9 @@ struct Program {
 // one (else null).
 [[nodiscard]] const Program* program(std::string_view hash) noexcept;
 
+// Runtime toggle to skip optional Depth of Field passes (default false).
+void set_skip(bool skip) noexcept;
+[[nodiscard]] bool skip_enabled() noexcept;
+[[nodiscard]] bool skip_program(std::string_view hash) noexcept;
+
 }  // namespace larp::gpu::dof

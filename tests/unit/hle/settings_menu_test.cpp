@@ -351,10 +351,11 @@ TEST(settings_menu_f10_opens_the_classic_panel_on_the_picture_page) {
   CHECK(menu::detail::shown_for_test() == g_panel);
   CHECK(p.columns == 76);
   REQUIRE(p.rows.size() == kRows);
-  // The title and its three tabs, the page's first.
+  // The title and its four tabs, the page's first.
   CHECK(p.rows[0].band == Band::Title);
   CHECK((p.rows[0].spans == std::vector<Span>{{1, "Settings", Tone::Heading},
-                                              {39, "[Picture]", Tone::Value},
+                                              {24, "[Picture]", Tone::Value},
+                                              {35, " Ray Tracing ", Tone::Dim},
                                               {50, " Controls ", Tone::Dim},
                                               {62, " Untested ", Tone::Dim}}));
   const auto list = picture();
@@ -661,7 +662,7 @@ TEST(settings_menu_identifies_the_builtin_neo_layout) {
   hle::gameinput::mouse::detail::reset_for_test(built_in);
   Loaded m("");
   (void)m.press(menu::TOGGLE);
-  (void)m.press(menu::NEXT_PAGE);
+  m.presses(menu::NEXT_PAGE, 2);
   REQUIRE(g_panel.has_value() && g_panel->rows.size() == kRows);
   CHECK(text_at(g_panel->rows[kFirstOption], 34) == "Neo (built-in)");
   CHECK(text_at(g_panel->rows[kFirstOption], 60) == "built-in");
@@ -676,7 +677,7 @@ TEST(settings_menu_driving_distinguishes_a_request_from_active_controls) {
     mouse::detail::reset_for_test(c);
     Loaded m("");
     (void)m.press(menu::TOGGLE, {0x79});
-    (void)m.press(menu::NEXT_PAGE);
+    m.presses(menu::NEXT_PAGE, 2);
     m.presses(menu::DOWN, 6);
     REQUIRE(g_panel.has_value() && g_panel->rows.size() == kRows);
     CHECK(text_at(g_panel->rows[kFirstOption + 6], 34) == value);
@@ -743,7 +744,15 @@ TEST(settings_menu_pages_and_the_controls_tab) {
   (void)m.press(menu::NEXT_PAGE);
   REQUIRE(g_panel.has_value() && g_panel->rows.size() == kRows);
   CHECK((g_panel->rows[0].spans == std::vector<Span>{{1, "Settings", Tone::Heading},
-                                                     {39, " Picture ", Tone::Dim},
+                                                     {24, " Picture ", Tone::Dim},
+                                                     {35, "[Ray Tracing]", Tone::Value},
+                                                     {50, " Controls ", Tone::Dim},
+                                                     {62, " Untested ", Tone::Dim}}));
+  (void)m.press(menu::NEXT_PAGE);
+  REQUIRE(g_panel.has_value() && g_panel->rows.size() == kRows);
+  CHECK((g_panel->rows[0].spans == std::vector<Span>{{1, "Settings", Tone::Heading},
+                                                     {24, " Picture ", Tone::Dim},
+                                                     {35, " Ray Tracing ", Tone::Dim},
                                                      {50, "[Controls]", Tone::Value},
                                                      {62, " Untested ", Tone::Dim}}));
   CHECK(text_at(g_panel->rows[1], 66) == "1/7");
@@ -769,7 +778,7 @@ TEST(settings_menu_pages_and_the_controls_tab) {
     if (s.page == gs::Page::Untested) ++untested;
   CHECK(text_at(g_panel->rows[1], 66) == std::format("1/{}", untested + 1));
   (void)m.press(menu::NEXT_PAGE);
-  CHECK(text_at(g_panel->rows[0], 39) == "[Picture]");
+  CHECK(text_at(g_panel->rows[0], 24) == "[Picture]");
   (void)m.press(menu::PREV_PAGE);
   CHECK(text_at(g_panel->rows[0], 62) == "[Untested]");
   (void)m.press(menu::LEFT);
@@ -842,4 +851,178 @@ TEST(settings_menu_f7_switches_the_first_person_view_and_keeps_it_in_the_file) {
   settings::detail::reset_for_test();
   settings::load(m.path);
   CHECK(g_first_person);
+}
+
+TEST(settings_menu_ray_tracing_tab_toggles_live_and_writes_ray_tracing_section) {
+  std::vector<std::pair<u8, bool>> area_calls;
+  std::vector<u8> ultra_modes;
+  std::vector<u8> sr_res_modes;
+  std::vector<std::pair<bool, bool>> rr_calls;
+  std::vector<std::pair<bool, bool>> shadow_bypass_calls;
+  std::vector<std::pair<bool, bool>> holefill_calls;
+  static auto* s_area = &area_calls;
+  static auto* s_ultra = &ultra_modes;
+  static auto* s_sr_res = &sr_res_modes;
+  static auto* s_rr = &rr_calls;
+  static auto* s_shadow_bypass = &shadow_bypass_calls;
+  static auto* s_holefill = &holefill_calls;
+
+  Loaded m("[ray_tracing]\n");
+  settings::detail::reset_for_test();
+  settings::set_layer(settings::Layer{
+      .rr_ask = [](bool has, bool on) { s_rr->emplace_back(has, on); },
+      .rr_ask_shadow_bypass = [](bool has, bool on) { s_shadow_bypass->emplace_back(has, on); },
+      .rr_ask_holefill_bypass = [](bool has, bool on) { s_holefill->emplace_back(has, on); },
+      .rt_area_set = [](u8 area, bool enabled) { s_area->emplace_back(area, enabled); },
+      .rt_ultra_set_mode = [](u8 mode) { s_ultra->push_back(mode); },
+      .rt_ultra_set_sr_res = [](u8 mode) { s_sr_res->push_back(mode); },
+  });
+  settings::load(m.path);
+  area_calls.clear();
+  ultra_modes.clear();
+  sr_res_modes.clear();
+  rr_calls.clear();
+  shadow_bypass_calls.clear();
+  holefill_calls.clear();
+
+  std::vector<const gs::Setting*> rt_opts;
+  for (const gs::Setting& s : gs::SETTINGS)
+    if (s.page == gs::Page::RayTracing) rt_opts.push_back(&s);
+  const auto rt_row = [&](std::string_view key) -> usize {
+    for (usize i = 0; i < rt_opts.size(); ++i)
+      if (rt_opts[i]->key == key) return i + 1;  // row 0 is RT_SHADOWS_ONLY_ROW
+    return static_cast<usize>(-1);
+  };
+
+  (void)m.press(menu::TOGGLE);
+  (void)m.press(menu::NEXT_PAGE);
+  REQUIRE(g_panel.has_value());
+  CHECK(text_at(g_panel->rows[0], 35) == "[Ray Tracing]");
+  CHECK(text_at(g_panel->rows[1], 1) == "Ray tracing quality, denoiser bypasses, and per-area live toggles.");
+
+  usize cur = 0;
+  const auto move_to = [&](std::string_view key) {
+    const usize target = rt_row(key);
+    REQUIRE(target != static_cast<usize>(-1));
+    while (cur < target) {
+      (void)m.press(menu::DOWN);
+      ++cur;
+    }
+    while (cur > target) {
+      (void)m.press(menu::UP);
+      --cur;
+    }
+  };
+
+  // Toggle rt_gi_trace -> off (default, off, on -> 1 step RIGHT = off)
+  move_to("rt_gi_trace");
+  (void)m.press(menu::CONFIRM);
+  (void)m.press(menu::RIGHT);
+  (void)m.press(menu::CONFIRM);
+  CHECK((area_calls == std::vector<std::pair<u8, bool>>{{0, false}}));
+
+  // Toggle rt_ultra_mode -> raw (default, off, crisp, raw -> 3 steps RIGHT = raw)
+  move_to("rt_ultra_mode");
+  (void)m.press(menu::CONFIRM);
+  m.presses(menu::RIGHT, 3);
+  (void)m.press(menu::CONFIRM);
+  CHECK((ultra_modes == std::vector<u8>{2}));
+
+  // Toggle rt_sr_resolution -> half (default, half, full -> 1 step RIGHT = half)
+  move_to("rt_sr_resolution");
+  (void)m.press(menu::CONFIRM);
+  (void)m.press(menu::RIGHT);
+  (void)m.press(menu::CONFIRM);
+  CHECK((sr_res_modes == std::vector<u8>{1}));
+
+  // Toggle rt_shadows_trace -> on (default, off, on -> 2 steps RIGHT = on)
+  move_to("rt_shadows_trace");
+  (void)m.press(menu::CONFIRM);
+  m.presses(menu::RIGHT, 2);
+  (void)m.press(menu::CONFIRM);
+  CHECK((area_calls == std::vector<std::pair<u8, bool>>{{0, false}, {2, true}}));
+
+  // Toggle dlss_rr -> on, rr_shadow_bypass -> off, rr_holefill_bypass -> on
+  move_to("dlss_rr");
+  (void)m.press(menu::CONFIRM);
+  m.presses(menu::RIGHT, 2);
+  (void)m.press(menu::CONFIRM);
+  CHECK((rr_calls == std::vector<std::pair<bool, bool>>{{true, true}}));
+
+  move_to("rr_shadow_bypass");
+  (void)m.press(menu::CONFIRM);
+  (void)m.press(menu::RIGHT);
+  (void)m.press(menu::CONFIRM);
+  CHECK((shadow_bypass_calls == std::vector<std::pair<bool, bool>>{{true, false}}));
+
+  move_to("rr_holefill_bypass");
+  (void)m.press(menu::CONFIRM);
+  m.presses(menu::RIGHT, 2);
+  (void)m.press(menu::CONFIRM);
+  CHECK((holefill_calls == std::vector<std::pair<bool, bool>>{{true, true}}));
+
+  const std::string saved = read(m.path);
+  CHECK(saved.find("[ray_tracing]\n") != std::string::npos);
+  CHECK(saved.find("rt_gi_trace = off\n") != std::string::npos);
+  CHECK(saved.find("rt_ultra_mode = raw\n") != std::string::npos);
+  CHECK(saved.find("rt_sr_resolution = half\n") != std::string::npos);
+  CHECK(saved.find("rt_shadows_trace = on\n") != std::string::npos);
+  CHECK(saved.find("dlss_rr = on\n") != std::string::npos);
+  CHECK(saved.find("rr_shadow_bypass = off\n") != std::string::npos);
+  CHECK(saved.find("rr_holefill_bypass = on\n") != std::string::npos);
+}
+
+TEST(settings_menu_rt_shadows_only_preset_and_legacy_untested_load) {
+  std::vector<std::pair<u8, bool>> area_calls;
+  static auto* s_area = &area_calls;
+
+  // Existing settings.ini placing promoted RT keys under [untested] must still load cleanly.
+  Loaded m("[untested]\nglobal_illumination_quality = ultra\nrt_dynamic_shadows = on\n");
+  settings::detail::reset_for_test();
+  settings::set_layer(settings::Layer{
+      .rt_area_set = [](u8 area, bool enabled) { s_area->emplace_back(area, enabled); },
+  });
+  settings::load(m.path);
+  CHECK(settings::running_text("global_illumination_quality") == std::string("ultra"));
+  CHECK(settings::running_text("rt_dynamic_shadows") == std::string("on"));
+  area_calls.clear();
+
+  (void)m.press(menu::TOGGLE);
+  (void)m.press(menu::NEXT_PAGE);
+  REQUIRE(g_panel.has_value());
+  CHECK(text_at(g_panel->rows[kFirstOption], 2) == "Preset: RT Shadows only (RTGI/Refl off)");
+  (void)m.press(menu::CONFIRM);
+
+  CHECK((area_calls == std::vector<std::pair<u8, bool>>{{0, false}, {1, false}, {2, true}}));
+  const std::string saved = read(m.path);
+  CHECK(saved.find("rt_gi_trace = off\n") != std::string::npos);
+  CHECK(saved.find("rt_reflections_trace = off\n") != std::string::npos);
+  CHECK(saved.find("rt_shadows_trace = on\n") != std::string::npos);
+  CHECK(saved.find("global_illumination_quality = low\n") != std::string::npos);
+  CHECK(saved.find("rt_directional_shadows = high\n") != std::string::npos);
+  CHECK(saved.find("rt_local_shadows = medium\n") != std::string::npos);
+}
+
+TEST(settings_menu_picture_depth_of_field_toggles_live_and_writes_picture_section) {
+  std::vector<bool> skip_calls;
+  static auto* s_skip = &skip_calls;
+
+  Loaded m("[picture]\n");
+  settings::detail::reset_for_test();
+  settings::set_layer(settings::Layer{
+      .dof_set_skip = [](bool skip) { s_skip->push_back(skip); },
+  });
+  settings::load(m.path);
+  CHECK((skip_calls == std::vector<bool>{false}));
+  skip_calls.clear();
+
+  const usize dof_row = picture_index("depth_of_field");
+  REQUIRE(dof_row != static_cast<usize>(-1));
+  (void)m.press(menu::TOGGLE);
+  m.presses(menu::DOWN, dof_row);
+  (void)m.press(menu::CONFIRM);
+  (void)m.press(menu::RIGHT);  // default -> off
+  (void)m.press(menu::CONFIRM);
+  CHECK((skip_calls == std::vector<bool>{true}));
+  CHECK(read(m.path).find("depth_of_field = off\n") != std::string::npos);
 }

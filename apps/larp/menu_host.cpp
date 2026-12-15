@@ -17,6 +17,10 @@
 #include "larp/ffi/gpu_rust.h"
 #include "larp/ffi/gpu_rust_runtime.h"
 #include "layer_cpp.h"
+#if !defined(LARP_RUST_GPU)
+#include "larp/gpu/rr.h"
+#include "rt_ultra.h"
+#endif
 #endif
 
 namespace larp::app {
@@ -63,6 +67,16 @@ std::string status(game::settings::Target::Tag target) {
     case Tag::FrameGenerator: which = 2; break;
     case Tag::Sharpening: which = 3; break;
     case Tag::TextureDetail: which = 4; break;
+#if !defined(LARP_RUST_GPU)
+    case Tag::DlssRr:
+    case Tag::RrShadowBypass:
+    case Tag::RrHolefillBypass: return layer::cpp() ? gpu::rr::status() : std::string();
+    case Tag::RtUltraMode:
+    case Tag::RtSrResolution:
+    case Tag::RtUltraProbes:
+    case Tag::RtUltraDistScale:
+    case Tag::RtUltraRtgiBatch: return rt_ultra::status();
+#endif
     default: return {};
   }
   std::string text(512, '\0');

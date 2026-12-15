@@ -192,6 +192,18 @@ void DebugWriter::write(const settings::Target& v) {
     case Tag::NvapiCvv: raw("NvapiCvv"); return;
     case Tag::FirstPerson: raw("FirstPerson"); return;
     case Tag::Language: raw("Language"); return;
+    case Tag::DlssRr: raw("DlssRr"); return;
+    case Tag::RrShadowBypass: raw("RrShadowBypass"); return;
+    case Tag::RrHolefillBypass: raw("RrHolefillBypass"); return;
+    case Tag::RtUltraMode: raw("RtUltraMode"); return;
+    case Tag::RtSrResolution: raw("RtSrResolution"); return;
+    case Tag::RtUltraProbes: raw("RtUltraProbes"); return;
+    case Tag::RtUltraDistScale: raw("RtUltraDistScale"); return;
+    case Tag::RtUltraRtgiBatch: raw("RtUltraRtgiBatch"); return;
+    case Tag::RtGiTrace: raw("RtGiTrace"); return;
+    case Tag::RtReflectionsTrace: raw("RtReflectionsTrace"); return;
+    case Tag::RtShadowsTrace: raw("RtShadowsTrace"); return;
+    case Tag::DepthOfField: raw("DepthOfField"); return;
     case Tag::OutputSize:
       raw("OutputSize { width_at: ");
       write(v.width_at);

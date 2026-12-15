@@ -116,7 +116,7 @@ void clear_settings_env() {
 
 TEST(release_settings_table_has_the_released_options) {
   // The legacy AMD flavor has the AMD line's Anti-Lag 2 option too (core/flavor.h), after Reflex.
-  CHECK(gs::SETTINGS.size() == (larp::flavor::kAmdSettings ? 104u : 103u));
+  CHECK(gs::SETTINGS.size() == (larp::flavor::kAmdSettings ? 116u : 115u));
   {
     const auto antilag = std::ranges::find_if(gs::SETTINGS, [](const gs::Setting& s) { return s.key == "antilag2"; });
     CHECK((antilag != gs::SETTINGS.end()) == larp::flavor::kAmdSettings);

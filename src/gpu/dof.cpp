@@ -1,5 +1,9 @@
 #include "larp/gpu/dof.h"
 
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
+
 namespace larp::gpu::dof {
 namespace {
 
@@ -54,6 +58,56 @@ const Program* program(std::string_view hash) noexcept {
   for (const Program& p : kPrograms)
     if (p.hash == hash) return &p;
   return nullptr;
+}
+
+namespace {
+
+std::atomic<u8> g_skip_override{0};  // 0 = unset (check LARP_DOF), 1 = keep DoF, 2 = skip DoF
+
+bool env_skip_dof() noexcept {
+  static const bool cached = []() noexcept -> bool {
+    const char* const raw = std::getenv("LARP_DOF");  // NOLINT(concurrency-mt-unsafe)
+    if (raw == nullptr) return false;
+    std::string_view s(raw);
+    const auto is_blank = [](char c) noexcept { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    while (!s.empty() && is_blank(s.front())) s.remove_prefix(1);
+    while (!s.empty() && is_blank(s.back())) s.remove_suffix(1);
+    const auto ieq = [&](std::string_view lit) noexcept {
+      if (s.size() != lit.size()) return false;
+      for (usize i = 0; i < s.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(s[i])) != static_cast<unsigned char>(lit[i])) return false;
+      }
+      return true;
+    };
+    return ieq("0") || ieq("off") || ieq("false") || ieq("no");
+  }();
+  return cached;
+}
+
+}  // namespace
+
+void set_skip(bool skip) noexcept { g_skip_override.store(skip ? 2u : 1u, std::memory_order_relaxed); }
+
+bool skip_enabled() noexcept {
+  switch (g_skip_override.load(std::memory_order_relaxed)) {
+    case 1: return false;
+    case 2: return true;
+    default: return env_skip_dof();
+  }
+}
+
+bool skip_program(std::string_view hash) noexcept {
+  if (!skip_enabled() || hash.size() != 16) return false;
+  const Program* const p = program(hash);
+  if (p == nullptr) return false;
+  switch (p->role) {
+    case Role::Downsample:
+    case Role::Classify:
+    case Role::Prefilter:
+    case Role::Blur: return true;
+    case Role::Composite: return p->hash == "456f02b52910aabc";
+    default: return false;
+  }
 }
 
 }  // namespace larp::gpu::dof

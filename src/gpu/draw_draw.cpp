@@ -2,7 +2,9 @@
 // layer's modules. See draw_draw.h.
 #include "larp/gpu/draw_draw.h"
 
+#include <algorithm>
 #include <atomic>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -12,6 +14,7 @@
 
 #include "larp/core/log.h"
 #include "larp/gpu/descriptor.h"
+#include "larp/gpu/dof.h"
 #include "larp/gpu/dxgi.h"
 #include "larp/gpu/host_list.h"
 #include "larp/gpu/hud_layout.h"
@@ -92,15 +95,35 @@ struct DrawReal {
   static void queried(const State& st, const HostList* list, bool ran) { draw::queried(st, list, ran); }
 };
 
+bool should_skip_dof_draw(usize pipeline_addr) {
+  if (!dof::skip_enabled()) return false;
+  const pipeline::HostPipeline* const p = pipeline::host_pipeline(as_this(pipeline_addr));
+  if (p == nullptr) return false;
+  for (const auto& stage : p->stages) {
+    if (stage.shader && dof::skip_program(stage.shader->hash)) {
+      static std::atomic<bool> logged{false};
+      if (!logged.exchange(true, std::memory_order_relaxed)) {
+        const dof::Program* const dp = dof::program(stage.shader->hash);
+        log_text(Level::Info, kModule,
+                 std::format("DoF skip: dropping draw pass {} ({})", stage.shader->hash, dp ? dp->name : "unknown"));
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 void draw(State& state, const HostList* list, u32 vertices, u32 instances, u32 first, u32 first_instance) {
+  if (should_skip_dof_draw(state.pipeline)) return;
   DrawReal a;
   draw_by(a, state, list, vertices, instances, first, first_instance);
 }
 
 void draw_indexed(State& state, const HostList* list, u32 indices, u32 instances, u32 first, i32 base,
                   u32 first_instance) {
+  if (should_skip_dof_draw(state.pipeline)) return;
   DrawReal a;
   draw_indexed_by(a, state, list, indices, instances, first, base, first_instance);
 }

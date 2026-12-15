@@ -1,0 +1,110 @@
+name: Neo build and test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neo-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python tools
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Enable mesh pair checksum tests
+        run: 'python -m pip install --only-binary=:all: blake3==1.0.12'
+      - name: Test diagnostics, benchmarks, reports and mesh tools
+        run: python -X utf8 -m unittest discover -s tests -v
+      - name: Test pipeline ranking
+        run: python -X utf8 -m unittest discover -s tools -v
+
+  windows:
+    name: Windows x64 (${{ matrix.profile }})
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: NVIDIA
+            flavor: release
+            avx2: 'ON'
+          - profile: AMD
+            flavor: amd
+            avx2: 'OFF'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure and build native C++ targets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 tools are required' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+
+          # Require DXC so CMake registers both shader probes even on a CPU-only runner.
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\dxc.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (!$dxc) { throw 'Install the Windows SDK with DXC' }
+          $options = @(
+            '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DLARP_TESTS=ON', '-DNEO_RELEASE=OFF',
+            '-DLARP_CPP_GPU=ON', '-DLARP_RUST_GPU=OFF', "-DLARP_DXC=$($dxc.FullName)",
+            '-DLARP_RUST_SRC=${{ matrix.flavor }}', '-DLARP_AVX2=${{ matrix.avx2 }}'
+          )
+          cmake -S . -B build -G Ninja @options
+          cmake --build build --parallel 4 --target all mesh_pack pipeline_index
+      - name: Run CTest including launcher and shader tests
+        run: ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 -j 1 --output-junit results.xml
+      - name: Report CTest totals and skipped probes
+        if: always() && hashFiles('build/results.xml') != ''
+        shell: pwsh
+        run: |
+          [xml]$report = Get-Content build/results.xml -Raw
+          $suite = $report.testsuite
+          "### ${{ matrix.profile }} CTest" >> $env:GITHUB_STEP_SUMMARY
+          "$($suite.tests) tests, $($suite.failures) failed, $($suite.skipped) skipped" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($test in $suite.testcase) {
+            if ($test.status -ne 'run') { "$($test.name) - $($test.status)" >> $env:GITHUB_STEP_SUMMARY }
+          }
+      - name: Check unit test order independence
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .\build\larp_unit.exe --reverse
+          .\build\larp_unit.exe --shuffle=131215
+
+  checks:
+    name: Neo CI
+    needs: [python, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all suites to succeed
+        env:
+          PYTHON_RESULT: ${{ needs.python.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          echo "Python tools $PYTHON_RESULT, Windows builds and tests $WINDOWS_RESULT"
+          test "$PYTHON_RESULT" = success && test "$WINDOWS_RESULT" = success

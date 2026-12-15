@@ -305,7 +305,7 @@ void submit_begin() {
   mark(*a, frame, Kind::SubmitStart);
 }
 
-u64 present_begin() {
+u64 claim_present_frame() {
   const Api* const a = api();
   if (a == nullptr) return 0;
   Frame current;
@@ -319,10 +319,26 @@ u64 present_begin() {
     }
   }
   (current.second ? g_of_a_tick : g_of_their_own).fetch_add(1, kRelaxed);
-  mark(*a, current.first, Kind::SubmitEnd);
-  mark(*a, current.first, Kind::PresentStart);
   g_presenting.store(current.first, kRelaxed);
   return current.first;
+}
+
+void mark_submit_end(u64 frame) {
+  if (frame == 0) return;
+  if (const Api* const a = api()) mark(*a, frame, Kind::SubmitEnd);
+}
+
+void mark_present_start(u64 frame) {
+  if (frame == 0) return;
+  if (const Api* const a = api()) mark(*a, frame, Kind::PresentStart);
+}
+
+u64 present_begin() {
+  const u64 frame = claim_present_frame();
+  if (frame == 0) return 0;
+  mark_submit_end(frame);
+  mark_present_start(frame);
+  return frame;
 }
 
 u64 presenting() noexcept { return g_active.load(kRelaxed) ? g_presenting.load(kRelaxed) : 0; }

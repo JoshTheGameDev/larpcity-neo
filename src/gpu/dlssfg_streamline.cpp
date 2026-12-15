@@ -77,7 +77,10 @@ std::optional<ForStreamline> streamline_frame(bool enabled) {
   {
     detail::InputState& in = detail::inputs_state();
     std::lock_guard held(in.submitted_lock);
-    taken = std::exchange(in.submitted, std::nullopt);
+    if (!in.submitted.empty()) {
+      taken = std::move(in.submitted.front());
+      in.submitted.pop_front();
+    }
   }
   if (!taken) return std::nullopt;
   const Inputs inputs = std::move(*taken);

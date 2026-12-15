@@ -76,7 +76,9 @@ struct ShowCalls {
   void (*slfg_resizing)() = nullptr;
   bool (*slfg_live)() = nullptr;
   bool (*slfg_hudless_enabled)() = nullptr;
-  void (*slfg_before_present)(u64 frame, std::array<u32, 2> size, u32 format, slfg::HudlessTag hudless) = nullptr;
+  bool (*slfg_ui_recomp_enabled)() = nullptr;
+  void (*slfg_before_present)(u64 frame, std::array<u32, 2> size, u32 format, slfg::HudlessTag hudless,
+                              slfg::UiTag ui) = nullptr;
   void (*slfg_after_present)() = nullptr;
   ID3D12Resource* (*hudless_create)(const Host& host, u32 width, u32 height, i32 format, i32 state) = nullptr;
   ID3D12Resource* (*hudless_presented)(ID3D12Resource* shown) = nullptr;
@@ -108,9 +110,11 @@ struct ShowCalls {
   // ResourceBarrier of one transition(); CopyResource.
   void (*barrier)(ID3D12GraphicsCommandList* list, const Transition& transition) = nullptr;
   void (*copy_resource)(ID3D12GraphicsCommandList* list, ID3D12Resource* to, ID3D12Resource* from) = nullptr;
-  // planes::record (on the host's device).
+  // planes::record (on the host's device) and clearing an RTV to transparent black.
   bool (*planes_record)(const Host& host, ID3D12GraphicsCommandList* list, ID3D12Resource* back,
-                        std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend) = nullptr;
+                        std::array<u32, 2> size, i32 format, ID3D12Resource* plane, i32 viewed, bool blend,
+                        bool ui_capture) = nullptr;
+  void (*clear_rtv)(const Host& host, ID3D12GraphicsCommandList* list, ID3D12Resource* target) = nullptr;
   // overlay::shown and record (the buffers copied from, references; none: nothing recorded).
   bool (*overlay_shown)() = nullptr;
   std::optional<std::vector<ID3D12Resource*>> (*overlay_record)(const Host& host, ID3D12GraphicsCommandList* list,
@@ -121,8 +125,12 @@ struct ShowCalls {
   // Host::execute_own(list, textures) and Host::execute(&[list]) (host-17; unset: 0, nothing).
   u64 (*execute_own)(const Host& host, list::HostList* list, std::span<const usize> textures) = nullptr;
   void (*execute)(const Host& host, list::HostList* list) = nullptr;
-  // reflex::presenting.
+  // reflex::presenting and split PCL lifecycle markers.
   u64 (*reflex_presenting)() = nullptr;
+  u64 (*reflex_claim_frame)() = nullptr;
+  void (*reflex_submit_end)(u64 frame) = nullptr;
+  void (*reflex_present_start)(u64 frame) = nullptr;
+  void (*reflex_present_end)(u64 frame) = nullptr;
   // The clock Present is timed on (ns) and host.rs's present_ahead(flown, air, took).
   i64 (*now_ns)() = nullptr;
   void (*present_ahead)(u64 flown, u64 air, i64 took_ns) = nullptr;

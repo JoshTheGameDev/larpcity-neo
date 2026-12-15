@@ -56,7 +56,7 @@ void ask_exposure(f64 ev) noexcept;
 // scissor and topology and puts none of them back. False if nothing was
 // drawn.
 bool record(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* back, std::array<u32, 2> size,
-            u32 format, ID3D12Resource* plane, u32 viewed, bool blend);
+            u32 format, ID3D12Resource* plane, u32 viewed, bool blend, bool ui_capture = false);
 
 namespace detail {
 
@@ -74,7 +74,7 @@ namespace detail {
 // What a plane's draw is given.
 struct Drawn {
   // The root constants: the exposure factor's and the paper white's bits,
-  // and the flags (1: an HDR base plane; 2: an SDR plane over HDR10).
+  // and the flags (1: an HDR base plane; 2: an SDR plane over HDR10; 4: UI capture coverage alpha).
   std::array<u32, 3> constants{};
   Viewport viewport;
   // The target is cleared to black first (bars beside the base plane).
@@ -86,7 +86,8 @@ struct Drawn {
 // format. Other 16:9 planes still need centering at composition.
 [[nodiscard]] Drawn drawn(std::array<u32, 2> size, bool blend, bool hdr, f32 exposure_ev, f32 paper_white,
                           std::optional<Viewport> window, bool native_output, u64 source_width,
-                          u32 source_height, std::optional<u32> layout_format = std::nullopt) noexcept;
+                          u32 source_height, std::optional<u32> layout_format = std::nullopt,
+                          bool ui_capture = false) noexcept;
 
 }  // namespace detail
 

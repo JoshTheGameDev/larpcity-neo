@@ -72,12 +72,6 @@ void fill_switch_module_hooks() {
   fr.slept = [](u64 us) { framewaits::slept(us); };
   frame::set_frame_hooks(fr);
 
-  // queue.rs's present (1277, 1279): reflex::present_begin / present_end.
-  queue::QueueHooks qu = queue::queue_hooks();
-  qu.reflex_present_begin = [] { return reflex::present_begin(); };
-  qu.reflex_present_end = [](u64 frame) { reflex::present_end(frame); };
-  queue::set_queue_hooks(qu);
-
   // pipeline/host.rs 770: rt::is_positions_slot; make.rs: overlay::show_at_top(progress_panel(..)), hide_top.
   pipeline::PipelineHooks pi = pipeline::pipeline_hooks();
   pi.rt_is_positions_slot = [](u8 slot) { return draw::is_positions_slot(slot); };

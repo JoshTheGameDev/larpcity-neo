@@ -210,6 +210,8 @@ struct QueueHooks {
   HostTexture (*resource_host_copy)(This resource) = nullptr;  // resource::host_copy
   // --- the rest ---
   void (*dlssfg_submitted)(std::span<const This> lists) = nullptr;  // dlssfg::submitted
+  std::shared_ptr<void> (*dlssfg_hold_submitted)(std::span<const This> lists) = nullptr;
+  void (*dlssfg_commit_held)(std::shared_ptr<void> held) = nullptr;
   // framewaits::call: whether the call is timed; then `framewaits_called` when it returns.
   bool (*framewaits_call)(Call what) = nullptr;
   void (*framewaits_called)(Call what) = nullptr;
@@ -218,8 +220,6 @@ struct QueueHooks {
   void (*stall_idle)(bool begins) = nullptr;
   u64 (*draw_drawn)() = nullptr;                         // draw::drawn
   void (*capture_frame_drew)(u64 frame, u64 drawn) = nullptr;  // capture::frame_drew
-  u64 (*reflex_present_begin)() = nullptr;               // reflex::present_begin
-  void (*reflex_present_end)(u64 frame) = nullptr;       // reflex::present_end
   void (*heapfeed_layer_wrote)(uptr at, usize len) = nullptr;  // heapfeed::layer_wrote
 };
 void set_queue_hooks(const QueueHooks& hooks) noexcept;

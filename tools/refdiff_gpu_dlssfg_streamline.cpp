@@ -247,7 +247,8 @@ void frame_case(u32 step, usize& ri, std::array<f32, 3>& at, const Base& b) {
     inputs.vectors_at_output = vo == 1;
     fg::detail::InputState& in = fg::detail::inputs_state();
     std::lock_guard held(in.submitted_lock);
-    in.submitted = std::move(inputs);
+    in.submitted.clear();
+    in.submitted.push_back(std::move(inputs));
   }
   const u32 en = r(8);
   said(" en{}", en);

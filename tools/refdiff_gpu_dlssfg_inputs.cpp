@@ -227,10 +227,10 @@ void show() {
   out += std::format("] a{}", s.pending_any.load() ? 1 : 0);
   {
     std::lock_guard held(s.submitted_lock);
-    if (!s.submitted) {
+    if (s.submitted.empty()) {
       out += " S-";
     } else {
-      out += std::format(" S<{}>", inputs_text(*s.submitted));
+      out += std::format(" S<{}>", inputs_text(s.submitted.back()));
     }
   }
   {
@@ -365,7 +365,10 @@ void a_case() {
       std::optional<fg::Inputs> taken;
       {
         std::lock_guard held(s.submitted_lock);
-        taken = std::exchange(s.submitted, std::nullopt);
+        if (!s.submitted.empty()) {
+          taken = std::move(s.submitted.front());
+          s.submitted.pop_front();
+        }
       }
       said(" take{}", taken ? 1 : 0);
       taken.reset();
@@ -386,10 +389,10 @@ void a_case() {
     while (!s.pending.empty()) s.pending.erase(s.pending.begin());
   }
   {
-    std::optional<fg::Inputs> taken;
+    std::deque<fg::Inputs> taken;
     {
       std::lock_guard held(s.submitted_lock);
-      taken = std::exchange(s.submitted, std::nullopt);
+      taken.swap(s.submitted);
     }
   }
   {

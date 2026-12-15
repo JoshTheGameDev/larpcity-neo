@@ -96,7 +96,7 @@ TEST(dlssfg_install_gives_streamline_our_frame_with_its_copies_kept) {
     in.fov = 1.0f;
     fg::detail::InputState& st = fg::detail::inputs_state();
     std::lock_guard held(st.submitted_lock);
-    st.submitted = std::move(in);
+    st.submitted.push_back(std::move(in));
   }
   const std::optional<gp::slfg::Frame> f = gp::slfg::slfg_calls().for_streamline(true);
   REQUIRE(f.has_value());

@@ -131,7 +131,7 @@ TEST(dlssfg_switch_on_again_and_off) {
   CK(fg::switch_to(s.presenting, ptr(5), {64, 64}, 28, fg::Generator::Fsr, 0) == 0);
   CK(!s.presenting.has_value() && fg::generated_each() == 0 && !fg::running().has_value());
   const fg::detail::InputState& in = fg::detail::inputs_state();
-  CK(in.pending.empty() && !in.pending_any.load() && !in.copies_ring[0] && !in.submitted.has_value());
+  CK(in.pending.empty() && !in.pending_any.load() && !in.copies_ring[0] && in.submitted.empty());
   // The swap chain and the fence let go, then the inputs' copies (depth first), then the line.
   CK(g_said.size() == 5 && g_said[0] == "obj 5" && g_said[1] == "obj 7" && g_said[2] == "rel 60" &&
      g_said[3] == "rel 61" && g_said[4] == "1 frame generation: off; the title's frames are presented as they are");

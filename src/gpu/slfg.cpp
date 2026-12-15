@@ -81,6 +81,8 @@ struct Statics {
   std::mutex lock;
   std::optional<bool> backend_on;      // backend_streamline's ON
   std::optional<bool> hudless_on;      // hudless_enabled()'s LARP_FG_HUDLESS
+  std::optional<bool> ui_recomp_on;    // ui_recomp_enabled()'s LARP_SLFG_UI_RECOMP
+  std::optional<bool> menu_detect_on;  // menu_detect_enabled()'s LARP_SLFG_MENU_DETECT
   std::optional<u32> buffers;          // buffers' N
   bool init_done = false;              // init's ONCE
   std::optional<Sl> sl;                // SL
@@ -480,6 +482,7 @@ struct KeptFrame {
   u64 fence_value = 0;
   std::shared_ptr<void> inputs;
   std::shared_ptr<void> hudless;
+  std::shared_ptr<void> ui;
 };
 
 struct OptionsMeta {
@@ -489,6 +492,9 @@ struct OptionsMeta {
   u32 depth_format = 0;
   u32 vectors_format = 0;
   u32 hudless_format = 0;
+  u32 ui_format = 0;
+  bool ui_recomp = false;
+  bool menu_detect = false;
   friend bool operator==(const OptionsMeta&, const OptionsMeta&) = default;
 };
 
@@ -511,6 +517,10 @@ struct State {
   std::deque<KeptFrame> kept;
   void* completion_fence = nullptr;
   bool had_hudless = false;
+  bool had_ui = false;
+  bool ui_recomp_rejected = false;
+  u32 last_hudless_format = 0;
+  u32 last_ui_format = 0;
   std::optional<OptionsMeta> options_meta;
   // Render, motion-vector and output sizes of the last usable present.
   std::optional<std::array<std::array<u32, 2>, 3>> previous_sizes;
@@ -527,6 +537,7 @@ std::atomic<u64> g_untagged{0};
 std::atomic<u64> g_no_camera_frames{0};
 std::atomic<u64> g_shown{0};
 std::atomic<u64> g_presents{0};
+std::atomic<bool> g_ui_recomp_rejected{false};
 
 // The once! sites of the present side.
 enum OnceSite : usize { kOnceNoReflex, kOnceNoToken, kOnceConstants, kOnceTag, kOnceFirstTagged, kOncePresentError, kOnces };
@@ -574,6 +585,9 @@ void apply_options_meta(abi::DlssgOptions& options, const OptionsMeta& meta) noe
   options.depth_buffer_format = meta.depth_format;
   options.mvec_buffer_format = meta.vectors_format;
   options.hud_less_buffer_format = meta.hudless_format;
+  options.ui_buffer_format = meta.ui_format;
+  options.enable_user_interface_recomposition = abi::boolean(meta.ui_recomp);
+  if (meta.menu_detect) options.flags |= abi::kDlssgEnableFullscreenMenuDetection;
 }
 
 void* replace_completion_fence(State& state, void* fence) {
@@ -624,25 +638,29 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
   const u32 generated = on ? std::min(wanted, std::max(state.most, 1u)) : 0;
   if (on == state.on && generated == state.generated && (!on || state.options_meta == meta)) return;
   if (on) try_unlock();
-  const auto try_set = [&](bool enable, u32 gen_count) -> i32 {
+  const auto try_set = [&](bool enable, u32 gen_count, const OptionsMeta& active_meta) -> i32 {
     abi::DlssgOptions options = abi::DlssgOptions::make(enable ? abi::kDlssgOn : abi::kDlssgOff);
     options.num_frames_to_generate = std::max(gen_count, 1u);
     options.flags = abi::kDlssgRetainResourcesWhenOff;
     options.num_back_buffers = buffers();
-    apply_options_meta(options, meta);
+    apply_options_meta(options, active_meta);
+    if (!enable) {
+      options.hud_less_buffer_format = 0;
+      options.ui_buffer_format = 0;
+      options.enable_user_interface_recomposition = abi::kFalse;
+      options.flags = abi::kDlssgRetainResourcesWhenOff;
+    }
     options.on_error_callback = &detail::present_error;
     return set_options(&viewport, &options);
   };
+  const auto ok_result = [](i32 code) { return code == abi::kResultOk || code == abi::kResultWarnOutOfVram; };
   const bool was_on = state.on;
-  const i32 code = try_set(on, generated);
-  info(std::format("Streamline: DLSS Frame Generation switched on={} times={} code={} result={}", on,
-                   on ? generated + 1 : 1, code, abi::result_name(code)));
-  if (code == abi::kResultOk || code == abi::kResultWarnOutOfVram) {
-    if (on && !was_on) try_unlock();
-    state.on = on;
-    state.generated = generated;
-    state.options_meta = on ? std::optional(meta) : std::nullopt;
-    if (on && !gate_patched()) {
+  const auto finish_on = [&](u32 gen_count, const OptionsMeta& applied_meta) {
+    if (!was_on) try_unlock();
+    state.on = true;
+    state.generated = gen_count;
+    state.options_meta = applied_meta;
+    if (!gate_patched()) {
       try_unlock();
       const u32 unlocked = std::clamp(effective_max(std::max(state.native_most, 1u)), 1u, 5u);
       if (unlocked > state.most) {
@@ -651,8 +669,34 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
                          state.most));
       }
     }
-    if (!on) g_fg_per.store(1, std::memory_order_relaxed);
+  };
+  OptionsMeta no_ui = meta;
+  no_ui.ui_format = 0;
+  no_ui.ui_recomp = false;
+  no_ui.menu_detect = false;
+  const i32 code = try_set(on, generated, meta);
+  info(std::format("Streamline: DLSS Frame Generation switched on={} times={} code={} result={}", on,
+                   on ? generated + 1 : 1, code, abi::result_name(code)));
+  if (ok_result(code)) {
+    if (on) {
+      finish_on(generated, meta);
+    } else {
+      state.on = false;
+      state.generated = 0;
+      state.options_meta.reset();
+      g_fg_per.store(1, std::memory_order_relaxed);
+    }
     return;
+  }
+  if (on && meta.ui_recomp) {
+    const i32 fallback_code = try_set(true, generated, no_ui);
+    if (ok_result(fallback_code)) {
+      state.ui_recomp_rejected = true;
+      g_ui_recomp_rejected.store(true, std::memory_order_relaxed);
+      warn("Streamline: slDLSSGSetOptions rejected UI recomposition; falling back to HUD-less only");
+      finish_on(generated, no_ui);
+      return;
+    }
   }
   if (on && generated > 1) {
     std::vector<u32> fallbacks;
@@ -661,16 +705,25 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     const u32 last = fallbacks.empty() ? generated : fallbacks.back();
     if (last > 1) fallbacks.push_back(1);
     for (const u32 fallback : fallbacks) {
-      const i32 got = try_set(true, fallback);
+      i32 got = try_set(true, fallback, state.ui_recomp_rejected ? no_ui : meta);
+      OptionsMeta used = state.ui_recomp_rejected ? no_ui : meta;
+      if (!ok_result(got) && !state.ui_recomp_rejected && meta.ui_recomp) {
+        const i32 got_no_ui = try_set(true, fallback, no_ui);
+        if (ok_result(got_no_ui)) {
+          got = got_no_ui;
+          used = no_ui;
+          state.ui_recomp_rejected = true;
+          g_ui_recomp_rejected.store(true, std::memory_order_relaxed);
+          warn("Streamline: slDLSSGSetOptions rejected UI recomposition; falling back to HUD-less only");
+        }
+      }
       warn(std::format("Streamline: slDLSSGSetOptions stepped down generated frames requested_times={} "
                        "fallback_times={} code={} result={}",
                        generated + 1, fallback + 1, got, abi::result_name(got)));
-      if (got == abi::kResultOk || got == abi::kResultWarnOutOfVram) {
-        state.on = true;
-        state.generated = fallback;
+      if (ok_result(got)) {
         state.most = std::min(state.most, fallback);
         state.stepped_down = true;
-        state.options_meta = meta;
+        finish_on(fallback, used);
         return;
       }
     }
@@ -928,7 +981,52 @@ bool hudless_enabled() {
   return answer;
 }
 
-void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag hudless) {
+bool ui_recomp_enabled() {
+  if (g_ui_recomp_rejected.load(std::memory_order_relaxed)) return false;
+  Statics& st = statics();
+  {
+    std::lock_guard g(st.lock);
+    if (st.ui_recomp_on) return *st.ui_recomp_on;
+  }
+  const auto value = env("LARP_SLFG_UI_RECOMP");
+  const bool on = !hudless::detail::switched_off(value ? std::optional<std::string_view>(*value) : std::nullopt);
+  bool log_off = false;
+  bool answer = on;
+  {
+    std::lock_guard g(st.lock);
+    if (!st.ui_recomp_on) {
+      st.ui_recomp_on = on;
+      log_off = !on;
+    }
+    answer = *st.ui_recomp_on;
+  }
+  if (log_off) info("Streamline: LARP_SLFG_UI_RECOMP=0, UI color+alpha recomposition off");
+  return answer;
+}
+
+bool menu_detect_enabled() {
+  Statics& st = statics();
+  {
+    std::lock_guard g(st.lock);
+    if (st.menu_detect_on) return *st.menu_detect_on;
+  }
+  const auto value = env("LARP_SLFG_MENU_DETECT");
+  const bool on = value && switches::detail::trimmed(*value) == "1";
+  bool log_on = false;
+  bool answer = on;
+  {
+    std::lock_guard g(st.lock);
+    if (!st.menu_detect_on) {
+      st.menu_detect_on = on;
+      log_on = on;
+    }
+    answer = *st.menu_detect_on;
+  }
+  if (log_on) info("Streamline: LARP_SLFG_MENU_DETECT=1, fullscreen menu detection enabled");
+  return answer;
+}
+
+void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag hudless, UiTag ui) {
   if (!live()) return;
   const auto sl = sl_of();
   const auto functions = functions_of();
@@ -952,7 +1050,15 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
     meta.depth_format = inputs->depth_format;
     meta.vectors_format = inputs->vectors_format;
   }
-  meta.hudless_format = hudless_on ? (use_hudless ? hudless.format : format) : 0;
+  if (use_hudless) state.last_hudless_format = hudless.format;
+  meta.hudless_format =
+      hudless_on ? (use_hudless ? hudless.format : (state.last_hudless_format != 0 ? state.last_hudless_format : format))
+                 : 0;
+  bool use_ui = ui.resource != nullptr && use_hudless && ui_recomp_enabled() && !state.ui_recomp_rejected;
+  if (use_ui) state.last_ui_format = ui.format;
+  meta.ui_format = use_ui ? ui.format : 0;
+  meta.ui_recomp = use_ui;
+  meta.menu_detect = menu_detect_enabled();
   const auto previous_sizes = std::exchange(state.previous_sizes, std::nullopt);
   if (frame == 0) {
     // Reflex is not active: no frame number, no markers, no generation.
@@ -961,6 +1067,8 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
     }
     (void)detail::settled_on(state.settle, false, state.on);
     switch_to(*functions, state, false, wanted, meta);
+    state.had_hudless = false;
+    state.had_ui = false;
     return;
   }
   const auto token = frame_token(*sl, detail::index(frame));
@@ -968,11 +1076,18 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
     if (first_time(kOnceNoToken)) warn(std::format("Streamline: no frame token frame={}", frame));
     (void)detail::settled_on(state.settle, false, state.on);
     switch_to(*functions, state, false, wanted, meta);
+    state.had_hudless = false;
+    state.had_ui = false;
     return;
   }
   const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
   std::optional<std::array<std::array<u32, 2>, 3>> sizes;
   if (inputs) sizes = std::array<std::array<u32, 2>, 3>{inputs->render, inputs->vectors_size, size};
+  const bool has_inputs = static_cast<bool>(inputs);
+  const bool want_on = detail::settled_on(state.settle, has_inputs, state.on);
+  const bool was_on = state.on;
+  switch_to(*functions, state, want_on, wanted, meta);
+  use_ui = use_ui && !state.ui_recomp_rejected;
   const auto tag = [&](const Frame& f) -> bool {
     const abi::Constants constants = f.constants(previous_sizes != sizes);
     if (const i32 code = sl->set_constants(&constants, *token, &viewport); code != 0) {
@@ -984,53 +1099,66 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
     abi::Resource depth = abi::Resource::texture(f.depth, kInputState);
     abi::Resource vectors = abi::Resource::texture(f.vectors, kInputState);
     abi::Resource hudless_res = abi::Resource::texture(hudless.resource, kInputState);
-    std::array<abi::ResourceTag, 3> tags{
+    abi::Resource ui_res = abi::Resource::texture(ui.resource, kInputState);
+    std::array<abi::ResourceTag, 4> tags{
         abi::ResourceTag::make(&depth, abi::kBufferDepth, abi::kValidUntilPresent, abi::Extent::sized(f.render)),
         abi::ResourceTag::make(&vectors, abi::kBufferMotionVectors, abi::kValidUntilPresent,
                                abi::Extent::sized(f.vectors_size)),
-        abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, abi::Extent::sized(size)),
+        {},
+        {},
     };
     u32 tag_count = 2;
     if (use_hudless) {
-      tags[2] = abi::ResourceTag::make(&hudless_res, abi::kBufferHudlessColor, abi::kValidUntilPresent,
-                                       abi::Extent::sized(hudless.size));
-      tag_count = 3;
+      tags[tag_count++] = abi::ResourceTag::make(&hudless_res, abi::kBufferHudlessColor, abi::kValidUntilPresent,
+                                                 abi::Extent::sized(hudless.size));
     } else if (state.had_hudless) {
-      tag_count = 3;
+      tags[tag_count++] = abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, {});
+    }
+    if (use_ui) {
+      tags[tag_count++] = abi::ResourceTag::make(&ui_res, abi::kBufferUiColorAndAlpha, abi::kValidUntilPresent,
+                                                 abi::Extent::sized(ui.size));
+    } else if (state.had_ui) {
+      tags[tag_count++] = abi::ResourceTag::make(nullptr, abi::kBufferUiColorAndAlpha, abi::kValidUntilPresent, {});
     }
     if (const i32 code = sl->set_tag_for_frame(*token, &viewport, tags.data(), tag_count, nullptr); code != 0) {
       if (first_time(kOnceTag)) warn(std::format("Streamline: slSetTagForFrame: {} ({})", abi::result_name(code), code));
       return false;
     }
     state.had_hudless = use_hudless;
+    state.had_ui = use_ui;
     if (first_time(kOnceFirstTagged)) {
       info(std::format("Streamline: the first frame with depth and motion vectors tagged render={} motion_vectors={} "
                        "back_buffer={} camera={} near={} far={} fov={} depth_inverted={} jitter={} mvec_scale={} "
-                       "hudless={}",
+                       "hudless={} ui={}",
                        sizes_debug(f.render), sizes_debug(f.vectors_size), sizes_debug(size), f.has_camera,
                        f32_display(constants.camera_near), f32_display(constants.camera_far),
                        f32_display(constants.camera_fov), constants.depth_inverted,
-                       f32s_debug(constants.jitter_offset), f32s_debug(constants.mvec_scale), use_hudless));
+                       f32s_debug(constants.jitter_offset), f32s_debug(constants.mvec_scale), use_hudless, use_ui));
     }
     return true;
   };
-  const bool tagged = inputs && tag(*inputs);
-  if (!tagged && state.on) {
+  bool tagged = false;
+  if (inputs && state.on) {
+    tagged = tag(*inputs);
+    if (!tagged) switch_to(*functions, state, false, wanted, meta);
+  }
+  if (!tagged && (was_on || state.had_hudless || state.had_ui)) {
     // A menu, load or rejected input invalidates the previous tags.
-    const std::array<abi::ResourceTag, 3> tags{
-        abi::ResourceTag::make(nullptr, abi::kBufferDepth, abi::kValidUntilPresent, abi::Extent::sized(size)),
-        abi::ResourceTag::make(nullptr, abi::kBufferMotionVectors, abi::kValidUntilPresent, abi::Extent::sized(size)),
-        abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, abi::Extent::sized(size)),
+    const std::array<abi::ResourceTag, 4> tags{
+        abi::ResourceTag::make(nullptr, abi::kBufferDepth, abi::kValidUntilPresent, {}),
+        abi::ResourceTag::make(nullptr, abi::kBufferMotionVectors, abi::kValidUntilPresent, {}),
+        abi::ResourceTag::make(nullptr, abi::kBufferHudlessColor, abi::kValidUntilPresent, {}),
+        abi::ResourceTag::make(nullptr, abi::kBufferUiColorAndAlpha, abi::kValidUntilPresent, {}),
     };
     (void)sl->set_tag_for_frame(*token, &viewport, tags.data(), static_cast<u32>(tags.size()), nullptr);
     state.had_hudless = false;
+    state.had_ui = false;
   }
   (tagged ? g_tagged : g_untagged).fetch_add(1, std::memory_order_relaxed);
   if (tagged && !inputs->has_camera) g_no_camera_frames.fetch_add(1, std::memory_order_relaxed);
-  switch_to(*functions, state, detail::settled_on(state.settle, tagged, state.on), wanted, meta);
-  const bool keep_hudless = tagged && use_hudless;
   if (tagged && state.on) {
-    state.kept.push_back(KeptFrame{0, std::move(inputs->keep), keep_hudless ? std::move(hudless.keep) : nullptr});
+    state.kept.push_back(KeptFrame{0, std::move(inputs->keep), use_hudless ? std::move(hudless.keep) : nullptr,
+                                   use_ui ? std::move(ui.keep) : nullptr});
     if (state.completion_fence == nullptr) {
       while (state.kept.size() > 4) {
         retired.push_back(std::move(state.kept.front()));
@@ -1059,44 +1187,59 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
 void after_present() {
   if (!live()) return;
   const auto functions = functions_of();
-  if (!functions || functions->dlssg_get_state == nullptr) return;
+  if (!functions) return;
   bool on = false;
+  bool has_kept = false;
+  bool has_unstamped = false;
   {
     std::lock_guard g(g_state_lock);
-    on = g_state && g_state->on;
+    if (g_state) {
+      on = g_state->on;
+      has_kept = !g_state->kept.empty();
+      has_unstamped = std::ranges::any_of(g_state->kept, [](const KeptFrame& k) { return k.fence_value == 0; });
+    }
   }
-  if (!on) return;
-  abi::DlssgState state{};
-  const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
-  if (functions->dlssg_get_state(&viewport, &state, nullptr) != 0) return;
-  g_fg_per.store(std::max(state.num_frames_actually_presented, 1u), std::memory_order_relaxed);
-  g_shown.fetch_add(state.num_frames_actually_presented, std::memory_order_relaxed);
-  const u32 before = g_fg_status.exchange(state.status, std::memory_order_relaxed);
-  if (state.status != before) {
-    warn(std::format("Streamline: DLSS Frame Generation status changed (0 ok, 1 output too small, 2 Reflex not seen, "
-                     "4 HDR format, 8 constants invalid, 16 back buffer index not asked) status={:#x}",
-                     state.status));
-  }
-  void* const fence = state.inputs_processing_completion_fence;
-  const u64 fence_value = state.last_present_inputs_processing_completion_fence_value;
-  if (fence != nullptr) {
-    const u64 done = calls().fence_completed ? calls().fence_completed(fence) : ~u64{0};
-    std::vector<KeptFrame> retired;
-    void* old_fence = nullptr;
-    {
-      std::lock_guard g(g_state_lock);
-      if (g_state) {
-        old_fence = replace_completion_fence(*g_state, fence);
-        if (fence_value != 0) {
-          for (KeptFrame& k : g_state->kept) {
-            if (k.fence_value == 0) k.fence_value = fence_value;
-          }
+  if (!on && !has_kept) return;
+  std::vector<KeptFrame> retired;
+  void* old_fence = nullptr;
+  bool queried_state = false;
+  if ((on || has_unstamped) && functions->dlssg_get_state != nullptr) {
+    abi::DlssgState state{};
+    const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
+    if (functions->dlssg_get_state(&viewport, &state, nullptr) == 0) {
+      queried_state = true;
+      if (on) {
+        g_fg_per.store(std::max(state.num_frames_actually_presented, 1u), std::memory_order_relaxed);
+        g_shown.fetch_add(state.num_frames_actually_presented, std::memory_order_relaxed);
+        const u32 before = g_fg_status.exchange(state.status, std::memory_order_relaxed);
+        if (state.status != before) {
+          warn(std::format("Streamline: DLSS Frame Generation status changed (0 ok, 1 output too small, 2 Reflex not "
+                           "seen, 4 HDR format, 8 constants invalid, 16 back buffer index not asked) status={:#x}",
+                           state.status));
         }
-        drain_completed_at(*g_state, done, retired);
+      }
+      void* const fence = state.inputs_processing_completion_fence;
+      const u64 fence_value = state.last_present_inputs_processing_completion_fence_value;
+      if (fence != nullptr) {
+        const u64 done = calls().fence_completed ? calls().fence_completed(fence) : ~u64{0};
+        std::lock_guard g(g_state_lock);
+        if (g_state) {
+          old_fence = replace_completion_fence(*g_state, fence);
+          if (fence_value != 0) {
+            for (KeptFrame& k : g_state->kept) {
+              if (k.fence_value == 0) k.fence_value = fence_value;
+            }
+          }
+          drain_completed_at(*g_state, done, retired);
+        }
       }
     }
-    release(old_fence);
   }
+  if (!queried_state && has_kept) {
+    std::lock_guard g(g_state_lock);
+    if (g_state) drain_completed(*g_state, retired);
+  }
+  release(old_fence);
 }
 
 void resizing() {
@@ -1110,6 +1253,8 @@ void resizing() {
     if (g_state) {
       drain_completed(*g_state, retired);
       old_fence = replace_completion_fence(*g_state, nullptr);
+      g_state->last_hudless_format = 0;
+      g_state->last_ui_format = 0;
       if (g_state->on) {
         const abi::DlssgOptions options = abi::DlssgOptions::make(abi::kDlssgOff);
         const abi::ViewportHandle viewport = abi::ViewportHandle::make(kViewportFg);
@@ -1118,6 +1263,7 @@ void resizing() {
         g_state->generated = 0;
         g_state->options_meta.reset();
         g_state->had_hudless = false;
+        g_state->had_ui = false;
         g_state->previous_sizes.reset();
         g_fg_per.store(1, std::memory_order_relaxed);
       }
@@ -1307,12 +1453,15 @@ void reset_for_tests() {
   g_no_camera_frames = 0;
   g_shown = 0;
   g_presents = 0;
+  g_ui_recomp_rejected.store(false, std::memory_order_relaxed);
   for (auto& o : g_once) o = false;
   Statics& st = statics();
   {
     std::lock_guard g(st.lock);
     st.backend_on.reset();
     st.hudless_on.reset();
+    st.ui_recomp_on.reset();
+    st.menu_detect_on.reset();
     st.buffers.reset();
     st.init_done = false;
     st.sl.reset();

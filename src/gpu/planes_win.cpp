@@ -199,7 +199,7 @@ std::optional<Viewport> aspect_viewport(std::array<u32, 2> buf) {
 }
 
 bool record(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* back, std::array<u32, 2> size,
-            u32 format, ID3D12Resource* plane, u32 viewed, bool blend) {
+            u32 format, ID3D12Resource* plane, u32 viewed, bool blend, bool ui_capture) {
   Pass* const p = pass(device);
   if (p == nullptr) return false;
   ID3D12PipelineState* const pipeline = p->pipeline(device, format, blend);
@@ -232,8 +232,9 @@ bool record(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resourc
     source_height = source.Height;
     if (hud_layout::active()) layout_format = static_cast<u32>(source.Format);
   }
-  const detail::Drawn d = detail::drawn(size, blend, hdr::hdr_active(), exposure_ev(), hdr::paper_white(),
-                                        aspect_viewport(size), native_output, source_width, source_height, layout_format);
+  const detail::Drawn d =
+      detail::drawn(size, blend, hdr::hdr_active(), exposure_ev(), hdr::paper_white(), aspect_viewport(size),
+                    native_output, source_width, source_height, layout_format, ui_capture);
   list->SetGraphicsRoot32BitConstants(1, 3, d.constants.data(), 0);
   if (d.clear) {
     const FLOAT black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -284,10 +285,11 @@ std::optional<Viewport> aspect_viewport_for(std::array<u32, 2> buf, std::array<u
 }
 
 Drawn drawn(std::array<u32, 2> size, bool blend, bool hdr, f32 exposure, f32 paper_white, std::optional<Viewport> window,
-            bool native_output, u64 source_width, u32 source_height, std::optional<u32> layout_format) noexcept {
+            bool native_output, u64 source_width, u32 source_height, std::optional<u32> layout_format,
+            bool ui_capture) noexcept {
   Drawn d;
   const f32 exposure_mul = blend ? 1.0f : std::exp2(exposure);
-  const u32 flags = hdr && blend ? 2u : hdr ? 1u : 0u;
+  const u32 flags = (hdr && blend ? 2u : hdr ? 1u : 0u) | (ui_capture ? 4u : 0u);
   d.constants = {std::bit_cast<u32>(exposure_mul), std::bit_cast<u32>(paper_white), flags};
   Viewport vp =
       window.value_or(Viewport{0.0f, 0.0f, static_cast<f32>(size[0]), static_cast<f32>(size[1]), 0.0f, 1.0f});

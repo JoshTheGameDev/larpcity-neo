@@ -66,6 +66,8 @@ void before_target_draw(const list::HostList* host_list, object::This target, co
 // A host list that recorded copy `id` of the colour without the interface is
 // submitted (in submission order, before the present that follows it).
 void submitted(u64 id);
+// A host list that recorded copy `id` was skipped/discarded and never ran.
+void discarded(u64 id);
 
 // At a present of host texture `shown`: it is one the title presents, and
 // the first copy of it submitted since its last present, if any, is the
@@ -116,6 +118,9 @@ void reset();
 // composite draws, those after a copy in their list, draws of other
 // pipelines into a presented texture, copies with no free texture.
 [[nodiscard]] std::array<u64, 7> counts() noexcept;
+// For tests: exercises the pool slot acquisition (returns an AddRef'd slot) and pending queue directly.
+[[nodiscard]] ID3D12Resource* acquire_texture_for_tests(ID3D12Resource* target, u64 id);
+void add_pending_for_tests(u64 id, ID3D12Resource* shown, ID3D12Resource* copy);
 }  // namespace detail
 
 }  // namespace larp::gpu::hudless

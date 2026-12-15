@@ -364,6 +364,7 @@ ho::SubmitCalls stand_calls() {
   k.layers_unread = [] { say("layers_unread"); };
   k.skipped = [] { say("skipped"); };
   k.hudless_submitted = [](u64 v) { say(std::format("hudless {}", v)); };
+  k.hudless_discarded = [](u64) {};
   k.pix_capturing = [] { return flag("capturing", 8); };
   k.opt_skip_untouched_lists = [] { return flag("opt_skip", 2) || flag("opt_skip2", 2); };
   k.opt_copy_batch = [] { return flag("opt_copy_batch", 2); };

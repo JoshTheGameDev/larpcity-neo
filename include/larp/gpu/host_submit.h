@@ -164,9 +164,10 @@ struct SubmitCalls {
   std::vector<cardzones::Layer> (*layers_sent)(usize runs, usize queue) = nullptr;
   cardzones::Sending (*sent_at)() = nullptr;
   void (*layers_unread)() = nullptr;
-  // allocators::skipped, hudless::submitted, pix::capturing, perf_flags' two.
+  // allocators::skipped, hudless::submitted/discarded, pix::capturing, perf_flags' two.
   void (*skipped)() = nullptr;
   void (*hudless_submitted)(u64 id) = nullptr;
+  void (*hudless_discarded)(u64 id) = nullptr;
   bool (*pix_capturing)() = nullptr;
   bool (*opt_skip_untouched_lists)() = nullptr;
   bool (*opt_copy_batch)() = nullptr;

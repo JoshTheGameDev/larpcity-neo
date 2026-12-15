@@ -141,12 +141,12 @@ void forget_inputs() {
     in.pending_any.store(false, kRelaxed);
   }
   while (!pending.empty()) pending.erase(pending.begin());
-  std::optional<Inputs> submitted;
+  std::deque<Inputs> submitted;
   {
     std::lock_guard held(in.submitted_lock);
-    submitted = std::exchange(in.submitted, std::nullopt);
+    submitted.swap(in.submitted);
   }
-  submitted.reset();
+  submitted.clear();
   std::array<std::shared_ptr<InputCopies>, kInputRingSize> copies{};
   {
     std::lock_guard held(in.copies_lock);

@@ -317,7 +317,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   // The lists before the first that waits run at once; the rest is held
   // part by part, the queue standing at the value.
   execute(q, 4, abcd);
-  CHECK(logged(take_log(), {"execute AB", "tables done AB", "submitted ABCD"}));
+  CHECK(logged(take_log(), {"execute AB", "tables done AB", "submitted AB", "submitted CD"}));
   CHECK(signal(q, g, 5) == ob::kOk && fe::value(g) == 0);
   auto report = report_of_held();
   REQUIRE(report.size() == 1);
@@ -342,6 +342,27 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   CHECK(at<Present>(q, 30)(q, 0, nullptr, nullptr) == ob::kOk);
   CHECK(logged(take_log(), {"execute taken CD", "recycle CD"}) && report_of_held().empty());
 
+  // Held lists with hold_submitted/commit_held do not promote until release_held executes them.
+  {
+    qu::QueueHooks hh = fake_hooks();
+    hh.dlssfg_hold_submitted = [](std::span<const ob::This> lists) -> std::shared_ptr<void> {
+      said("hold " + names(lists));
+      return std::make_shared<std::string>(names(lists));
+    };
+    hh.dlssfg_commit_held = [](std::shared_ptr<void> held) {
+      said("commit " + *static_cast<std::string*>(held.get()));
+    };
+    qu::set_queue_hooks(hh);
+    word = 0;
+    execute(q, 4, abcd);
+    CHECK(logged(take_log(), {"execute AB", "tables done AB", "submitted AB", "hold CD"}));
+    word = 1;
+    qu::release_held(false, qu::Releaser::Queue);
+    CHECK(logged(take_log(), {"execute taken CD", "recycle CD", "commit CD"}));
+    qu::set_queue_hooks(fake_hooks());
+    word = 0;
+  }
+
   // Submissions sent to the card and not waited for: the lists' host sides
   // go with them; a part behind a wait the flights will meet goes behind
   // their marks; signals go behind the flights.
@@ -350,7 +371,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   CHECK(logged(take_log(), {"late AB kind 2 after 0,0", "submitted AB"}));
   g_late_met = std::array<u64, 2>{3, 4};
   execute(q, 3, abcd + 1);
-  CHECK(logged(take_log(), {"late B kind 2 after 0,0", "submitted BCD", "late CD kind 2 after 3,4"}));
+  CHECK(logged(take_log(), {"late B kind 2 after 0,0", "submitted B", "submitted CD", "late CD kind 2 after 3,4"}));
   g_late_met.reset();
   g_late_signal = true;
   CHECK(signal(q, g, 6) == ob::kOk && fe::value(g) == 5);
@@ -382,11 +403,6 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   h.resource_host_copy = [](ob::This r) {
     return name_of(r) == 'D' ? qu::HostTexture() : qu::HostTexture(std::make_shared<char>(name_of(r)));
   };
-  h.reflex_present_begin = []() -> u64 {
-    shown.push_back("reflex begins");
-    return 77;
-  };
-  h.reflex_present_end = [](u64 frame) { shown.push_back("reflex ends " + std::to_string(frame)); };
   h.host_present = [](const qu::HostTexture& first, std::span<const qu::HostTexture> over, u64) {
     std::string s = std::string("present ") + *static_cast<const char*>(first.get()) + " over ";
     for (const auto& o : over) s += *static_cast<const char*>(o.get());
@@ -403,7 +419,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   planes[2] = {1, 0, &abcd[2], nullptr, nullptr, 0, {}};  // no resources
   planes[3] = {1, 1, &abcd[3], nullptr, nullptr, 0, {}};  // no host copy
   CHECK(at<Present>(p, 30)(p, 4, planes, nullptr) == ob::kOk);
-  CHECK(shown == std::vector<std::string>({"drew 12", "reflex begins", "present A over B", "reflex ends 77"}));
+  CHECK(shown == std::vector<std::string>({"drew 12", "present A over B"}));
   // The interface given first and the scene second, in the HDR10 colour
   // space: the scene is the base, the others laid over it in their order.
   shown.clear();
@@ -412,7 +428,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   hdr[1] = {1, 1, &abcd[0], nullptr, nullptr, 12, {}};
   hdr[2] = {1, 1, &abcd[2], nullptr, nullptr, 0, {}};
   CHECK(at<Present>(p, 30)(p, 3, hdr, nullptr) == ob::kOk);
-  CHECK(shown == std::vector<std::string>({"drew 12", "reflex begins", "present A over BC", "reflex ends 77"}));
+  CHECK(shown == std::vector<std::string>({"drew 12", "present A over BC"}));
   // A first resource with no host side, or no host device: nothing is shown.
   shown.clear();
   CHECK(at<Present>(p, 30)(p, 3, planes + 1, nullptr) == ob::kOk);

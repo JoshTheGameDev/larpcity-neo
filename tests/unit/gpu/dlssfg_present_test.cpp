@@ -159,7 +159,7 @@ struct Calls {
     fg::detail::InputState& in = fg::detail::inputs_state();
     {
       std::lock_guard held(in.submitted_lock);
-      in.submitted.reset();
+      in.submitted.clear();
     }
     fg::set_dlssfg_calls(before);
     gpu::fsrfg::set_fsrfg_calls(fsr_before);
@@ -198,7 +198,7 @@ void submit(bool camera) {
   }
   fg::detail::InputState& in = fg::detail::inputs_state();
   std::lock_guard held(in.submitted_lock);
-  in.submitted = std::move(i);
+  in.submitted.push_back(std::move(i));
 }
 
 bool present(bool plain = false) {

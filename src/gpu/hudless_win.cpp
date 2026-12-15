@@ -65,10 +65,13 @@ std::atomic<u64> g_next_id{0};
 
 // The textures the copies go to in turn (a present reads one while later
 // lists may already be recorded), with their size and format.
+constexpr usize kHudlessPoolSize = 8;
+
 struct HudlessTextures {
   std::array<u32, 2> size{};
   u32 format = 0;
-  std::array<ID3D12Resource*, 4> textures{};
+  D3D12_RESOURCE_DESC template_desc{};
+  std::array<ID3D12Resource*, kHudlessPoolSize> textures{};
 };
 std::mutex g_textures_lock;
 std::optional<HudlessTextures> g_textures;
@@ -93,11 +96,16 @@ void let_go(HudlessTextures& t) {
     }
 }
 
-// One of the four textures the colour without the interface is copied to
-// (the first of them, from `id` on, that no pending or submitted copy still
-// names), made like `target` in the swap chain's format; null if `target` is
-// no plain 2D texture of a format that is shown, or all four are in use. A
-// reference the caller owns.
+bool externally_held(ID3D12Resource* t) {
+  if (t == nullptr) return false;
+  t->AddRef();
+  return t->Release() > 1;
+}
+
+// One of the pool textures the colour without the interface is copied to
+// (the first idle slot, from `id` on, that no pending/submitted copy or live COM
+// holder still names; lazily allocated up to kHudlessPoolSize), made like
+// `target` in the swap chain's format. A reference the caller owns.
 ID3D12Resource* hudless_texture(ID3D12Resource* target, u64 id) {
   const D3D12_RESOURCE_DESC desc = target->GetDesc();
   const bool plain = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.DepthOrArraySize == 1 &&
@@ -116,27 +124,19 @@ ID3D12Resource* hudless_texture(ID3D12Resource* target, u64 id) {
   const std::array<u32, 2> size = {static_cast<u32>(desc.Width), desc.Height};
   const std::lock_guard slot(g_textures_lock);
   if (!g_textures || g_textures->size != size || g_textures->format != *format) {
-    D3D12_RESOURCE_DESC ours = desc;
-    ours.Format = static_cast<DXGI_FORMAT>(*format);
-    ours.Flags = D3D12_RESOURCE_FLAG_NONE;
-    ours.Alignment = 0;
+    if (g_textures) let_go(*g_textures);
     HudlessTextures made;
     made.size = size;
     made.format = *format;
-    for (ID3D12Resource*& t : made.textures) {
-      t = g_hooks.dlssfg_texture != nullptr
-              ? g_hooks.dlssfg_texture(&ours, static_cast<u32>(D3D12_RESOURCE_STATE_COPY_DEST))
-              : nullptr;
-      if (t == nullptr) {
-        let_go(made);
-        return nullptr;
-      }
-    }
-    if (g_textures) let_go(*g_textures);
+    made.template_desc = desc;
+    made.template_desc.Format = static_cast<DXGI_FORMAT>(*format);
+    made.template_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    made.template_desc.Alignment = 0;
     g_textures = made;
   }
-  const auto& textures = g_textures->textures;
-  // A texture a copy still to be presented names is not written over.
+  auto& textures = g_textures->textures;
+  std::optional<usize> empty_pick;
+  // A texture a copy still to be presented or an in-flight GPU consumer names is not written over.
   {
     const std::lock_guard pending(g_pending_lock);
     const std::lock_guard submitted(g_submitted_lock);
@@ -145,15 +145,29 @@ ID3D12Resource* hudless_texture(ID3D12Resource* target, u64 id) {
         if (c.texture == t) return true;
       for (const Copied& c : g_submitted)
         if (c.texture == t) return true;
-      return false;
+      return externally_held(t);
     };
-    for (usize i = 0; i < 4; ++i) {
-      const usize pick = (static_cast<usize>(id) + i) % 4;
+    for (usize i = 0; i < kHudlessPoolSize; ++i) {
+      const usize pick = (static_cast<usize>(id) + i) % kHudlessPoolSize;
+      if (textures[pick] == nullptr) {
+        if (!empty_pick) empty_pick = pick;
+        continue;
+      }
       if (!busy(textures[pick])) {
         textures[pick]->AddRef();
         return textures[pick];
       }
     }
+  }
+  if (empty_pick) {
+    ID3D12Resource* const made =
+        g_hooks.dlssfg_texture != nullptr
+            ? g_hooks.dlssfg_texture(&g_textures->template_desc, static_cast<u32>(D3D12_RESOURCE_STATE_COPY_DEST))
+            : nullptr;
+    if (made == nullptr) return nullptr;
+    textures[*empty_pick] = made;
+    made->AddRef();
+    return made;
   }
   g_counts[kBusy].fetch_add(1, std::memory_order_relaxed);
   return nullptr;
@@ -286,6 +300,23 @@ void submitted(u64 id) {
   }
 }
 
+void discarded(u64 id) {
+  if (id == 0) return;
+  std::vector<Copied> dropped;
+  {
+    const std::lock_guard pending(g_pending_lock);
+    for (usize i = 0; i < g_pending.size();) {
+      if (g_pending[i].id == id) {
+        dropped.push_back(std::move(g_pending[i]));
+        if (i + 1 != g_pending.size()) g_pending[i] = std::move(g_pending.back());
+        g_pending.pop_back();
+      } else {
+        ++i;
+      }
+    }
+  }
+}
+
 ID3D12Resource* presented(ID3D12Resource* shown) {
   const usize shown_addr = reinterpret_cast<usize>(shown);
   bool known = false;
@@ -381,6 +412,14 @@ std::array<u64, 7> counts() noexcept {
   std::array<u64, 7> out{};
   for (usize i = 0; i < out.size(); ++i) out[i] = g_counts[i].load(std::memory_order_relaxed);
   return out;
+}
+
+ID3D12Resource* acquire_texture_for_tests(ID3D12Resource* target, u64 id) { return hudless_texture(target, id); }
+
+void add_pending_for_tests(u64 id, ID3D12Resource* shown, ID3D12Resource* copy) {
+  if (copy != nullptr) copy->AddRef();
+  const std::lock_guard pending(g_pending_lock);
+  g_pending.emplace_back(id, reinterpret_cast<usize>(shown), copy);
 }
 
 }  // namespace detail

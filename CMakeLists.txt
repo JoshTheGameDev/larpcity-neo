@@ -236,7 +236,8 @@ target_sources(larp_gpu PRIVATE src/gpu/fsrfg.cpp)
 # dlss.rs part 1 (gpu-mods-b dlss-1): which upscaler answers the title's, and its texts.
 target_sources(larp_gpu PRIVATE src/gpu/dlss.cpp)
 # dlss.rs part 2 (gpu-mods-b dlss-2): NGX and the title's FidelityFX contexts answered by DLSS or FSR.
-target_sources(larp_gpu PRIVATE src/gpu/dlss_ngx.cpp $<$<PLATFORM_ID:Windows>:src/gpu/dlss_install.cpp>)
+target_sources(larp_gpu PRIVATE src/gpu/dlss_ngx.cpp src/gpu/rr.cpp
+  $<$<PLATFORM_ID:Windows>:src/gpu/dlss_install.cpp src/gpu/rr_convert_win.cpp>)
 # sharpen.rs part 1 (gpu-mods-b sharpen-1): the strength, NIS's constants and source (third_party/nis), the status.
 target_sources(larp_gpu PRIVATE src/gpu/sharpen.cpp src/gpu/sharpen_nis.cpp)
 # sharpen.rs part 2 (gpu-mods-b sharpen-2): the NIS pass on DLSS's picture (Pass, usable, record), install().
@@ -623,7 +624,7 @@ if(WIN32)
   # The title hooks of hooks.rs, pieces.rs and copyback.rs (apps/larp/hooks.h).
   target_sources(larp PRIVATE apps/larp/hooks.cpp apps/larp/pieces.cpp apps/larp/copyback.cpp)
   # The Opus decoder, the layer's options, the upscaler's and the ray-tracing builder's import hooks.
-  target_sources(larp PRIVATE apps/larp/imports.cpp)
+  target_sources(larp PRIVATE apps/larp/imports.cpp apps/larp/rt_ultra.cpp)
   # What the settings menu over the game takes from the program (F10).
   target_sources(larp PRIVATE apps/larp/menu_host.cpp)
   # `larp inspect` (inspect.rs).

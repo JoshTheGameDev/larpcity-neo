@@ -16,12 +16,14 @@
 #include "larp/gpu/draw.h"
 #include "larp/gpu/dlss.h"
 #include "larp/gpu/dlss_ngx.h"
+#include "larp/gpu/dlssfg.h"
 #include "larp/gpu/fsr.h"
 #include "larp/gpu/host.h"
 #include "larp/gpu/host_adapter.h"
 #include "larp/gpu/host_list.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/rr.h"
 #include "larp/gpu/texture.h"
 
 namespace larp::gpu::dlss {
@@ -144,6 +146,65 @@ std::optional<std::string> env(const char* name) {
 
 ffx::Library library_of(Library l) noexcept { return l == Library::Ditto ? ffx::Library::Ditto : ffx::Library::Amd; }
 
+bool rr_runtime_present(const char* model_folder) {
+  constexpr wchar_t kDll[] = L"nvngx_dlssd.dll";
+  if (GetModuleHandleW(kDll) != nullptr) return true;
+  std::error_code ec;
+  if (model_folder != nullptr && *model_folder != '\0') {
+    const std::filesystem::path p = std::filesystem::path(wide_of(model_folder)) / kDll;
+    if (std::filesystem::is_regular_file(p, ec)) return true;
+  }
+  wchar_t exe[1024];
+  const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+  if (n > 0 && n < std::size(exe)) {
+    const std::filesystem::path p = std::filesystem::path(std::wstring_view(exe, n)).replace_filename(kDll);
+    if (std::filesystem::is_regular_file(p, ec)) return true;
+  }
+  return std::filesystem::is_regular_file(kDll, ec);
+}
+
+std::optional<RrGuides> rr_gather_bridge(const list::HostList* list, const RrDispatchInputs& inputs) {
+  if (list == nullptr) return std::nullopt;
+  if (const dlssfg::CameraSource src = dlssfg::camera_source()) {
+    if (const std::optional<dlssfg::Camera> cam = src()) {
+      rr::note_camera(cam->matrix, cam->fov_degrees, cam->aspect);
+    }
+  }
+  const rr::DispatchInputs rr_in{
+      .render = inputs.render,
+      .flags = inputs.flags,
+      .mv_scale = inputs.mv_scale,
+      .planes = inputs.planes,
+      .fov = inputs.fov,
+      .reset = inputs.reset,
+      .color_title = inputs.color_title,
+      .depth_title = inputs.depth_title,
+      .color = inputs.color,
+      .depth = inputs.depth,
+      .vectors = inputs.vectors,
+  };
+  auto g = rr::gather(*list, rr_in);
+  if (!g) return std::nullopt;
+  auto kept = std::make_shared<std::vector<resource::TextureHold>>(std::move(g->held));
+  RrGuides out;
+  out.albedo = g->albedo;
+  out.specular = g->specular;
+  out.normals = g->normals;
+  out.roughness = g->roughness;
+  out.hit = g->hit;
+  out.reactive = g->reactive;
+  out.specular_mv = g->specular_mv;
+  out.before_transparency = g->before_transparency;
+  out.packed = g->packed;
+  out.converted = g->converted;
+  if (g->view) {
+    out.has_view = true;
+    out.world_to_view = g->view->world_to_view;
+  }
+  out.keep = std::move(kept);
+  return out;
+}
+
 }  // namespace
 
 void install() {
@@ -167,6 +228,15 @@ void install() {
   n.create_clock = nullptr;
   const auto intervals = env("LARP_FRAME_INTERVALS");
   if (intervals && *intervals == "1") n.create_clock = []() noexcept { return std::chrono::steady_clock::now(); };
+  n.rr_runtime_present = &rr_runtime_present;
+  n.rr_ready = &rr::ready;
+  n.rr_preset = &rr::preset;
+  n.rr_gather = &rr_gather_bridge;
+  n.rr_switching = &rr::switching;
+  n.rr_took = &rr::took;
+  n.rr_eval_succeeded = &rr::eval_succeeded;
+  n.rr_eval_failed = &rr::eval_failed;
+  n.rr_creation_failed = &rr::creation_failed;
   set_ngx_calls(n);
 
   fsr::FsrCalls f = fsr::fsr_calls();

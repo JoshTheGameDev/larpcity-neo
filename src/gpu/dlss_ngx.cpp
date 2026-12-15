@@ -44,6 +44,7 @@ constexpr u32 kFfxAutoExposure = 1u << 5;
 constexpr u32 kNgxVersionApi = 0x15;
 constexpr i32 kNgxEngineCustom = 0;
 constexpr i32 kNgxFeatureSuperSampling = 1;
+constexpr i32 kNgxFeatureSuperSamplingDenoising = 13;
 constexpr i32 kDlssIsHdr = 1 << 0;
 constexpr i32 kDlssMvLowRes = 1 << 1;
 constexpr i32 kDlssMvJittered = 1 << 2;
@@ -316,6 +317,33 @@ struct Feature {
 
 using Asked = std::tuple<std::array<u32, 2>, std::array<u32, 2>, bool>;
 
+enum class FeatureKind : u8 { SuperResolution, RayReconstruction };
+
+struct FeatureRequest {
+  std::array<u32, 2> render{};
+  std::array<u32, 2> output{};
+  bool auto_exposure = false;
+
+  [[nodiscard]] Asked key() const noexcept { return {render, output, auto_exposure}; }
+};
+
+struct Refusals {
+  std::optional<Asked> super_resolution;
+  std::optional<Asked> ray_reconstruction;
+
+  [[nodiscard]] bool blocks(FeatureKind kind, const FeatureRequest& req) const noexcept {
+    const auto& r = kind == FeatureKind::SuperResolution ? super_resolution : ray_reconstruction;
+    return r && *r == req.key();
+  }
+
+  void set(FeatureKind kind, std::optional<Asked> value) noexcept {
+    if (kind == FeatureKind::SuperResolution)
+      super_resolution = std::move(value);
+    else
+      ray_reconstruction = std::move(value);
+  }
+};
+
 // A context the title made.
 struct Context {
   u32 flags = 0;
@@ -323,9 +351,11 @@ struct Context {
   std::array<u32, 2> max_upscale{};
   std::mutex feature_lock;
   std::shared_ptr<Feature> feature;
+  std::mutex rr_feature_lock;
+  std::shared_ptr<Feature> rr_feature;
   std::atomic<u64> dispatches{0};
   std::mutex refused_lock;
-  std::optional<Asked> refused;
+  Refusals refused;
   // Made for FSR: the runtime's side; none, for DLSS.
   std::optional<fsr::Context> fsr;
 };
@@ -358,8 +388,9 @@ u32 fsr_dispatch(const fsr::Context& ctx, u32 flags, const u8* desc, This title_
 }
 
 // Makes a feature on `list` for a render size up to `render` and an output of `output`.
+// When `packed` has a value, creates DLSS Ray Reconstruction (`NVSDK_NGX_Feature_SuperSamplingDenoising = 13`).
 std::shared_ptr<Feature> make_feature(const Ngx& n, const Context& ctx, void* list, std::array<u32, 2> render,
-                                      std::array<u32, 2> output, bool auto_exposure) {
+                                      std::array<u32, 2> output, bool auto_exposure, std::optional<bool> packed) {
   Params* params = nullptr;
   const u32 allocated = n.allocate(&params);
   if (!succeeded(allocated) || params == nullptr) {
@@ -384,25 +415,55 @@ std::shared_ptr<Feature> make_feature(const Ngx& n, const Context& ctx, void* li
   map.set_i32("DLSS.Feature.Create.Flags", flags);
   map.set_i32("DLSS.Enable.Output.Subrects", 0);
   map.set_i32("FreeMemOnReleaseFeature", 1);
-  for (const char* hint : {"DLSS.Hint.Render.Preset.DLAA", "DLSS.Hint.Render.Preset.Quality",
-                           "DLSS.Hint.Render.Preset.Balanced", "DLSS.Hint.Render.Preset.Performance",
-                           "DLSS.Hint.Render.Preset.UltraPerformance", "DLSS.Hint.Render.Preset.UltraQuality"})
-    map.set_u32(hint, n.preset);
+
+  i32 feature_id = kNgxFeatureSuperSampling;
+  u32 preset_val = n.preset;
+  std::array<const char*, 6> hints{
+      "DLSS.Hint.Render.Preset.DLAA",
+      "DLSS.Hint.Render.Preset.Quality",
+      "DLSS.Hint.Render.Preset.Balanced",
+      "DLSS.Hint.Render.Preset.Performance",
+      "DLSS.Hint.Render.Preset.UltraPerformance",
+      "DLSS.Hint.Render.Preset.UltraQuality",
+  };
+  if (packed.has_value()) {
+    map.set_i32("DLSS.Denoise.Mode", 1);
+    map.set_i32("DLSS.Roughness.Mode", *packed ? 1 : 0);
+    map.set_i32("DLSS.Use.HW.Depth", 1);
+    feature_id = kNgxFeatureSuperSamplingDenoising;
+    preset_val = g_calls.rr_preset ? g_calls.rr_preset() : 6u;
+    hints = {
+        "RayReconstruction.Hint.Render.Preset.DLAA",
+        "RayReconstruction.Hint.Render.Preset.Quality",
+        "RayReconstruction.Hint.Render.Preset.Balanced",
+        "RayReconstruction.Hint.Render.Preset.Performance",
+        "RayReconstruction.Hint.Render.Preset.UltraPerformance",
+        "RayReconstruction.Hint.Render.Preset.UltraQuality",
+    };
+  }
+  for (const char* hint : hints) map.set_u32(hint, preset_val);
+
   void* handle = nullptr;
-  if (g_calls.log_video_memory) g_calls.log_video_memory("right before the DLSS feature is made");
-  const auto attempt = detail::create_feature(n.create, list, kNgxFeatureSuperSampling, params, &handle);
-  if (g_calls.log_video_memory) g_calls.log_video_memory("right after the DLSS feature is made");
-  attempt.report("super_resolution", say);
+  if (g_calls.log_video_memory) {
+    g_calls.log_video_memory(packed ? "right before the DLSS Ray Reconstruction feature is made"
+                                    : "right before the DLSS feature is made");
+  }
+  const auto attempt = detail::create_feature(n.create, list, feature_id, params, &handle);
+  if (g_calls.log_video_memory) {
+    g_calls.log_video_memory(packed ? "right after the DLSS Ray Reconstruction feature is made"
+                                    : "right after the DLSS feature is made");
+  }
+  attempt.report(packed ? "ray_reconstruction" : "super_resolution", say);
   const u32 result = attempt.result;
   if (!succeeded(result) || handle == nullptr) {
     (void)n.destroy(params);
-    once_failed("creating the feature", result);
+    once_failed(packed ? "creating Ray Reconstruction feature" : "creating the feature", result);
     return nullptr;
   }
   add(g_created);
-  say(1, std::format("DLSS: feature made render={} output={} perf_quality={} preset={} flags={}",
-                     size_text(render[0], render[1]), size_text(output[0], output[1]), quality, preset_name(n.preset),
-                     hex(static_cast<u32>(flags))));
+  say(1, std::format("DLSS: feature made render={} output={} perf_quality={} preset={} flags={} rr={} packed={}",
+                     size_text(render[0], render[1]), size_text(output[0], output[1]), quality, preset_name(preset_val),
+                     hex(static_cast<u32>(flags)), yes(packed.has_value()), packed ? yes(*packed) : "n/a"));
   auto feature = std::make_shared<Feature>();
   feature->handle = reinterpret_cast<usize>(handle);
   feature->params = reinterpret_cast<usize>(params);
@@ -410,6 +471,121 @@ std::shared_ptr<Feature> make_feature(const Ngx& n, const Context& ctx, void* li
   feature->output = output;
   feature->auto_exposure = auto_exposure;
   return feature;
+}
+
+std::pair<std::shared_ptr<Feature>, bool> ensure_feature(const Ngx& n, Context& ctx, std::mutex& slot_mu,
+                                                         std::shared_ptr<Feature>& slot_ref,
+                                                         const list::HostList* list, void* raw_list,
+                                                         const FeatureRequest& request, std::optional<bool> packed,
+                                                         FeatureKind kind) {
+  std::shared_ptr<Feature> out;
+  std::shared_ptr<Feature> old;
+  bool made_here = false;
+  {
+    const std::lock_guard<std::mutex> slot_held(slot_mu);
+    const std::shared_ptr<Feature>& f = slot_ref;
+    const bool fits = f && f->output == request.output && request.render[0] <= f->render[0] &&
+                      request.render[1] <= f->render[1] && (f->auto_exposure || !request.auto_exposure);
+    if (fits) {
+      return {f, false};
+    }
+    bool blocked = false;
+    {
+      const std::lock_guard<std::mutex> refused_held(ctx.refused_lock);
+      blocked = ctx.refused.blocks(kind, request);
+    }
+    if (blocked) {
+      old = std::move(slot_ref);
+      slot_ref = nullptr;
+    } else {
+      made_here = true;
+      own(list, kCardUpscaling);
+      std::shared_ptr<Feature> made;
+      {
+        const std::unique_lock<std::mutex> held = lock();
+        made = make_feature(n, ctx, raw_list, request.render, request.output, request.auto_exposure, packed);
+      }
+      {
+        const std::lock_guard<std::mutex> refused_held(ctx.refused_lock);
+        ctx.refused.set(kind, made ? std::nullopt : std::optional<Asked>(request.key()));
+      }
+      out = made;
+      old = std::exchange(slot_ref, std::move(made));
+    }
+  }
+  old.reset();
+  return {std::move(out), made_here};
+}
+
+bool release_idle(std::mutex& slot_mu, std::shared_ptr<Feature>& slot_ref) {
+  std::shared_ptr<Feature> old;
+  {
+    const std::lock_guard<std::mutex> slot_held(slot_mu);
+    old = std::move(slot_ref);
+    slot_ref = nullptr;
+  }
+  const bool had = static_cast<bool>(old);
+  old.reset();
+  return had;
+}
+
+bool touches_list(bool creation_attempted, bool will_evaluate) noexcept {
+  return creation_attempted || will_evaluate;
+}
+
+std::optional<std::array<std::array<f32, 4>, 4>> view_to_clip(std::array<f32, 2> planes, f32 fov, f32 aspect,
+                                                              bool depth_inverted) noexcept {
+  const f32 near_z = std::min(planes[0], planes[1]);
+  const f32 far_z = std::max(planes[0], planes[1]);
+  const f32 tan_half = std::tan(fov * 0.5f);
+  if (!(std::isfinite(near_z) && std::isfinite(far_z) && near_z > 0.0f && far_z > near_z &&
+        std::isfinite(fov) && fov > 0.01f && fov < 3.1f && std::isfinite(tan_half) && tan_half > 0.0f &&
+        std::isfinite(aspect) && aspect > 0.0f)) {
+    return std::nullopt;
+  }
+  const f32 a = depth_inverted ? (near_z / (far_z - near_z)) : (far_z / (near_z - far_z));
+  const f32 b = (far_z * near_z) / (depth_inverted ? (far_z - near_z) : (near_z - far_z));
+  return std::array<std::array<f32, 4>, 4>{{
+      {1.0f / (aspect * tan_half), 0.0f, 0.0f, 0.0f},
+      {0.0f, 1.0f / tan_half, 0.0f, 0.0f},
+      {0.0f, 0.0f, a, -1.0f},
+      {0.0f, 0.0f, b, 0.0f},
+  }};
+}
+
+void set_eval_common(const Map& map, void* color, void* out, void* depth, void* vectors, void* exposure,
+                     std::array<f32, 2> jitter, std::array<f32, 2> scale, bool reset_now, std::array<u32, 2> render,
+                     f32 pre_exposure, f32 frame_ms) {
+  map.set_resource("Color", color);
+  map.set_resource("Output", out);
+  map.set_resource("Depth", depth);
+  map.set_resource("MotionVectors", vectors);
+  map.set_resource("ExposureTexture", exposure);
+  map.set_f32("Jitter.Offset.X", jitter[0]);
+  map.set_f32("Jitter.Offset.Y", jitter[1]);
+  map.set_f32("MV.Scale.X", scale[0] == 0.0f ? 1.0f : scale[0]);
+  map.set_f32("MV.Scale.Y", scale[1] == 0.0f ? 1.0f : scale[1]);
+  map.set_i32("Reset", reset_now ? 1 : 0);
+  map.set_f32("Sharpness", 0.0f);
+  map.set_u32("DLSS.Render.Subrect.Dimensions.Width", render[0]);
+  map.set_u32("DLSS.Render.Subrect.Dimensions.Height", render[1]);
+  map.set_f32("DLSS.Pre.Exposure", pre_exposure == 0.0f ? 1.0f : pre_exposure);
+  map.set_f32("DLSS.Exposure.Scale", 1.0f);
+  map.set_f32("FrameTimeDeltaInMsec", frame_ms);
+}
+
+std::array<std::pair<const char*, void*>, 9> guide_bindings(const RrGuides& guides) noexcept {
+  return {{
+      {"DLSS.Input.DiffuseAlbedo", guides.albedo},
+      {"DLSS.Input.SpecularAlbedo", guides.specular},
+      {"GBuffer.Normals", guides.normals},
+      {"GBuffer.Roughness", guides.roughness},
+      {"DLSSD.SpecularHitDistance", guides.hit},
+      {"DLSS.Input.Bias.Current.Color.Mask", guides.reactive},
+      {"GBuffer.SpecularMvec", guides.specular_mv},
+      {"MotionVectorsReflection", guides.specular_mv},
+      {"DLSSD.ColorBeforeTransparency", guides.before_transparency},
+  }};
 }
 
 }  // namespace
@@ -453,6 +629,10 @@ std::optional<u32> Map::get_u32(const char* name) const {
 }
 
 const Ngx* ngx() noexcept { return g_ngx.load(std::memory_order_acquire); }
+bool rr_available() noexcept {
+  const Ngx* const n = ngx();
+  return n != nullptr && n->rr_available;
+}
 std::unique_lock<std::mutex> lock() { return std::unique_lock<std::mutex>(g_lock); }
 
 const NgxCalls& ngx_calls() noexcept { return g_calls; }
@@ -536,6 +716,9 @@ std::expected<std::string, std::string> prepare() {
   const std::optional<i32> available = map.get_i32("SuperSampling.Available");
   const std::optional<i32> old_driver = map.get_i32("SuperSampling.NeedsUpdatedDriver");
   const std::optional<i32> init_result = map.get_i32("SuperSampling.FeatureInitResult");
+  const bool rr_capable = map.get_i32("SuperSamplingDenoising.Available") == std::optional<i32>(1);
+  const bool rr_ready =
+      rr_capable && g_calls.rr_runtime_present && g_calls.rr_runtime_present(model ? model->c_str() : nullptr);
   (void)destroy(caps);
   if (old_driver && *old_driver != 0) return std::unexpected(std::string("DLSS needs a newer driver"));
   if (available != std::optional<i32>(1))
@@ -546,12 +729,13 @@ std::expected<std::string, std::string> prepare() {
   const std::optional<std::string> jitter = env("LARP_DLSS_JITTER");
   const bool negate_jitter = parse_negate_jitter(jitter ? std::optional<std::string_view>(*jitter) : std::nullopt);
   auto* made = new Ngx{get_capability, allocate, destroy, create, evaluate, release,  // NOLINT: kept for the run
-                       *layout, asked_preset, negate_jitter};
+                       *layout, asked_preset, negate_jitter, rr_ready};
   const Ngx* none = nullptr;
   if (!g_ngx.compare_exchange_strong(none, made, std::memory_order_acq_rel)) delete made;
-  return std::format("NGX core {}, model folder {}, preset {}, parameter maps with {}{}", core,
+  return std::format("NGX core {}, model folder {}, preset {}, parameter maps with {}{}{}", core,
                      model ? *model : "none (the program's own)", preset_name(asked_preset), layout->name,
-                     negate_jitter ? ", jitter negated (LARP_DLSS_JITTER=negate)" : "");
+                     negate_jitter ? ", jitter negated (LARP_DLSS_JITTER=negate)" : "",
+                     rr_ready ? ", Ray Reconstruction available" : "");
 }
 
 u32 create_context(void** context, const u8* desc, const void* /*alloc*/) {
@@ -753,118 +937,155 @@ u32 dispatch(void** context, const u8* desc) {
     void* const raw = g_calls.command_list ? g_calls.command_list(list) : nullptr;
     const std::array<u32, 2> wanted_render{std::max(ctx.max_render[0], render[0]),
                                            std::max(ctx.max_render[1], render[1])};
-    // The feature for these sizes, made on this list if it is not yet. NGX's creation records into the list, failed
-    // or not: the list's state is NGX's from then on.
-    bool made_here = false;
+    // With no exposure texture the feature finds the exposure.
+    const bool auto_exposure = (ctx.flags & kFfxAutoExposure) != 0 || in_exposure == nullptr;
+    const FeatureRequest request{wanted_render, upscale, auto_exposure};
+    bool foreign_state = false;
     std::shared_ptr<Feature> feature;
-    std::shared_ptr<Feature> old;
-    {
-      const std::lock_guard<std::mutex> slot_held(ctx.feature_lock);
-      // With no exposure texture the feature finds the exposure.
-      const bool auto_exposure = (ctx.flags & kFfxAutoExposure) != 0 || in_exposure == nullptr;
-      const std::shared_ptr<Feature>& f = ctx.feature;
-      const bool fits = f && f->output == upscale && render[0] <= f->render[0] && render[1] <= f->render[1] &&
-                        (f->auto_exposure || !auto_exposure);
-      const Asked asked{wanted_render, upscale, auto_exposure};
-      const std::lock_guard<std::mutex> refused_held(ctx.refused_lock);
-      if (fits) {
-        feature = ctx.feature;
-      } else if (ctx.refused == asked) {
-        old = std::move(ctx.feature);
-        ctx.feature = nullptr;
-      } else {
-        made_here = true;
-        own(list, kCardUpscaling);
-        std::shared_ptr<Feature> made;
-        {
-          const std::unique_lock<std::mutex> held = lock();
-          made = make_feature(*n, ctx, raw, wanted_render, upscale, auto_exposure);
+    std::shared_ptr<void> rr_keep;
+    bool rr_used = false;
+    bool final_reset = reset;
+
+    const bool rr_want = g_calls.rr_ready && g_calls.rr_ready();
+    if (rr_want && g_calls.rr_gather) {
+      const RrDispatchInputs rr_inputs{
+          .render = render,
+          .flags = ctx.flags,
+          .mv_scale = scale,
+          .planes = {read<f32>(desc, 0x19C), read<f32>(desc, 0x1A0)},
+          .fov = read<f32>(desc, 0x1A4),
+          .reset = reset,
+          .color_title = reinterpret_cast<usize>(color),
+          .depth_title = reinterpret_cast<usize>(depth),
+          .color = in_color,
+          .depth = in_depth,
+          .vectors = in_vectors,
+      };
+      if (std::optional<RrGuides> guides = g_calls.rr_gather(list, rr_inputs)) {
+        foreign_state |= guides->converted;
+        rr_keep = std::move(guides->keep);
+        auto [made, made_now] = ensure_feature(*n, ctx, ctx.rr_feature_lock, ctx.rr_feature, list, raw, request,
+                                               guides->packed, FeatureKind::RayReconstruction);
+        foreign_state |= touches_list(made_now, static_cast<bool>(made));
+        if (made) {
+          const Map map{reinterpret_cast<Params*>(made->params), n->layout};
+          std::optional<std::array<std::array<f32, 4>, 4>> clip;
+          if (guides->has_view) {
+            const f32 aspect = static_cast<f32>(render[0]) / static_cast<f32>(std::max(render[1], 1u));
+            clip = view_to_clip({read<f32>(desc, 0x19C), read<f32>(desc, 0x1A0)}, read<f32>(desc, 0x1A4), aspect,
+                                (ctx.flags & kFfxDepthInverted) != 0);
+          }
+          u32 result = 0;
+          bool reset_now = false;
+          {
+            const std::unique_lock<std::mutex> held = lock();
+            const bool switch_reset = g_calls.rr_switching && g_calls.rr_switching(true);
+            reset_now = made->history.needs_reset(dispatch_no, reset || switch_reset);
+            set_eval_common(map, in_color, in_out, in_depth, in_vectors, in_exposure, jitter, scale, reset_now, render,
+                            pre_exposure, frame_ms);
+            for (const auto& [name, val] : guide_bindings(*guides)) map.set_resource(name, val);
+            const void* const wtv_ptr = clip ? static_cast<const void*>(guides->world_to_view.data()) : nullptr;
+            const void* const vtc_ptr = clip ? static_cast<const void*>(clip->data()) : nullptr;
+            map.set_pointer("WorldToViewMatrix", wtv_ptr);
+            map.set_pointer("ViewToClipMatrix", vtc_ptr);
+            result = n->evaluate(raw, reinterpret_cast<const void*>(made->handle), map.params, nullptr);
+            made->history.evaluated(dispatch_no, result);
+          }
+          if (succeeded(result)) {
+            if (g_calls.rr_eval_succeeded) g_calls.rr_eval_succeeded();
+            final_reset = reset_now;
+            feature = std::move(made);
+            rr_used = true;
+          } else {
+            if (g_calls.rr_eval_failed) g_calls.rr_eval_failed(result);
+          }
+        } else {
+          if (g_calls.rr_creation_failed) g_calls.rr_creation_failed();
         }
-        if (made)
-          ctx.refused.reset();
-        else
-          ctx.refused = asked;
-        feature = made;
-        old = std::exchange(ctx.feature, std::move(made));
       }
     }
-    // The context's share of a feature replaced goes outside the lock.
-    old.reset();
+    if (!rr_want && release_idle(ctx.rr_feature_lock, ctx.rr_feature)) {
+      if (g_calls.after_foreign) g_calls.after_foreign(state, list);
+      foreign_state = true;
+    }
+
     if (!feature) {
-      if (made_here) {
-        // A failed creation may have set heaps, a root signature or a pipeline of NGX's.
+      auto [made, made_now] = ensure_feature(*n, ctx, ctx.feature_lock, ctx.feature, list, raw, request, std::nullopt,
+                                             FeatureKind::SuperResolution);
+      foreign_state |= touches_list(made_now, static_cast<bool>(made));
+      if (made) {
+        const Map map{reinterpret_cast<Params*>(made->params), n->layout};
+        u32 result = 0;
+        bool reset_now = false;
+        {
+          const std::unique_lock<std::mutex> held = lock();
+          if (made->history.skipped(dispatch_no) && !reset) {
+            static std::atomic<u64> said{0};
+            if (said.fetch_add(1, std::memory_order_relaxed) < 3)
+              say(1, std::format("DLSS: history restarted, the upscaler did not get the dispatch before this one "
+                                 "(said 3 times at most) dispatch={}",
+                                 dispatch_no));
+          }
+          const bool switch_reset = g_calls.rr_switching && g_calls.rr_switching(false);
+          reset_now = made->history.needs_reset(dispatch_no, reset || switch_reset);
+          set_eval_common(map, in_color, in_out, in_depth, in_vectors, in_exposure, jitter, scale, reset_now, render,
+                          pre_exposure, frame_ms);
+          result = n->evaluate(raw, reinterpret_cast<const void*>(made->handle), map.params, nullptr);
+          made->history.evaluated(dispatch_no, result);
+        }
+        if (succeeded(result)) {
+          final_reset = reset_now;
+          feature = std::move(made);
+        } else {
+          once_failed("evaluating", result);
+        }
+      }
+    }
+
+    if (!feature) {
+      if (g_calls.hold && rr_keep) g_calls.hold(list, std::move(rr_keep));
+      if (foreign_state) {
+        // Failed creation, conversion or evaluation may have set heaps, a root signature or a pipeline of NGX's.
         if (g_calls.after_foreign) g_calls.after_foreign(state, list);
         own(list, cardzones::kAfterUpscaler);
       }
       return;
     }
-    own(list, "layer: upscaler (DLSS)");
-    const Map map{reinterpret_cast<Params*>(feature->params), n->layout};
+    own(list, rr_used ? "layer: upscaler (DLSS Ray Reconstruction)" : "layer: upscaler (DLSS)");
     own(list, kCardUpscaling);
-    u32 result = 0;
-    bool reset_now = false;
-    {
-      const std::unique_lock<std::mutex> held = lock();
-      if (feature->history.skipped(dispatch_no) && !reset) {
-        static std::atomic<u64> said{0};
-        if (said.fetch_add(1, std::memory_order_relaxed) < 3)
-          say(1, std::format("DLSS: history restarted, the upscaler did not get the dispatch before this one (said 3 "
-                             "times at most) dispatch={}",
-                             dispatch_no));
-      }
-      reset_now = feature->history.needs_reset(dispatch_no, reset);
-      map.set_resource("Color", in_color);
-      map.set_resource("Output", in_out);
-      map.set_resource("Depth", in_depth);
-      map.set_resource("MotionVectors", in_vectors);
-      map.set_resource("ExposureTexture", in_exposure);
-      map.set_f32("Jitter.Offset.X", jitter[0]);
-      map.set_f32("Jitter.Offset.Y", jitter[1]);
-      map.set_f32("MV.Scale.X", scale[0] == 0.0f ? 1.0f : scale[0]);
-      map.set_f32("MV.Scale.Y", scale[1] == 0.0f ? 1.0f : scale[1]);
-      map.set_i32("Reset", reset_now ? 1 : 0);
-      map.set_f32("Sharpness", 0.0f);
-      map.set_u32("DLSS.Render.Subrect.Dimensions.Width", render[0]);
-      map.set_u32("DLSS.Render.Subrect.Dimensions.Height", render[1]);
-      map.set_f32("DLSS.Pre.Exposure", pre_exposure == 0.0f ? 1.0f : pre_exposure);
-      map.set_f32("DLSS.Exposure.Scale", 1.0f);
-      map.set_f32("FrameTimeDeltaInMsec", frame_ms);
-      result = n->evaluate(raw, reinterpret_cast<const void*>(feature->handle), map.params, nullptr);
-      feature->history.evaluated(dispatch_no, result);
-    }
     // NGX left the list in a state of its own.
     if (g_calls.after_foreign) g_calls.after_foreign(state, list);
     // The list's run needs the feature: released only after it.
-    if (g_calls.hold) g_calls.hold(list, std::shared_ptr<void>(feature));
-    if (succeeded(result)) {
-      add(g_evaluated);
-      add(g_resets, reset_now ? 1 : 0);
-      code = kFfxOk;
-      if (g_calls.sharpen_record) g_calls.sharpen_record(list, state, in_out, (ctx.flags & kFfxHdr) != 0);
-      // The frame's depth, motion vectors and camera, for the frame generated at its present.
-      if (g_calls.dlssfg_dispatched) {
-        fsr::Dispatched d;
-        d.depth = depth;
-        d.vectors = vectors;
-        d.render[0] = render[0];
-        d.render[1] = render[1];
-        d.upscale[0] = upscale[0];
-        d.upscale[1] = upscale[1];
-        d.vectors_scale[0] = scale[0];
-        d.vectors_scale[1] = scale[1];
-        d.jitter[0] = jitter[0];
-        d.jitter[1] = jitter[1];
-        d.reset = reset_now;
-        d.planes[0] = read<f32>(desc, 0x19C);
-        d.planes[1] = read<f32>(desc, 0x1A0);
-        d.fov = read<f32>(desc, 0x1A4);
-        d.depth_inverted = (ctx.flags & kFfxDepthInverted) != 0;
-        d.vectors_jittered = (ctx.flags & kFfxMvJittered) != 0;
-        d.vectors_at_output = (ctx.flags & kFfxDisplayResolutionMv) != 0;
-        g_calls.dlssfg_dispatched(list, title_list, d);
-      }
-    } else {
-      once_failed("evaluating", result);
+    if (g_calls.hold) {
+      g_calls.hold(list, std::shared_ptr<void>(std::move(feature)));
+      if (rr_keep) g_calls.hold(list, std::move(rr_keep));
+    }
+    if (g_calls.rr_took) g_calls.rr_took(rr_used);
+    add(g_evaluated);
+    if (!rr_used) add(g_resets, final_reset ? 1 : 0);
+    code = kFfxOk;
+    if (g_calls.sharpen_record) g_calls.sharpen_record(list, state, in_out, (ctx.flags & kFfxHdr) != 0);
+    // The frame's depth, motion vectors and camera, for the frame generated at its present.
+    if (g_calls.dlssfg_dispatched) {
+      fsr::Dispatched d;
+      d.depth = depth;
+      d.vectors = vectors;
+      d.render[0] = render[0];
+      d.render[1] = render[1];
+      d.upscale[0] = upscale[0];
+      d.upscale[1] = upscale[1];
+      d.vectors_scale[0] = scale[0];
+      d.vectors_scale[1] = scale[1];
+      d.jitter[0] = jitter[0];
+      d.jitter[1] = jitter[1];
+      d.reset = final_reset;
+      d.planes[0] = read<f32>(desc, 0x19C);
+      d.planes[1] = read<f32>(desc, 0x1A0);
+      d.fov = read<f32>(desc, 0x1A4);
+      d.depth_inverted = (ctx.flags & kFfxDepthInverted) != 0;
+      d.vectors_jittered = (ctx.flags & kFfxMvJittered) != 0;
+      d.vectors_at_output = (ctx.flags & kFfxDisplayResolutionMv) != 0;
+      g_calls.dlssfg_dispatched(list, title_list, d);
     }
     own(list, cardzones::kAfterUpscaler);
   };

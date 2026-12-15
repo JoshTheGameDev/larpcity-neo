@@ -4,10 +4,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <span>
+#include <string_view>
 #include <utility>
 
 #include "larp/core/log.h"
@@ -32,7 +35,13 @@
 #include "layer_cpp.h"
 #endif
 #if defined(LARP_GPU_LAYER) && !defined(LARP_RUST_GPU)
+#include "larp/game/builds.h"
+#include "larp/gpu/dlss_ngx.h"
+#include "larp/gpu/dof.h"
+#include "larp/gpu/rr.h"
+#include "larp/loader/detour.h"
 #include "native_runtime.h"
+#include "rt_ultra.h"
 #endif
 
 namespace larp::app::imports {
@@ -136,6 +145,127 @@ constexpr Upscaler kUpscalers[] = {{1, 0, "DLSS"}, {2, 1, "FSR"}, {3, 3, "DittoS
 
 #endif  // LARP_RUST_GPU
 
+#if defined(LARP_GPU_LAYER) && !defined(LARP_RUST_GPU)
+constexpr std::string_view kRetailBuild = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+
+struct DenoiserPatch {
+  const char* name;
+  usize rva;
+  std::span<const u8> expect;
+  std::span<const u8> write;
+};
+
+constexpr u8 kReflSpatialExp[] = {0x0f, 0x97, 0x05, 0xdd, 0x28, 0x56, 0x05};
+constexpr u8 kReflSpatialNew[] = {0xc6, 0x05, 0xdd, 0x28, 0x56, 0x05, 0x00};
+constexpr u8 kReflBlur0Exp[] = {0x8b, 0x8d, 0x38, 0x01, 0x00, 0x00};
+constexpr u8 kReflBlur0New[] = {0x31, 0xc9, 0x0f, 0x1f, 0x40, 0x00};
+constexpr DenoiserPatch kReflectionSpatialFilters[] = {
+    {"reflections: spatial filter off", 0x15e'b674, kReflSpatialExp, kReflSpatialNew},
+    {"reflections: blur count 0", 0x1ee'd726, kReflBlur0Exp, kReflBlur0New},
+};
+
+constexpr u8 kShadowStage1Exp[] = {0xe8, 0xa4, 0x22, 0x00, 0x00};
+constexpr u8 kShadowStage1New[] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+constexpr u8 kShadowStage2Exp[] = {0xe8, 0x57, 0x22, 0x00, 0x00};
+constexpr u8 kShadowStage2New[] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+constexpr DenoiserPatch kShadowStagePatches[] = {
+    {"shadows: denoise stage not called", 0x142'8187, kShadowStage1Exp, kShadowStage1New},
+    {"shadows: denoise stage not called (second mask)", 0x142'81d4, kShadowStage2Exp, kShadowStage2New},
+};
+
+constexpr u8 kReflHist1Exp[] = {0x8b, 0x0d, 0xd6, 0xfa, 0x5b, 0x03};
+constexpr u8 kReflHist1New[] = {0xb9, 0x01, 0x00, 0x00, 0x00, 0x90};
+constexpr u8 kReflHist2Exp[] = {0x8b, 0x35, 0xc4, 0xfa, 0x5b, 0x03};
+constexpr u8 kReflHist2New[] = {0xbe, 0x01, 0x00, 0x00, 0x00, 0x90};
+constexpr u8 kReflCamCutExp[] = {0x0f, 0x84, 0x03, 0x01, 0x00, 0x00};
+constexpr u8 kReflCamCutNew[] = {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00};
+constexpr u8 kGiCamCutExp[] = {0x0f, 0x44, 0xd1};
+constexpr u8 kGiCamCutNew[] = {0x0f, 0x1f, 0x00};
+constexpr DenoiserPatch kTemporalHistories[] = {
+    {"reflections: history length 1", 0x358'e470, kReflHist1Exp, kReflHist1New},
+    {"reflections: history length 1 (second)", 0x358'e486, kReflHist2Exp, kReflHist2New},
+    {"reflections: camera cut each frame", 0x22'af09, kReflCamCutExp, kReflCamCutNew},
+    {"GI: camera cut each frame", 0x22'a3e9, kGiCamCutExp, kGiCamCutNew},
+};
+
+std::string detour_why(const detour::Error& e) {
+  switch (e.code) {
+    case detour::Errc::Length: return std::format("{} bytes are not a length a hook can take", e.at);
+    case detour::Errc::Displacement: return std::format("a displacement at offset {} is past the entry", e.at);
+    case detour::Errc::OtherCode: return std::format("other code at {:#x} than expected", e.at);
+    case detour::Errc::NoRoom: return std::format("no room for a relay near {:#x}", e.at);
+    case detour::Errc::Reach: return std::format("{:#x} is out of a jump's reach", e.at);
+    case detour::Errc::Protect: return std::format("the page at {:#x} could not be made writable", e.at);
+  }
+  return "unknown";
+}
+
+std::string trim_lower(std::string_view s) {
+  const auto is_blank = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+  while (!s.empty() && is_blank(s.front())) s.remove_prefix(1);
+  while (!s.empty() && is_blank(s.back())) s.remove_suffix(1);
+  std::string out(s);
+  for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+void apply_denoiser_patches(std::string_view blake3_hex, uptr base, bool rr_active) {
+  if (!game::eq_ignore_ascii_case(blake3_hex, kRetailBuild)) return;
+  const char* const raw = std::getenv("LARP_TITLE_DENOISERS");  // NOLINT(concurrency-mt-unsafe)
+  const std::string setting = raw != nullptr ? trim_lower(raw) : std::string();
+
+  std::string_view why_label;
+  std::array<std::span<const DenoiserPatch>, 3> lists{};
+  usize list_count = 0;
+
+  if (setting == "1" || setting == "on" || setting == "stock" || setting == "true") {
+    log_text(Level::Info, "larp::run", "Ray Reconstruction: title denoiser patches skipped (LARP_TITLE_DENOISERS=1)");
+    return;
+  } else if (setting == "0" || setting == "off" || setting == "raw" || setting == "false") {
+    why_label = "LARP_TITLE_DENOISERS=0";
+    lists[0] = kReflectionSpatialFilters;
+    lists[1] = kShadowStagePatches;
+    lists[2] = kTemporalHistories;
+    list_count = 3;
+  } else if (setting == "shadows" || setting == "shadow") {
+    why_label = "LARP_TITLE_DENOISERS=shadows";
+    lists[list_count++] = kShadowStagePatches;
+  } else if (rr_active) {
+    why_label = "Ray Reconstruction";
+    if (rt_ultra::hooks_installed()) {
+      log_text(Level::Info, "larp::run",
+               "Ray Reconstruction: title reflection and shadow denoiser bypasses deferred to live runtime hooks");
+      return;
+    }
+    lists[list_count++] = kReflectionSpatialFilters;
+    if (gpu::rr::shadow_bypass_wanted()) {
+      lists[list_count++] = kShadowStagePatches;
+    }
+    if (list_count == 0) return;
+  } else {
+    return;
+  }
+
+  usize patched = 0;
+  for (usize i = 0; i < list_count; ++i) {
+    for (const DenoiserPatch& p : lists[i]) {
+      if (const auto r = detour::patch(base + p.rva, p.expect, p.write); r) {
+        ++patched;
+        log_text(Level::Debug, "larp::run",
+                 std::format("{}: patched {} at title+{:#x}", why_label, p.name, p.rva));
+      } else {
+        log_text(Level::Warn, "larp::run",
+                 std::format("{}: denoiser patch `{}` skipped at title+{:#x}: {}", why_label, p.name, p.rva,
+                             detour_why(r.error())));
+      }
+    }
+  }
+  if (patched > 0) {
+    say("dlss           {}: patched {} title denoiser filter(s)", why_label, patched);
+  }
+}
+#endif
+
 }  // namespace
 
 void install_runtime() {
@@ -192,6 +322,49 @@ void install_runtime() {
 #if defined(LARP_CPP_GPU)
       .hud_ask_placement = radar ? &gpu::hud_layout::ask_placement : nullptr,
       .hud_ask_scale = radar ? &gpu::hud_layout::ask_scale : nullptr,
+#if !defined(LARP_RUST_GPU)
+      .rr_ask =
+          [](bool has, bool on) {
+            if (layer::cpp()) gpu::rr::ask(has ? std::optional<bool>(on) : std::nullopt);
+          },
+      .rr_ask_shadow_bypass =
+          [](bool has, bool on) {
+            if (layer::cpp()) gpu::rr::ask_shadow_bypass(has ? std::optional<bool>(on) : std::nullopt);
+          },
+      .rr_ask_holefill_bypass =
+          [](bool has, bool on) {
+            if (layer::cpp()) gpu::rr::ask_holefill_bypass(has ? std::optional<bool>(on) : std::nullopt);
+          },
+      .rt_area_set =
+          [](u8 area, bool enabled) {
+            if (!layer::cpp() || area > 2) return;
+            gpu::rr::ask_rt_area(static_cast<gpu::rr::RtArea>(area), enabled);
+          },
+      .rt_ultra_set_mode =
+          [](u8 mode) {
+            const auto m = mode == 1 ? rt_ultra::Mode::Crisp
+                                     : (mode == 2 ? rt_ultra::Mode::RawBypass : rt_ultra::Mode::Off);
+            rt_ultra::set_mode(m);
+          },
+      .rt_ultra_set_sr_res =
+          [](u8 mode) {
+            const auto m = mode == 1 ? rt_ultra::SrResMode::Half
+                                     : (mode == 2 ? rt_ultra::SrResMode::Full : rt_ultra::SrResMode::Auto);
+            rt_ultra::set_sr_res_mode(m);
+          },
+      .rt_ultra_set_probes =
+          [](u8 probes) {
+            const auto p = probes == 1 ? rt_ultra::ProbeMode::Ultra16px
+                                       : (probes == 2 ? rt_ultra::ProbeMode::Native8px : rt_ultra::ProbeMode::Fast32px);
+            rt_ultra::set_probe_mode(p);
+          },
+      .rt_ultra_set_dist_scale = [](f32 scale) { rt_ultra::set_dist_scale(scale); },
+      .rt_ultra_set_rtgi_batch = [](u32 batch) { rt_ultra::set_rtgi_batch(batch); },
+      .dof_set_skip =
+          [](bool skip) {
+            if (layer::cpp()) gpu::dof::set_skip(skip);
+          },
+#endif
       .cpp_gpu = layer::cpp(),
 #endif
   });
@@ -309,6 +482,11 @@ std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
     if (const char* hint = runtimes_hint(exe_folder())) say("dlss           {}", hint);
     return std::nullopt;
   }
+#if defined(LARP_GPU_LAYER) && !defined(LARP_RUST_GPU)
+  if (gpu::dlss::rr_available()) {
+    say("dlss           Ray Reconstruction: {}", gpu::rr::status());
+  }
+#endif
   // The imports first: only the FidelityFX path calls them, and it is not
   // taken until the pick is detoured. The console's FidelityFX code is never
   // called.
@@ -318,6 +496,10 @@ std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
     log_text(Level::Debug, "larp::run", std::format("hook: {} (LARP_UPSCALER)", symbol));
   }
   if (upscaler_mode(image.base(), *build->upscaler_mode)) {
+#if defined(LARP_GPU_LAYER) && !defined(LARP_RUST_GPU)
+    rt_ultra::install(blake3_hex, image.base());
+    apply_denoiser_patches(blake3_hex, image.base(), gpu::dlss::rr_available() && gpu::rr::asked());
+#endif
     // Frame generation goes by the upscaler dispatch's inputs.
     if (camera_source != nullptr) (void)camera_source(blake3_hex, image.base());
     // Each generator's answer: NGX's where DLSS's prepare made it ready,

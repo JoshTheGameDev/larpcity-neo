@@ -4,6 +4,10 @@
 // indirect slot and barriers::wait, and install(). See gpu/indirect.h.
 #include "larp/gpu/indirect.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -27,6 +31,41 @@ namespace larp::gpu::indirect {
 namespace {
 
 constexpr std::string_view kModule = "larp_gpu::indirect";
+
+// Q3 full-res SR / RTGI passes whose indirect dispatch exceeds 65,535 groups in X.
+constexpr std::string_view kQ3Over[] = {
+    "03e3e26783a5799b",  // CS_RayBudgeting_Cull_RayBinning
+    "63381c3250b287fa",  // SpatialFilter_Std
+    "6d7fe7745ab9c6d8",  // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar
+    "7168dd781ca7efb9",  // CS_RayPrePass_Opaque_SSR
+    "d2b169b82f67ec5b",  // CS_RayPrePass_Alpha
+    "dd411d22d78b3625",  // CS_GenerateRayBins
+    "f22a76fcb967ee59",  // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar
+    "ff6fdf23ce0b9048",  // SpatialFilter
+};
+
+std::atomic<u8> g_rt_ultra_split_override{0};
+
+bool rt_ultra_split_enabled() {
+  switch (g_rt_ultra_split_override.load(std::memory_order_acquire)) {
+    case 1: return false;
+    case 2: return true;
+    default: break;
+  }
+  static const bool enabled = [] {
+    const char* const raw = std::getenv("LARP_RT_ULTRA");  // NOLINT(concurrency-mt-unsafe)
+    if (raw == nullptr) return false;
+    std::string_view s(raw);
+    const auto is_blank = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    while (!s.empty() && is_blank(s.front())) s.remove_prefix(1);
+    while (!s.empty() && is_blank(s.back())) s.remove_suffix(1);
+    if (s.empty()) return false;
+    std::string low(s);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return low != "0" && low != "off" && low != "false" && low != "no";
+  }();
+  return enabled;
+}
 
 // The clamp's root signature and pipeline, made once for the process.
 struct Clamp {
@@ -186,7 +225,12 @@ ID3D12PipelineState* own_pipeline() {
 
 void install() noexcept {
   draw::DrawHooks d = draw::draw_hooks();
-  d.indirect_bounded = [](std::string_view hash) { return bounded(hash).has_value(); };
+  d.indirect_bounded = [](std::string_view hash) {
+    if (rt_ultra_split_enabled() && std::binary_search(std::begin(kQ3Over), std::end(kQ3Over), hash)) {
+      return false;
+    }
+    return bounded(hash).has_value();
+  };
   d.indirect_bound_split = [](const list::HostList* list, const draw::HostRef& buffer,
                               u64 offset) -> std::optional<std::pair<draw::HostRef, u64>> {
     const auto split = bound_split(list, static_cast<ID3D12Resource*>(buffer.get()), offset);
@@ -201,6 +245,10 @@ void install() noexcept {
   pipeline::PipelineHooks p = pipeline::pipeline_hooks();
   p.indirect_own_pipeline = &own_pipeline;
   pipeline::set_pipeline_hooks(p);
+}
+
+void set_rt_ultra_split(bool on) noexcept {
+  g_rt_ultra_split_override.store(on ? 2u : 1u, std::memory_order_release);
 }
 
 }  // namespace larp::gpu::indirect

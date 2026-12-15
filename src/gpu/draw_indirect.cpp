@@ -3,6 +3,7 @@
 #include "larp/gpu/draw_indirect.h"
 
 #include <atomic>
+#include <format>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -12,9 +13,11 @@
 
 #include "larp/core/log.h"
 #include "larp/gpu/shadow_copy.h"
+#include "larp/gpu/dof.h"
 #include "larp/gpu/draw_bind.h"
 #include "larp/gpu/draw_roots.h"
 #include "larp/gpu/pipeline.h"
+#include "larp/gpu/rr.h"
 
 namespace larp::gpu::draw {
 
@@ -83,6 +86,35 @@ struct IndirectReal {
 
 bool execute_indirect(State& state, const HostList* list, u32 kind, u32 stride, u32 max, u64 arguments,
                       std::optional<u64> count) {
+  if (dof::skip_enabled()) {
+    if (const pipeline::HostPipeline* const p = pipeline::host_pipeline(as_this(state.pipeline));
+        p != nullptr && !pipeline::is_skipped(as_this(state.pipeline)) &&
+        !pipeline::is_builder(as_this(state.pipeline))) {
+      for (const auto& stage : p->stages) {
+        if (stage.shader && dof::skip_program(stage.shader->hash)) {
+          static std::atomic<bool> logged{false};
+          if (!logged.exchange(true, std::memory_order_relaxed)) {
+            const dof::Program* const dp = dof::program(stage.shader->hash);
+            log_text(Level::Info, kModule,
+                     std::format("DoF skip: dropping indirect pass {} ({})", stage.shader->hash,
+                                 dp ? dp->name : "unknown"));
+          }
+          return true;
+        }
+      }
+    }
+  }
+  if (kind == kIndirectDispatch && (rr::ready() || rr::any_rt_area_disabled())) {
+    if (const pipeline::HostPipeline* const p = pipeline::host_pipeline(as_this(state.pipeline));
+        p != nullptr && p->compute && !pipeline::is_skipped(as_this(state.pipeline)) &&
+        !pipeline::is_builder(as_this(state.pipeline))) {
+      if (!p->stages.empty() && p->stages.front().shader &&
+          rr::skip_compute_dispatch(p->stages.front().shader->hash)) {
+        return true;
+      }
+      if (rr::ready()) observe_rr_dispatch(state, *p);
+    }
+  }
   IndirectReal a;
   return execute_indirect_by(a, state, list, kind, stride, max, arguments, count);
 }

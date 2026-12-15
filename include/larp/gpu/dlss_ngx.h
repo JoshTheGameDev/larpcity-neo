@@ -90,11 +90,46 @@ struct Ngx {
   Layout layout{};
   u32 preset = 0;
   bool negate_jitter = false;
+  bool rr_available = false;
 };
 // NGX, once prepare() made it ready (null: not ready).
 [[nodiscard]] const Ngx* ngx() noexcept;
+// Whether the core offers SuperSamplingDenoising and nvngx_dlssd.dll is reachable.
+[[nodiscard]] bool rr_available() noexcept;
 // NGX's calls are not thread-safe: every one goes under this.
 [[nodiscard]] std::unique_lock<std::mutex> lock();
+
+// Resolved Ray Reconstruction guides handed from rr::gather to dispatch without
+// pulling D3D12 types into dlss_ngx.cpp.
+struct RrGuides {
+  void* albedo = nullptr;
+  void* specular = nullptr;
+  void* normals = nullptr;
+  void* roughness = nullptr;
+  void* hit = nullptr;
+  void* reactive = nullptr;
+  void* specular_mv = nullptr;
+  void* before_transparency = nullptr;
+  bool packed = false;
+  bool converted = false;
+  bool has_view = false;
+  std::array<std::array<f32, 4>, 4> world_to_view{};
+  std::shared_ptr<void> keep;
+};
+
+struct RrDispatchInputs {
+  std::array<u32, 2> render{};
+  u32 flags = 0;
+  std::array<f32, 2> mv_scale{1.0f, 1.0f};
+  std::array<f32, 2> planes{0.1f, 10000.0f};
+  f32 fov = 0.0f;
+  bool reset = false;
+  usize color_title = 0;
+  usize depth_title = 0;
+  ID3D12Resource* color = nullptr;
+  ID3D12Resource* depth = nullptr;
+  ID3D12Resource* vectors = nullptr;
+};
 
 struct NgxCalls {
   // host::host()'s device (null: no host).
@@ -137,6 +172,16 @@ struct NgxCalls {
   u32 (*fsr_dispatch)(const fsr::Context& ctx, u32 ctx_flags, const u8* desc, object::This title_list) = nullptr;
   // LARP_FRAME_INTERVALS=1. Null skips both clock reads and the additional diagnostic.
   std::chrono::steady_clock::time_point (*create_clock)() noexcept = nullptr;
+  // Ray Reconstruction (PR #5866): runtime presence, guide gathering and denoiser telemetry.
+  bool (*rr_runtime_present)(const char* model_folder) = nullptr;
+  bool (*rr_ready)() = nullptr;
+  u32 (*rr_preset)() = nullptr;
+  std::optional<RrGuides> (*rr_gather)(const list::HostList* list, const RrDispatchInputs& inputs) = nullptr;
+  bool (*rr_switching)(bool by_rr) noexcept = nullptr;
+  void (*rr_took)(bool by_rr) = nullptr;
+  void (*rr_eval_succeeded)() noexcept = nullptr;
+  void (*rr_eval_failed)(u32 result) = nullptr;
+  void (*rr_creation_failed)() = nullptr;
 };
 [[nodiscard]] const NgxCalls& ngx_calls() noexcept;
 void set_ngx_calls(const NgxCalls& calls) noexcept;

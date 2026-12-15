@@ -6,9 +6,11 @@
 // helpers of the dispatch and table paths (`groups_of`, `group_base`,
 // `entry_kind`, `walked`, `Built::owe`).
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <format>
 #include <mutex>
+#include <span>
 #include <string>
 
 #include "larp/core/log.h"
@@ -17,6 +19,7 @@
 #include "larp/gpu/host_shader.h"
 #include "larp/gpu/pipeline.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/rr.h"
 #include "larp/shader/emit/shader.h"
 
 namespace larp::gpu::draw {
@@ -146,6 +149,7 @@ void State::set_constants(bool cs, u32 slot, std::span<const u32> values, u32 of
     const usize end = usize{offset} + values.size();
     if (c->words.size() < end) c->words.resize(end, 0);
     std::ranges::copy(values, c->words.begin() + offset);
+    if (cs && c->words.size() >= 51 && rr::ready()) rr::note_view(c->words);
   }
 }
 
@@ -204,6 +208,21 @@ void State::set_targets(const HostList* list, std::span<const u64> handles, u64 
     resource::g_depth_unordered[1].fetch_add(1, std::memory_order_relaxed);
   }
   targets_viewed(list);
+  if (list != nullptr && depth != 0 && rr::gbuffer::active()) {
+    const usize want = rr::gbuffer::expected_slots();
+    if (want > 0 && target_views.size() == want && want <= 8) {
+      std::array<std::pair<usize, u32>, 8> slots{};
+      for (usize i = 0; i < want; ++i) {
+        const descriptor::RtvRecord& rec = target_views[i];
+        const auto words = rec.target_words();
+        slots[i] = {reinterpret_cast<usize>(rec.resource), words ? (*words)[0] : 0u};
+      }
+      rr::gbuffer::bound(std::span<const std::pair<usize, u32>>(slots.data(), want), depth);
+    }
+  }
+  if (targets.size() == 1 && depth != 0 && list != nullptr && rr::ready()) {
+    rr::snapshot_before_transparency(*list, targets[0], depth);
+  }
 }
 
 void State::targets_viewed(const HostList* list) {

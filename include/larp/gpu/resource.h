@@ -418,9 +418,18 @@ class TextureHold {
   explicit TextureHold(usize candidate);
   TextureHold(const TextureHold&) = delete;
   TextureHold& operator=(const TextureHold&) = delete;
+  TextureHold(TextureHold&& other) noexcept : self_(std::exchange(other.self_, nullptr)) {}
+  TextureHold& operator=(TextureHold&& other) noexcept {
+    if (this != &other) {
+      (void)release();
+      self_ = std::exchange(other.self_, nullptr);
+    }
+    return *this;
+  }
   ~TextureHold();
 
   [[nodiscard]] explicit operator bool() const noexcept { return self_ != nullptr; }
+  [[nodiscard]] This get() const noexcept { return self_; }
   // Drop the hold. True only if a reference outside readback setup remained.
   [[nodiscard]] bool release();
 
@@ -441,6 +450,8 @@ class TextureHold {
 [[nodiscard]] bool title_fills(This self);
 // Whether the title asked for both depth and unordered access for `self`.
 [[nodiscard]] bool depth_and_unordered(This self);
+// Whether `self` uses native Agility 1.621+ depth/stencil UAVs instead of a colour twin.
+[[nodiscard]] bool native_depth_uav(This self);
 // The title wrote texture `self`, one the host writes or wrote, by a lock:
 // its lock writes are its content events from now on. Whether this is the first.
 bool follow_locks(This self);
@@ -649,6 +660,7 @@ struct ResourceHooks {
   // host.rs
   ID3D12Device* (*host_device)() = nullptr;      // host::host()'s device
   ID3D12Device10* (*host_device10)() = nullptr;  // Host::device10
+  bool (*host_depth_stencil_uav)(bool* d32s8_interleaved) = nullptr;
   // Host::uav_buffer(Pool::Textures, bytes): a reference of the caller's, or null.
   ID3D12Resource* (*host_uav_buffer)(u64 bytes) = nullptr;
   void (*host_note_texture)(const char* what, ID3D12Resource* texture) = nullptr;

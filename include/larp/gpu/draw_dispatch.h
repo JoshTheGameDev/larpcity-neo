@@ -155,6 +155,7 @@ void dispatch_mesh_by(A& a, St& st, const HostList* list, u32 x) {
 }
 
 // With the layer's modules (draw_dispatch.cpp).
+void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p);
 void dispatch(State& state, const HostList* list, u32 x, u32 y, u32 z, bool threads);
 void dispatch_mesh(State& state, const HostList* list, u32 x);
 [[nodiscard]] std::string program_text(const State& state, std::string_view kind);

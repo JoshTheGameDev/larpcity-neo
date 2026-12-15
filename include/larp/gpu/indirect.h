@@ -214,5 +214,6 @@ template <class A, class LI, class R>
 // indirect_bound_split, PipelineHooks::indirect_own_pipeline. Each table read
 // first, its other entries kept.
 void install() noexcept;
+void set_rt_ultra_split(bool on) noexcept;
 
 }  // namespace larp::gpu::indirect

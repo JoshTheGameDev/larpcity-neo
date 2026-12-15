@@ -2,9 +2,11 @@
 // list to the present, and install_inputs' wiring; the calls table and every hook table saved and restored.
 #include <d3d12.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -93,9 +95,10 @@ TEST(dlssfg_a_dispatchs_inputs_go_from_its_list_to_the_present) {
   CK(s.pending.size() == 1 && s.pending_any.load() && g_held.size() == 1);
   CK(s.copies_made.load() == 1 && s.copied.load() == 1);
   CK(s.pending[0].second.vectors_size == (std::array<u32, 2>{2560, 1440}));
-  // The same textures: the same copies.
+  // A second in-flight dispatch with the same textures gets a distinct ring slot so GPU copies cannot race.
   fg::dispatched(list, this_of(51), dispatch(false));
-  CK(s.pending.size() == 2 && s.copies_made.load() == 1 && s.copies.use_count() == 5);
+  CK(s.pending.size() == 2 && s.copies_made.load() == 2);
+  CK(s.pending[0].second.copies.get() != s.pending[1].second.copies.get());
   fg::discard_recording(this_of(51));
   CK(s.pending.size() == 1);
   const gpu::object::This lists[] = {this_of(9), this_of(50)};
@@ -110,7 +113,87 @@ TEST(dlssfg_a_dispatchs_inputs_go_from_its_list_to_the_present) {
   g_held.clear();
   CK(g_released.empty());
   fg::detail::reset_inputs_for_tests();
-  CK(g_released == (std::vector<uintptr_t>{1000, 1001}));
+  CK(g_released == (std::vector<uintptr_t>{1000, 1001, 1002, 1003, 1004, 1005}));
+}
+
+TEST(dlssfg_input_copies_ring_reuses_idle_slots_and_resets_on_key_change) {
+  Calls calls;
+  g_released.clear();
+  g_next = 2000;
+  const auto* list = reinterpret_cast<const gpu::list::HostList*>(uintptr_t{7});
+  fg::detail::InputState& s = fg::detail::inputs_state();
+  fg::detail::state().generated_each.store(1);
+
+  std::set<const fg::InputCopies*> unique;
+  for (usize i = 0; i < fg::kInputRingSize; ++i) {
+    fg::dispatched(list, this_of(100 + i), dispatch(false));
+    unique.insert(s.pending.back().second.copies.get());
+  }
+  CK(unique.size() == fg::kInputRingSize);
+  CK(s.copies_made.load() == fg::kInputRingSize);
+
+  // Release all pending and command-list holds so every ring slot drops to use_count == 1.
+  for (usize i = 0; i < fg::kInputRingSize; ++i) fg::discard_recording(this_of(100 + i));
+  g_held.clear();
+  CK(g_released.empty());
+
+  // Subsequent dispatches reuse existing slots without allocating new textures.
+  for (usize i = 0; i < fg::kInputRingSize; ++i) {
+    fg::dispatched(list, this_of(200 + i), dispatch(false));
+    CK(unique.contains(s.pending.back().second.copies.get()));
+    fg::discard_recording(this_of(200 + i));
+    g_held.clear();
+  }
+  CK(s.copies_made.load() == fg::kInputRingSize);
+
+  // Key change drops the previous ring and allocates a fresh slot.
+  fg::DlssfgCalls c = fg::dlssfg_calls();
+  c.desc = [](ID3D12Resource*, D3D12_RESOURCE_DESC* out) {
+    *out = D3D12_RESOURCE_DESC{};
+    out->Width = 128;
+    out->Height = 64;
+    out->Format = DXGI_FORMAT_R32_FLOAT;
+  };
+  fg::set_dlssfg_calls(c);
+  fg::dispatched(list, this_of(300), dispatch(false));
+  CK(s.copies_made.load() == fg::kInputRingSize + 1);
+  CK(g_released.size() == fg::kInputRingSize * 2);
+}
+
+TEST(dlssfg_input_copies_ring_exhaustion_skips_instead_of_overwriting) {
+  Calls calls;
+  g_released.clear();
+  g_next = 3000;
+  const auto* list = reinterpret_cast<const gpu::list::HostList*>(uintptr_t{7});
+  fg::detail::InputState& s = fg::detail::inputs_state();
+  fg::detail::state().generated_each.store(1);
+
+  const fg::InputCopies* first_slot = nullptr;
+  for (usize i = 0; i < fg::kInputRingSize; ++i) {
+    fg::dispatched(list, this_of(100 + i), dispatch(false));
+    if (i == 0) first_slot = s.pending.front().second.copies.get();
+    const gpu::object::This one[] = {this_of(100 + i)};
+    fg::submitted(one);
+  }
+  CK(s.copied.load() == fg::kInputRingSize);
+  CK(s.copies_made.load() == fg::kInputRingSize);
+  CK(g_held.size() == fg::kInputRingSize);
+  CK(s.pending.empty());
+
+  // Ring is full (all 12 slots held by g_held): next dispatch must be skipped rather than overwriting an in-flight slot.
+  fg::dispatched(list, this_of(200), dispatch(false));
+  CK(s.copied.load() == fg::kInputRingSize);
+  CK(s.copies_made.load() == fg::kInputRingSize);
+  CK(g_held.size() == fg::kInputRingSize);
+  CK(s.pending.empty());
+  CK(s.ring_exhausted_said.load());
+
+  // Free slot 0's command-list hold and verify the next dispatch succeeds and reuses slot 0.
+  g_held.erase(g_held.begin());
+  fg::dispatched(list, this_of(201), dispatch(false));
+  CK(s.copied.load() == fg::kInputRingSize + 1);
+  CK(s.copies_made.load() == fg::kInputRingSize);
+  CK(s.pending.back().second.copies.get() == first_slot);
 }
 
 TEST(dlssfg_install_inputs_sets_only_its_three_entries) {

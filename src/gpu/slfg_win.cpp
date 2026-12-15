@@ -256,6 +256,9 @@ std::expected<void*, WinError> real_create_queue(void* device) {
 
 void real_add_ref(void* object) { static_cast<IUnknown*>(object)->AddRef(); }
 void real_release(void* object) { static_cast<IUnknown*>(object)->Release(); }
+u64 real_fence_completed(void* fence) {
+  return fence != nullptr ? static_cast<ID3D12Fence*>(fence)->GetCompletedValue() : ~u64{0};
+}
 
 }  // namespace
 
@@ -282,6 +285,7 @@ void install() {
   c.create_queue = &real_create_queue;
   c.add_ref = &real_add_ref;
   c.release = &real_release;
+  c.fence_completed = &real_fence_completed;
   // log, asked_count, for_streamline and mfg's stay as they are (core log; dlssfg's are f7's; mfg's own).
   set_slfg_calls(c);
 
@@ -310,6 +314,7 @@ void install() {
   host::ShowCalls show = host::show_calls();
   show.slfg_resizing = &resizing;
   show.slfg_live = [] { return live(); };
+  show.slfg_hudless_enabled = &hudless_enabled;
   show.slfg_before_present = &before_present;
   show.slfg_after_present = &after_present;
   host::set_show_calls(show);

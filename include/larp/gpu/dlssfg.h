@@ -454,6 +454,10 @@ struct TextureKey {
   friend bool operator==(const TextureKey&, const TextureKey&) = default;
 };
 
+// Depth and motion vector ring slots: covers swapchain buffers + pending/submitted dispatches + lander backlog.
+// Slots are lazily allocated, so raising the cap costs zero extra VRAM unless in-flight depth exceeds 6.
+inline constexpr usize kInputRingSize = 12;
+
 // Our copies of a frame's depth and motion vectors, owned (released with the last share, depth first). Whoever names
 // them in a list holds a share until the list has run.
 struct InputCopies {
@@ -806,7 +810,9 @@ namespace detail {
 // the last report (copied, unsubmitted) and since the start (copies_made); texture()'s "said once".
 struct InputState {
   std::mutex copies_lock;
-  std::shared_ptr<InputCopies> copies;
+  std::array<TextureKey, 2> copies_key{};
+  std::array<std::shared_ptr<InputCopies>, kInputRingSize> copies_ring{};
+  usize copies_next = 0;
   std::mutex pending_lock;
   std::vector<std::pair<usize, Inputs>> pending;
   std::atomic<bool> pending_any{false};
@@ -816,6 +822,7 @@ struct InputState {
   std::atomic<u64> unsubmitted{0};
   std::atomic<u64> copies_made{0};
   std::atomic<bool> texture_said{false};
+  std::atomic<bool> ring_exhausted_said{false};
 };
 [[nodiscard]] InputState& inputs_state() noexcept;
 // Part 2's state back to the start's: copies and inputs let go (pending in order, then submitted, then the copies).
@@ -870,6 +877,8 @@ struct ForStreamline {
   ID3D12Resource* vectors = nullptr;
   std::array<u32, 2> render{};
   std::array<u32, 2> vectors_size{};
+  u32 depth_format = 0;
+  u32 vectors_format = 0;
   StreamlineProjection projection;
   // The title's camera of the frame and of the frame before it, when the viewport record is the dispatch's camera.
   std::optional<StreamlineCamera> camera;

@@ -51,6 +51,26 @@ bool finite(const F4& m) noexcept {
   return true;
 }
 
+constexpr u32 normalize_sl_format(u32 fmt) noexcept {
+  switch (fmt) {
+    // Depth (TYPELESS / D* -> typed SRV)
+    case 19:
+    case 20: return 21;  // R32G8X24_TYPELESS / D32_FLOAT_S8X24_UINT -> R32_FLOAT_X8X24_TYPELESS
+    case 39:
+    case 40: return 41;  // R32_TYPELESS / D32_FLOAT -> R32_FLOAT
+    case 44:
+    case 45: return 46;  // R24G8_TYPELESS / D24_UNORM_S8_UINT -> R24_UNORM_X8_TYPELESS
+    case 53:
+    case 55: return 56;  // R16_TYPELESS / D16_UNORM -> R16_UNORM
+    // Motion vectors (TYPELESS -> FLOAT)
+    case 33: return 34;  // R16G16_TYPELESS -> R16G16_FLOAT
+    case 15: return 16;  // R32G32_TYPELESS -> R32G32_FLOAT
+    case 9: return 10;   // R16G16B16A16_TYPELESS -> R16G16B16A16_FLOAT
+    case 1: return 2;    // R32G32B32A32_TYPELESS -> R32G32B32A32_FLOAT
+    default: return fmt;
+  }
+}
+
 // The Rust's streamline_frame: SL_EARLIER is kept by the caller where no frame is given.
 std::optional<ForStreamline> streamline_frame(bool enabled) {
   std::optional<Inputs> taken;
@@ -84,6 +104,8 @@ std::optional<ForStreamline> streamline_frame(bool enabled) {
   f.vectors = inputs.copies->vectors;
   f.render = inputs.render;
   f.vectors_size = inputs.vectors_size;
+  f.depth_format = normalize_sl_format(static_cast<u32>(inputs.copies->made_for[0].format));
+  f.vectors_format = normalize_sl_format(static_cast<u32>(inputs.copies->made_for[1].format));
   f.projection = *projection;
   f.camera = camera;
   f.jitter = inputs.jitter;
@@ -185,7 +207,7 @@ slfg::abi::Constants ForStreamline::constants(bool reset_history) const {
   c.camera_far = cam.far_plane;
   c.camera_fov = cam.fov;
   c.camera_aspect_ratio = cam.aspect;
-  c.motion_vectors_invalid_value = 0.0f;
+  c.motion_vectors_invalid_value = abi::kInvalidFloat;
   c.depth_inverted = abi::boolean(depth_inverted);
   c.camera_motion_included = abi::kTrue;
   c.motion_vectors_3d = abi::kFalse;

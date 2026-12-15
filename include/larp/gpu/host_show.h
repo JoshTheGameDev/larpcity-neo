@@ -29,10 +29,12 @@
 #include "larp/gpu/host_list.h"
 #include "larp/gpu/host_meter.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/slfg.h"
 
 namespace larp::gpu::host {
 
 struct Host;
+struct Presenter;
 
 // What GetDesc tells of a presented texture.
 struct ShownDesc {
@@ -73,8 +75,11 @@ struct ShowCalls {
                          bool plain) = nullptr;
   void (*slfg_resizing)() = nullptr;
   bool (*slfg_live)() = nullptr;
-  void (*slfg_before_present)(u64 frame, std::array<u32, 2> size) = nullptr;
+  bool (*slfg_hudless_enabled)() = nullptr;
+  void (*slfg_before_present)(u64 frame, std::array<u32, 2> size, u32 format, slfg::HudlessTag hudless) = nullptr;
   void (*slfg_after_present)() = nullptr;
+  ID3D12Resource* (*hudless_create)(const Host& host, u32 width, u32 height, i32 format, i32 state) = nullptr;
+  ID3D12Resource* (*hudless_presented)(ID3D12Resource* shown) = nullptr;
   // IDXGISwapChain3's ResizeBuffers, GetCurrentBackBufferIndex, GetBuffer::<ID3D12Resource> (a reference), Present.
   std::expected<void, WinError> (*resize_buffers)(void* swap_chain, u32 count, u32 width, u32 height, i32 format,
                                                   u32 flags) = nullptr;
@@ -140,6 +145,8 @@ void drop_presenter(Host& host);
 namespace detail {
 // The real ShowCalls (host_show_win.cpp).
 [[nodiscard]] ShowCalls real_show_calls();
+// Retires in-flight HUD-less ring slots through `c.retire` (instead of dropping inline) on resize/format-change/drop.
+void retire_hudless_ring(Presenter& p, const ShowCalls& c);
 }  // namespace detail
 
 }  // namespace larp::gpu::host

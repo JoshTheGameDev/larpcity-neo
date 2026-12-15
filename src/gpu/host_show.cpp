@@ -77,8 +77,11 @@ void set_show_calls(const ShowCalls& c) {
   keep(t.dlssfg_present, c.dlssfg_present);
   keep(t.slfg_resizing, c.slfg_resizing);
   keep(t.slfg_live, c.slfg_live);
+  keep(t.slfg_hudless_enabled, c.slfg_hudless_enabled);
   keep(t.slfg_before_present, c.slfg_before_present);
   keep(t.slfg_after_present, c.slfg_after_present);
+  keep(t.hudless_create, c.hudless_create);
+  keep(t.hudless_presented, c.hudless_presented);
   keep(t.resize_buffers, c.resize_buffers);
   keep(t.back_index, c.back_index);
   keep(t.back_buffer, c.back_buffer);
@@ -113,6 +116,25 @@ const ShowCalls& show_calls() { return table(); }
 void drop_presenter(Host& host) {
   const std::lock_guard held(host.presenter.lock);
   delete static_cast<Presenter*>(std::exchange(host.presenter.value, nullptr));
+}
+
+void detail::retire_hudless_ring(Presenter& p, const ShowCalls& c) {
+  std::optional<u64> done;
+  std::vector<ID3D12Resource*> in_flight;
+  for (auto& entry : p.hudless_ring) {
+    if (entry && entry.use_count() == 1 && entry->flown != 0 && entry->resource != nullptr && c.retire) {
+      if (!done) done = c.finished ? c.finished() : ~u64{0};
+      if (entry->flown > *done) {
+        in_flight.push_back(std::exchange(entry->resource, nullptr));
+      }
+    }
+    entry.reset();
+  }
+  if (!in_flight.empty()) c.retire(std::move(in_flight));
+  p.hudless_next = 0;
+  p.hudless_width = 0;
+  p.hudless_height = 0;
+  p.hudless_format = 0;
 }
 
 std::optional<bool> present(Host& host, const resource::HostTexture& shown,
@@ -207,6 +229,7 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
       p.width = width;
       p.height = height;
       p.format = format;
+      detail::retire_hudless_ring(p, c);
       g_output_size.store(u64{width} << 32 | height, std::memory_order_relaxed);
       pc.hdr_apply_swap_chain(p.swap_chain, format);
       say(Level::Info, std::format("swap chain: buffers made again for another size or format width={} height={} "
@@ -231,6 +254,16 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
     c.meter_frame(p.meter, p.hwnd);
     return false;
   }
+  const bool want_sl_hudless = streamline && c.slfg_hudless_enabled && c.slfg_hudless_enabled();
+  struct TitleHudlessGuard {
+    ID3D12Resource* resource = nullptr;
+    void (*release)(void*) = nullptr;
+    ~TitleHudlessGuard() {
+      if (resource != nullptr && release != nullptr) release(resource);
+    }
+  };
+  TitleHudlessGuard title_hudless{
+      (want_sl_hudless && c.hudless_presented) ? c.hudless_presented(shown.texture) : nullptr, pc.release};
   const u32 index = c.back_index(p.swap_chain);
   const std::expected<ID3D12Resource*, WinError> got = c.back_buffer(p.swap_chain, index);
   if (!got) return std::nullopt;
@@ -253,6 +286,50 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
       }
     }
   }
+  std::optional<bool> overlay_cached;
+  const auto is_overlay_shown = [&]() {
+    if (!overlay_cached) overlay_cached = c.overlay_shown();
+    return *overlay_cached;
+  };
+  const auto acquire_hudless = [&]() -> std::shared_ptr<HudlessSlot> {
+    if (!c.hudless_create) return nullptr;
+    if (p.hudless_width != width || p.hudless_height != height || p.hudless_format != format) {
+      detail::retire_hudless_ring(p, c);
+      p.hudless_width = width;
+      p.hudless_height = height;
+      p.hudless_format = format;
+    }
+    const u64 done = c.finished ? c.finished() : ~u64{0};
+    std::optional<usize> free_idx;
+    for (usize offset = 0; offset < kHudlessRingSize; ++offset) {
+      const usize idx = (p.hudless_next + offset) % kHudlessRingSize;
+      const auto& entry = p.hudless_ring[idx];
+      if (!entry || (entry.use_count() == 1 && entry->flown <= done)) {
+        free_idx = idx;
+        break;
+      }
+    }
+    if (!free_idx) {
+      static std::atomic<bool> ring_warned{false};
+      if (!ring_warned.exchange(true, std::memory_order_relaxed)) {
+        say(Level::Warn, std::format("present: HUD-less ring exhausted ({} slots in flight; said once)",
+                                     kHudlessRingSize));
+      }
+      return nullptr;
+    }
+    const usize idx = *free_idx;
+    if (!p.hudless_ring[idx]) {
+      ID3D12Resource* const tex =
+          c.hudless_create(host, width, height, format, static_cast<i32>(slfg::kInputState));
+      if (tex == nullptr) return nullptr;
+      auto made = std::make_shared<HudlessSlot>();
+      made->resource = tex;
+      made->release = pc.release;
+      p.hudless_ring[idx] = std::move(made);
+    }
+    p.hudless_next = (idx + 1) % kHudlessRingSize;
+    return p.hudless_ring[idx];
+  };
   list::HostList* const copy = slot ? p.ahead[*slot].first : p.copy;
   c.list_reset(copy);
   ID3D12GraphicsCommandList* const list = c.command_list(copy);
@@ -271,16 +348,61 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
   const bool drawn = !whole || !over.empty();
   i32 state = kBackPresent;
   const auto to = [&](i32 next) {
+    if (state == next) return;
     c.barrier(list, Transition{back, static_cast<u32>(state), static_cast<u32>(next)});
     state = next;
   };
   if (whole) {
     to(kBackCopyDest);
     c.copy_resource(list, back, texture);
-  }
-  if (drawn) {
+  } else {
     to(kBackRenderTarget);
-    if (!whole) (void)c.planes_record(host, list, back, {width, height}, format, texture, format, false);
+    (void)c.planes_record(host, list, back, {width, height}, format, texture, format, false);
+  }
+  std::shared_ptr<HudlessSlot> hudless_slot;
+  bool title_hudless_used = false;
+  if (want_sl_hudless) {
+    if (title_hudless.resource != nullptr) {
+      hudless_slot = acquire_hudless();
+      if (hudless_slot) {
+        if (whole) {
+          c.barrier(list, Transition{title_hudless.resource, static_cast<u32>(kBackCopyDest),
+                                     static_cast<u32>(kBackCopySource)});
+          c.barrier(list,
+                    Transition{hudless_slot->resource, slfg::kInputState, static_cast<u32>(kBackCopyDest)});
+          c.copy_resource(list, hudless_slot->resource, title_hudless.resource);
+          c.barrier(list,
+                    Transition{hudless_slot->resource, static_cast<u32>(kBackCopyDest), slfg::kInputState});
+          c.barrier(list, Transition{title_hudless.resource, static_cast<u32>(kBackCopySource),
+                                     static_cast<u32>(kBackCopyDest)});
+        } else {
+          c.barrier(list, Transition{title_hudless.resource, static_cast<u32>(kBackCopyDest),
+                                     static_cast<u32>(kBackPixelShaderResource)});
+          c.barrier(list,
+                    Transition{hudless_slot->resource, slfg::kInputState, static_cast<u32>(kBackRenderTarget)});
+          (void)c.planes_record(host, list, hudless_slot->resource, {width, height}, format,
+                                title_hudless.resource, format, false);
+          c.barrier(list,
+                    Transition{hudless_slot->resource, static_cast<u32>(kBackRenderTarget), slfg::kInputState});
+          c.barrier(list, Transition{title_hudless.resource, static_cast<u32>(kBackPixelShaderResource),
+                                     static_cast<u32>(kBackCopyDest)});
+        }
+        title_hudless_used = true;
+      }
+    } else if (!over.empty() || is_overlay_shown()) {
+      hudless_slot = acquire_hudless();
+      if (hudless_slot) {
+        to(kBackCopySource);
+        c.barrier(list,
+                  Transition{hudless_slot->resource, slfg::kInputState, static_cast<u32>(kBackCopyDest)});
+        c.copy_resource(list, hudless_slot->resource, back);
+        c.barrier(list,
+                  Transition{hudless_slot->resource, static_cast<u32>(kBackCopyDest), slfg::kInputState});
+      }
+    }
+  }
+  if (!over.empty()) {
+    to(kBackRenderTarget);
     for (const Plane& plane : over) {
       (void)c.planes_record(host, list, back, {width, height}, format, plane.texture->texture, plane.viewed, true);
     }
@@ -294,7 +416,7 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
       capture = read_back(host, list, texture);
     }
   }
-  const bool overlay_shown = c.overlay_shown();
+  const bool overlay_shown = is_overlay_shown();
   const auto [to_overlay, to_present] = present_back_end_transitions(state, overlay_shown);
   if (to_overlay) c.barrier(list, Transition{back, static_cast<u32>(to_overlay->first), static_cast<u32>(to_overlay->second)});
   // The layer's panel over the frame, if one shows.
@@ -313,12 +435,25 @@ std::optional<bool> present(Host& host, const resource::HostTexture& shown,
   } else if (c.execute) {
     c.execute(host, copy);
   }
+  if (hudless_slot) hudless_slot->flown = flown;
+  if (title_hudless_used && c.retire) {
+    c.retire(std::vector<ID3D12Resource*>{std::exchange(title_hudless.resource, nullptr)});
+  }
   // Until the list that copies from it has run.
   if (overlay && c.retire) c.retire(std::move(*overlay));
   if (capture && c.capture_save_read_back) c.capture_save_read_back(frame, *capture);
   {
     const i64 called = c.now_ns();
-    if (streamline && c.slfg_before_present) c.slfg_before_present(c.reflex_presenting(), {width, height});
+    if (streamline && c.slfg_before_present) {
+      slfg::HudlessTag hudless_tag;
+      if (hudless_slot) {
+        hudless_tag.resource = hudless_slot->resource;
+        hudless_tag.size = {width, height};
+        hudless_tag.format = static_cast<u32>(format);
+        hudless_tag.keep = std::move(hudless_slot);
+      }
+      c.slfg_before_present(c.reflex_presenting(), {width, height}, static_cast<u32>(format), std::move(hudless_tag));
+    }
     presented(c.present(p.swap_chain, 0, present_flags()));
     if (streamline && c.slfg_after_present) c.slfg_after_present();
     if (flown != 0) c.present_ahead(flown, air, c.now_ns() - called);

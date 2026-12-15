@@ -358,3 +358,41 @@ TEST(dlssfg_feature_own_list_lets_go_allocator_then_list) {
   }
   CK(g_said.size() == 2 && g_said[0] == "obj 8" && g_said[1] == "obj 9");
 }
+
+TEST(dlssfg_feature_hdr10_sets_color_buffers_hdr) {
+  Calls calls;
+  auto* list = reinterpret_cast<ID3D12GraphicsCommandList*>(usize{0x10});
+  fg::Camera camera{fg::kIdentity, 0.2f, 900.0f, 60.0f, 16.0f / 9.0f};
+  const auto view = fg::View::of(camera, fg::ViewInputs{{900.0f, 0.2f}, std::numbers::pi_v<f32> / 3.0f, true});
+  REQUIRE(view.has_value());
+
+  for (const auto [format, want] : std::array<std::pair<i32, const char*>, 2>{
+           {{24, "DLSSG.ColorBuffersHDR=1"}, {28, "DLSSG.ColorBuffersHDR=0"}}}) {
+    fg::Made made;
+    made.generator = fg::Generator::Dlss;
+    made.picture = fg::PictureKey{1920, 1080, format};
+    made.render = {1280, 720};
+    auto feature = fg::make_feature(list, made);
+    REQUIRE(feature.has_value());
+    fg::Pictures pictures;
+    pictures.kept = res(1);
+    pictures.generated = {res(2)};
+    pictures.made_for = made.picture;
+    fg::Inputs inputs;
+    inputs.copies = std::make_shared<fg::InputCopies>();
+    inputs.copies->depth = res(4);
+    inputs.copies->vectors = res(5);
+    inputs.render = {1280, 720};
+    inputs.vectors_size = {1280, 720};
+    fg::Evaluation e;
+    e.feature = &std::get<0>(feature->of);
+    e.pictures = &pictures;
+    e.inputs = &inputs;
+    e.view = &*view;
+    e.clip_to_earlier = e.earlier_to_clip = fg::kIdentity;
+    e.count = 1;
+    g_set.clear();
+    CK(fg::evaluate(list, e, 1) == 1);
+    CK(has_set(want));
+  }
+}

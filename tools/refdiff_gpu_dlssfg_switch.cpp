@@ -363,7 +363,7 @@ void state() {
   }
   const u32 pa = in.pending_any.load() ? 1 : 0;
   const std::string su = in.submitted ? std::format("{}", id_of(in.submitted->copies->depth)) : std::string("-");
-  const std::string co = in.copies ? std::format("{}", id_of(in.copies->depth)) : std::string("-");
+  const std::string co = in.copies_ring[0] ? std::format("{}", id_of(in.copies_ring[0]->depth)) : std::string("-");
   const fg::detail::State& st = fg::detail::state();
   said(" ge{} ru{} pe[{}]{} su{} co{} P{} L{} D{}", st.generated_each.load(), st.running.load(), pending, pa, su, co,
        s.presented.load(), s.late.load(), s.dropped.load());
@@ -481,10 +481,10 @@ void one_case() {
         if (co == 0) {
           std::shared_ptr<fg::InputCopies> c = new_copies();
           said(" copies");
-          in.copies = std::move(c);
+          in.copies_ring[0] = std::move(c);
         } else if (co == 1 && made) {
           said(" copies-shared");
-          in.copies = made;
+          in.copies_ring[0] = made;
         }
         made.reset();
         said(" inputs{}{}{}", m, su, co);
@@ -571,7 +571,9 @@ void one_case() {
   said(" inputs");
   while (!in.pending.empty()) in.pending.erase(in.pending.begin());
   in.submitted.reset();
-  in.copies.reset();
+  in.copies_ring.fill(nullptr);
+  in.copies_key = {};
+  in.copies_next = 0;
   said(" end");
 }
 

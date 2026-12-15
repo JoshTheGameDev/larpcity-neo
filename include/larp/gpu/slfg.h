@@ -61,6 +61,14 @@ struct AdapterDesc {
   Luid luid{};
 };
 
+// Clean colour without HUD or overlay, captured on the present list for Streamline's kBufferHudlessColor tag.
+struct HudlessTag {
+  void* resource = nullptr;  // ID3D12Resource* in kInputState (NON_PIXEL_SHADER_RESOURCE)
+  std::array<u32, 2> size{};
+  u32 format = 0;            // DXGI_FORMAT
+  std::shared_ptr<void> keep;
+};
+
 // What dlssfg gives a present for Streamline (dlssfg::for_streamline): its input copies of the frame's depth and
 // motion vectors (ID3D12Resource*, borrowed: `keep` holds them alive), in their state of rest; the render and the
 // motion vectors' sizes; the frame's constants (reset_history: the sizes changed since the last frame tagged).
@@ -69,6 +77,8 @@ struct Frame {
   void* vectors = nullptr;
   std::array<u32, 2> render{};
   std::array<u32, 2> vectors_size{};
+  u32 depth_format = 0;
+  u32 vectors_format = 0;
   std::function<abi::Constants(bool reset_history)> constants;
   // Kept until a later present (the Rust's Box<dyn Any + Send>).
   std::shared_ptr<void> keep;
@@ -122,6 +132,8 @@ struct SlfgCalls {
   u32 (*effective_max_generated)(u32 native_most) = nullptr;
   bool (*gate_patched)() = nullptr;
   std::optional<std::string> (*status_note)() = nullptr;
+  // ID3D12Fence::GetCompletedValue (~0: unavailable).
+  u64 (*fence_completed)(void* fence) = nullptr;
 };
 [[nodiscard]] const SlfgCalls& slfg_calls() noexcept;
 void set_slfg_calls(const SlfgCalls& calls) noexcept;
@@ -174,9 +186,12 @@ void swap_chain_made(bool proxied, const WinError* error);
 [[nodiscard]] i32 pcl_marker(u64 frame, u32 kind);
 
 // --- part 2 (frame generation f6b): frame generation at the present ---
-// Before the present of frame `frame` (its Reflex number) of a picture of `size` (the back buffer's): the frame's
-// constants and tags, and frame generation switched as the layer's setting asks. Only on Streamline's swap chain.
-void before_present(u64 frame, std::array<u32, 2> size);
+// Whether HUD-less tagging is enabled (read once from LARP_FG_HUDLESS; on unless 0/off/false/no).
+[[nodiscard]] bool hudless_enabled();
+// Before the present of frame `frame` (its Reflex number) of a picture of `size` and `format` (the back buffer's):
+// the frame's constants and tags, and frame generation switched as the layer's setting asks. Only on Streamline's
+// swap chain.
+void before_present(u64 frame, std::array<u32, 2> size, u32 format = 0, HudlessTag hudless = {});
 // After the present: what DLSS-G says it showed.
 void after_present();
 // Before the swap chain's buffers are made again: frame generation off (asked on again at the next present).

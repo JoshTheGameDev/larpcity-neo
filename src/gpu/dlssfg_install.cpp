@@ -29,6 +29,8 @@ std::optional<slfg::Frame> slfg_frame(bool enabled) {
   frame.vectors = f->vectors;
   frame.render = f->render;
   frame.vectors_size = f->vectors_size;
+  frame.depth_format = f->depth_format;
+  frame.vectors_format = f->vectors_format;
   frame.has_camera = f->has_camera();
   frame.keep = f->keep;
   frame.constants = [f](bool reset_history) { return f->constants(reset_history); };
@@ -42,7 +44,11 @@ void install() {
   install_inputs();
 
   hudless::HudlessHooks h = hudless::hudless_hooks();
-  h.dlssfg_generated_each = [] { return generated_each(); };
+  h.dlssfg_generated_each = [] {
+    const u32 each = generated_each();
+    if (each != 0) return each;
+    return slfg::live() ? asked_count() : 0u;
+  };
   hudless::set_hudless_hooks(h);
 
   ph::PresentHooks p = ph::present_hooks();

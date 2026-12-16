@@ -246,7 +246,7 @@ class EnteredLowering {
 
 // The lists by hash, each under its data file's name: idle_lds_reads, alike,
 // half_wave_lds, batched_lane_reads, counted_views, chosen_samplers,
-// ordered_views, exchanged_adds, stripped_gone.
+// ordered_views, exchanged_adds, stripped_gone, uint_buffer_480.
 struct NamedList {
   std::string_view name;
   std::span<const u64> hashes;
@@ -267,6 +267,8 @@ struct NamedList {
 // The rule for the program in `c`, if it has one.
 [[nodiscard]] std::optional<Rule> rule(const Container& c);
 [[nodiscard]] std::optional<Rule> rule_of(u64 hash) noexcept;
+// The rule's name as the table writes it ("LanePairs"), "-" for none.
+[[nodiscard]] std::string_view rule_name(std::optional<Rule> r) noexcept;
 
 // rules_for of a program no table names.
 inline constexpr std::array<u8, 32> kNoRules{};
@@ -287,6 +289,15 @@ inline constexpr std::array<u8, 32> kNoRules{};
 // shader cache keys each translation on it; the Rust's texts, not this
 // port's, so a C++ and a Rust build key a translation alike.
 [[nodiscard]] std::array<u8, 32> rules_for(std::span<const u8> container);
+
+// With LARP_EMIT_RULES_LOG=1 (read once, exactly "1"): one Info line per
+// program hash, the first time the shader cache asks rules_for about it (on a
+// hit or a miss, so a warm cache logs too): the hash, the DXIL key, the stage,
+// wave64, the thread counts of a compute program, the form by hash and the
+// tags rules_digest writes for it. A diagnostic: it shows which table entries
+// match a program of this build. `digest` is what rules_for gave for
+// `container`. Nothing when the switch is off.
+void log_matched(std::span<const u8> container, const std::array<u8, 32>& digest);
 
 // The encoding rules_for digests: every number as 8 bytes little-endian, a
 // list with its length first, a choice by a number of its own.

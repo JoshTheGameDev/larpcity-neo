@@ -232,14 +232,16 @@ void apply_denoiser_patches(std::string_view blake3_hex, uptr base, bool rr_acti
     lists[list_count++] = kShadowStagePatches;
   } else if (rr_active) {
     why_label = "Ray Reconstruction";
-    if (rt_ultra::hooks_installed()) {
+    // Only the reflection patches wait for rt_ultra: its hooks drive reflection settings and nothing of the
+    // shadow denoiser. rr.cpp's dispatch skip of 0ea6fac38d096770 never fired in the 2026-12-15 run either, so
+    // the title's shadow denoise stage is patched here whatever rt_ultra does. A code patch cannot be undone,
+    // so the menu's "RR shadow denoiser skip" (LARP_RR_SHADOW_BYPASS) takes effect at the next launch.
+    const bool reflections_live = rt_ultra::hooks_installed();
+    if (!reflections_live) lists[list_count++] = kReflectionSpatialFilters;
+    if (gpu::rr::shadow_bypass_wanted()) lists[list_count++] = kShadowStagePatches;
+    if (reflections_live) {
       log_text(Level::Info, "larp::run",
-               "Ray Reconstruction: title reflection and shadow denoiser bypasses deferred to live runtime hooks");
-      return;
-    }
-    lists[list_count++] = kReflectionSpatialFilters;
-    if (gpu::rr::shadow_bypass_wanted()) {
-      lists[list_count++] = kShadowStagePatches;
+               "Ray Reconstruction: title reflection denoiser bypass deferred to rt-ultra hooks");
     }
     if (list_count == 0) return;
   } else {

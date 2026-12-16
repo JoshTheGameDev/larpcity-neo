@@ -408,7 +408,7 @@ void dispatch(State& state, const HostList* list, u32 x, u32 y, u32 z, bool thre
       return;
     }
   }
-  if (rr::ready() || rr::any_rt_area_disabled() || rr::diag_enabled()) {
+  if (rr::ready() || rr::any_rt_area_disabled() || rr::diag_enabled() || rr::skip_list_active()) {
     if (const pipeline::HostPipeline* const p = a.host_pipeline(state.pipeline);
         p != nullptr && p->compute && !a.is_skipped(state.pipeline) && !a.is_builder(state.pipeline)) {
       if (!p->stages.empty() && p->stages.front().shader &&

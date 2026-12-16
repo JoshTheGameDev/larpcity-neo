@@ -824,7 +824,7 @@ if(LARP_TESTS)
   target_link_libraries(larp_unit PRIVATE larp_core larp_pe larp_formats larp_loader larp_game larp_pipeline larp_hle larp_gpu larp_shader Zydis)
   # larp-gpu: the release's small leaves and the modules ported after them.
   target_sources(larp_unit PRIVATE tests/unit/gpu/small_leaves_test.cpp tests/unit/gpu/ownedslab_test.cpp
-    tests/unit/gpu/barriers_test.cpp tests/unit/gpu/hudless_test.cpp
+    tests/unit/gpu/barriers_test.cpp tests/unit/gpu/hudless_test.cpp tests/unit/gpu/rr_skip_test.cpp
     tests/unit/gpu/descriptor_stage_test.cpp tests/unit/gpu/texevents_test.cpp
     tests/unit/gpu/texevents_registry_test.cpp tests/unit/gpu/shadow_test.cpp
     tests/unit/gpu/mips_test.cpp tests/unit/gpu/regions_test.cpp

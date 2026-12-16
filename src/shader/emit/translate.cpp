@@ -7,12 +7,15 @@
 //
 // Not ported: diagnostics (tracy zones, the tests' WIDENED count).
 #include <algorithm>
+#include <cstdlib>
+#include <format>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <tuple>
 
+#include "larp/core/log.h"
 #include "larp/shader/emit/bitcode.h"
 #include "larp/shader/emit/by_hash.h"
 #include "larp/shader/emit/container.h"
@@ -36,6 +39,14 @@ using Translated = std::expected<HostShader, ShaderError>;
 // it did (`live_quads_fell_back`).
 thread_local std::optional<ShaderError> fell_back;
 
+// The form log (LARP_EMIT_FORM_LOG), per translating thread, reset by each `translate`: the form emit_forms took
+// (a name of the place it returned from; nullptr before one is taken), the uint480 accesses of that form, those of
+// the last emit_program on this thread, and the rule forms that refused the program with why.
+thread_local const char* t_form = nullptr;
+thread_local u32 t_form_hits = 0;
+thread_local u32 t_emit_hits = 0;
+thread_local std::string t_refused;
+
 // `r.map(|(shader, _)| shader)`
 Translated shader_of(Emitted&& r) {
   if (!r) return std::unexpected(r.error());
@@ -51,6 +62,29 @@ template <class T>
 std::optional<std::string_view> unsupported_what(const std::expected<T, ShaderError>& r) {
   if (r) return std::nullopt;
   return unsupported_what(r.error());
+}
+
+// For the form log: `r`, of the form named `form`, is the one emit_forms returns, with the uint480 accesses of
+// the emit_program that made it (`hits`: the last one on this thread unless said).
+Translated taken(const char* form, Emitted&& r, u32 hits) {
+  t_form = form;
+  t_form_hits = hits;
+  return shader_of(std::move(r));
+}
+
+// For the form log: the rule form `rule` did not take the program; `r` is what it gave.
+void note_refused(std::string_view rule, const Emitted& r) {
+  if (!form_log_on()) return;
+  if (!t_refused.empty()) t_refused += "; ";
+  t_refused += rule;
+  t_refused += ':';
+  if (r) {
+    t_refused += "still 64 lanes";
+  } else if (const auto what = unsupported_what(r)) {
+    t_refused += *what;
+  } else {
+    t_refused += r.error().message();
+  }
 }
 
 // Per-element interpolation modes from a console container's `PSV0` part, keyed by
@@ -127,6 +161,7 @@ std::optional<std::map<PsvKey, u8>> psv_interps(std::span<const u8> d, bool inpu
 // The translated program, and the wave size it requires of the host.
 Emitted emit_program(const Container& c, const NativeProgram& native, const ir::Program& p,
                      const structure::Structured& st, const io::Io& io, const resource::Resources& res) {
+  t_emit_hits = 0;
   const auto sig = [&](FourCC f) -> std::expected<std::vector<container::SigElement>, ShaderError> {
     const Part* part = c.part(f);
     if (part) return signature(part->data);
@@ -212,7 +247,10 @@ Emitted emit_program(const Container& c, const NativeProgram& native, const ir::
       .prims = std::move(prims),
       .mesh_stride = mesh_stride,
   };
+  (void)lower::take_uint_buffer_hits();
   auto lowered = lower::with_idle_lds_reads(by_hash::idle_lds_reads(c), [&] { return lower::lower(parts); });
+  // (the form log's uint480 count: this lowering's alone)
+  t_emit_hits = lower::take_uint_buffer_hits();
   if (!lowered) return std::unexpected(lowered.error());
   lower::Lowered& l = *lowered;
   const std::optional<u32> wave_size = l.wave_size;
@@ -418,9 +456,12 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
   if (by_hash::rule(c) == std::optional(by_hash::Rule::LocalWaves) && native.stage == HwStage::Cs &&
       native.wave64 && host_uses_wave32() && !lower::wave_local(p, st).has_value()) {
     Emitted local = lower::with_local_waves([&] { return emit_program(c, native, p, st, io, res); });
-    if (local && local->second != std::optional<u32>(64)) return shader_of(std::move(local));
+    if (local && local->second != std::optional<u32>(64)) return taken("local_waves_rule", std::move(local), t_emit_hits);
+    note_refused("LocalWaves", local);
   }
   Emitted original = emit_program(c, native, p, st, io, res);
+  u32 original_hits = t_emit_hits;
+  const char* original_form = "original";
   // A console wave64 compute program on a host of 32-lane waves that still needs 64 lanes,
   // or whose cross-lane code sits where not every lane runs: once more with its early-outs
   // left out (`ir::without_early_outs`), which is what usually keeps the whole body from
@@ -455,7 +496,7 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
       (host_amd() || nvidia_wave64(host_vendor(), host_max_wave()))) {
     if (auto full = form(ir::without_early_outs(p))) {
       Emitted again = emit_program(c, native, full->p, full->st, full->io, full->res);
-      if (again && again->second == std::optional<u32>(64)) return shader_of(std::move(again));
+      if (again && again->second == std::optional<u32>(64)) return taken("no_early_outs_wave64", std::move(again), t_emit_hits);
     }
   }
   if (stuck && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32()) {
@@ -464,7 +505,8 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
     // thread (`lane_pairs`).
     if (by_hash::rule(c) == std::optional(by_hash::Rule::LanePairs)) {
       Emitted paired = lane_pairs(c, native, p);
-      if (done(paired)) return shader_of(std::move(paired));
+      if (done(paired)) return taken("lane_pairs", std::move(paired), t_emit_hits);
+      note_refused("LanePairs", paired);
     }
     // Each host wave as a wave of its own (`lower::with_local_waves`), for programs still
     // stopped where not every lane runs. Where the wave operations are the allocation idiom
@@ -479,7 +521,8 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
     // cross-lane code are the whole wave's (`widen`), and the two host waves exchange there.
     if (by_hash::rule(c) == std::optional(by_hash::Rule::WaveWide)) {
       Emitted again = widen(c, native, p, false, First{&st, &io, &res});
-      if (done(again)) return shader_of(std::move(again));
+      if (done(again)) return taken("wave_wide", std::move(again), t_emit_hits);
+      note_refused("WaveWide", again);
     }
     // A program named in by_hash: as the console runs it. No skip is left out (a lane the
     // console keeps out of a region stays out of it), the per-lane branches around its
@@ -487,15 +530,16 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
     // first-lane reads of values made of scalars need no exchange (`lower::with_made`).
     if (by_hash::rule(c) == std::optional(by_hash::Rule::WaveWideMade)) {
       Emitted again = lower::with_made([&] { return widen(c, native, p, false, First{&st, &io, &res}); });
-      if (done(again)) return shader_of(std::move(again));
+      if (done(again)) return taken("wave_wide_made", std::move(again), t_emit_hits);
+      note_refused("WaveWideMade", again);
     }
     std::array<std::unique_ptr<Form>, 2> forms;
     forms[0] = form(ir::without_early_outs(p));
     forms[1] = form(ir::without_skips(p, false));
-    for (const auto& f : forms) {
-      if (f) {
+    for (usize i = 0; i < forms.size(); ++i) {
+      if (const auto& f = forms[i]) {
         Emitted again = emit_program(c, native, f->p, f->st, f->io, f->res);
-        if (done(again)) return shader_of(std::move(again));
+        if (done(again)) return taken(i == 0 ? "no_early_outs" : "no_skips", std::move(again), t_emit_hits);
       }
     }
     // The form with every skip left out that the code after it cannot see
@@ -511,7 +555,7 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
         if (!deep) deep = form(ir::without_skips(p, true));
         if (const Form* f = deep->get()) {
           Emitted again = emit_program(c, native, f->p, f->st, f->io, f->res);
-          if (done(again)) return shader_of(std::move(again));
+          if (done(again)) return taken("deep", std::move(again), t_emit_hits);
         }
         // A program named in by_hash: as the console runs it. The branches around its
         // wave-wide values are taken by the whole console wave (`widen`, on the program as
@@ -520,7 +564,8 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
         if (by_hash::rule(c) == std::optional(by_hash::Rule::ConsoleBranches)) {
           Emitted again =
               lower::with_console_branches([&] { return widen(c, native, p, true, std::nullopt); });
-          if (done(again)) return shader_of(std::move(again));
+          if (done(again)) return taken("console_branches", std::move(again), t_emit_hits);
+          note_refused("ConsoleBranches", again);
         }
       }
       if (exact_only) continue;
@@ -531,13 +576,13 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
       // loops nested three deep).
       if (idiom(p, st) == exact) {
         Emitted local = lower::with_local_waves([&] { return emit_program(c, native, p, st, io, res); });
-        if (done(local)) return shader_of(std::move(local));
+        if (done(local)) return taken(exact ? "local_waves_exact" : "local_waves_approx", std::move(local), t_emit_hits);
       }
       for (const auto& f : forms) {
         if (f && idiom(f->p, f->st) == exact) {
           Emitted local =
               lower::with_local_waves([&] { return emit_program(c, native, f->p, f->st, f->io, f->res); });
-          if (done(local)) return shader_of(std::move(local));
+          if (done(local)) return taken(exact ? "local_waves_exact" : "local_waves_approx", std::move(local), t_emit_hits);
         }
       }
     }
@@ -547,11 +592,11 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
         if (f) {
           Emitted local =
               lower::with_local_waves_any([&] { return emit_program(c, native, f->p, f->st, f->io, f->res); });
-          if (done(local)) return shader_of(std::move(local));
+          if (done(local)) return taken("local_waves_any", std::move(local), t_emit_hits);
         }
       }
       Emitted local = lower::with_local_waves_any([&] { return emit_program(c, native, p, st, io, res); });
-      if (done(local)) return shader_of(std::move(local));
+      if (done(local)) return taken("local_waves_any", std::move(local), t_emit_hits);
     }
     // Last of all: the per-lane branches around the places still stopped taken as the
     // console takes them, by the whole wave at once (`widen`), at two group barriers per
@@ -572,7 +617,7 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
       if (!base) continue;
       const std::optional<First> first = base == &p ? std::optional(First{&st, &io, &res}) : std::nullopt;
       Emitted again = widen(c, native, *base, false, first);
-      if (done(again)) return shader_of(std::move(again));
+      if (done(again)) return taken("widen_last", std::move(again), t_emit_hits);
       break;
     }
     // Still at 64 lanes: the host refuses the pipeline (E_INVALIDARG) and the program never
@@ -608,8 +653,10 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
       // than no translation)
       original = lower::with_split_joins([&] { return emit_program(c, native, p, st, io, res); });
     }
+    original_hits = t_emit_hits;
+    original_form = "lane_mask";
   }
-  Translated result = shader_of(std::move(original));
+  Translated result = taken(original_form, std::move(original), original_hits);
   // Retry unsupported programs only. Threading can separate an unknown register value from
   // its apparent use on a mutually exclusive path.
   if (!(!result && result.error().kind == ShaderError::Unsupported)) return result;
@@ -631,7 +678,7 @@ Translated emit_forms(const Container& c, const NativeProgram& native, const ir:
   if (const auto what = unsupported_what(r); what && *what == lower::kLaneMask) {
     r = lower::with_split_joins([&] { return emit_program(c, native, *threaded, *st2, *io2, *res2); });
   }
-  return shader_of(std::move(r));
+  return taken("threaded", std::move(r), t_emit_hits);
 }
 
 // `translate_built` of one structurisation.
@@ -670,6 +717,14 @@ Translated translate_built(const Container& c, const NativeProgram& native, cons
 
 }  // namespace
 
+bool form_log_on() noexcept {
+  static const bool on = [] {
+    const char* v = std::getenv("LARP_EMIT_FORM_LOG");  // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && std::string_view(v) == "1";
+  }();
+  return on;
+}
+
 std::expected<HostShader, ShaderError> translate(std::span<const u8> container) {
   const auto c = Container::parse(container);
   if (!c) return std::unexpected(c.error());
@@ -677,13 +732,37 @@ std::expected<HostShader, ShaderError> translate(std::span<const u8> container) 
   if (!native) return std::unexpected(native.error());
   const auto p = spill::build(*native);
   if (!p) return std::unexpected(p.error());
+  // The form log's state is this translation's from here on (each attempt below starts it afresh).
+  const auto fresh = [] {
+    t_form = nullptr;
+    t_form_hits = 0;
+    t_refused.clear();
+  };
+  // One line for a program with a rule by hash or a uint480 view, with the switch on: the form taken and why the
+  // rule forms before it refused. A program translated more than once (variants) logs each time.
+  const auto said = [&](const Translated& r) {
+    if (!form_log_on()) return;
+    const u64 h = by_hash::hash(*c);
+    const std::optional<by_hash::Rule> rule = by_hash::rule_of(h);
+    const bool uint480 = by_hash::lowering_of(h).uint_buffer.has_value();
+    if (!rule && !uint480) return;
+    log_text(Level::Info, "shader",
+             std::format("emit form: hash={:016x} rule={} form={} ok={} uint480={} uint480_hits={} refused={}", h,
+                         by_hash::rule_name(rule), t_form != nullptr ? t_form : "-", r ? 1 : 0, uint480 ? 1 : 0,
+                         t_form_hits, t_refused.empty() ? std::string_view("-") : std::string_view(t_refused)));
+  };
   // Host ray queries in place of listed structure walks (sites); as before if that form does
   // not translate.
   if (const auto q = sites::substituted(*c, *native, *p)) {
+    fresh();
     Translated shader = translate_built(*c, *native, *q);
-    if (shader) return shader;
+    if (shader) {
+      said(shader);
+      return shader;
+    }
     sites::note(by_hash::hash(*c), "translated with its walks: " + shader.error().message());
   }
+  fresh();
   Translated result = translate_built(*c, *native, *p);
   // A parked 64-bit mask split into scalar moves can force a numeric
   // ballot in a divergent region. Retry only after the original forms
@@ -692,10 +771,15 @@ std::expected<HostShader, ShaderError> translate(std::span<const u8> container) 
       native->wave64 && !host_uses_wave32() && (host_amd() || nvidia_wave64(host_vendor(), host_max_wave()))) {
     auto paired = spill::build(*native, true);
     if (paired && *paired != *p) {
+      fresh();
       Translated retry = translate_built(*c, *native, *paired);
-      if (retry) return retry;
+      if (retry) {
+        said(retry);
+        return retry;
+      }
     }
   }
+  said(result);
   return result;
 }
 

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <expected>
@@ -962,8 +963,87 @@ bool skip_denoiser_dispatch(std::string_view shader_hash) {
   return false;
 }
 
+namespace detail {
+
+std::vector<u64> parse_skip_list(std::string_view value, std::vector<std::string>* bad) {
+  std::vector<u64> out;
+  while (!value.empty()) {
+    const usize comma = value.find(',');
+    const std::string_view item = trim_view(value.substr(0, comma));
+    value = comma == std::string_view::npos ? std::string_view{} : value.substr(comma + 1);
+    if (item.empty()) continue;
+    u64 h = 0;
+    const auto [end, ec] = std::from_chars(item.data(), item.data() + item.size(), h, 16);
+    if (item.size() == 16 && ec == std::errc{} && end == item.data() + item.size()) {
+      if (std::ranges::find(out, h) == out.end()) out.push_back(h);
+    } else if (bad) {
+      bad->emplace_back(item);
+    }
+  }
+  return out;
+}
+
+}  // namespace detail
+
+namespace {
+
+// LARP_SKIP_COMPUTE=<hex16>[,<hex16>...]: compute programs whose dispatches (direct and indirect) are dropped, read
+// once. A diagnostic, for finding which pass makes an artifact by skipping one at a time; unlike the RT area gates
+// it does not need Ray Reconstruction. At most kSkipMax hashes. Each hash logs once, the first time it is dropped.
+constexpr usize kSkipMax = 16;
+struct SkipList {
+  std::array<u64, kSkipMax> hashes{};
+  std::array<std::atomic<bool>, kSkipMax> logged{};
+  usize len = 0;
+};
+
+SkipList& skip_list() {
+  static SkipList& s = *[] {
+    auto* list = new SkipList;  // (never destroyed: recording threads can outlive static destruction)
+    const auto raw = env_var("LARP_SKIP_COMPUTE");
+    if (!raw) return list;
+    std::vector<std::string> bad;
+    const std::vector<u64> parsed = detail::parse_skip_list(*raw, &bad);
+    for (const std::string& item : bad)
+      LARP_LOG(Warn, kModule, "LARP_SKIP_COMPUTE: ignoring an item that is not 16 hex digits", log_arg("item", item));
+    std::string names;
+    for (const u64 h : parsed) {
+      if (list->len == kSkipMax) {
+        LARP_LOG(Warn, kModule, "LARP_SKIP_COMPUTE: too many hashes, the rest are ignored", log_arg("max", kSkipMax));
+        break;
+      }
+      list->hashes[list->len++] = h;
+      names += std::format("{}{:016x}", names.empty() ? "" : ",", h);
+    }
+    if (list->len != 0)
+      log_text(Level::Info, kModule, std::format("LARP_SKIP_COMPUTE: dropping dispatches of {}", names));
+    return list;
+  }();
+  return s;
+}
+
+// Whether `shader_hash` (16 hex digits) is on the skip list; logs the first drop of each.
+bool skip_listed(std::string_view shader_hash) {
+  SkipList& list = skip_list();
+  u64 h = 0;
+  const auto [end, ec] = std::from_chars(shader_hash.data(), shader_hash.data() + shader_hash.size(), h, 16);
+  if (ec != std::errc{} || end != shader_hash.data() + shader_hash.size()) return false;
+  for (usize i = 0; i < list.len; ++i) {
+    if (list.hashes[i] != h) continue;
+    if (!list.logged[i].exchange(true, std::memory_order_relaxed))
+      log_text(Level::Info, kModule, std::format("LARP_SKIP_COMPUTE: dropped compute pass {}", shader_hash));
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+bool skip_list_active() noexcept { return skip_list().len != 0; }
+
 bool skip_compute_dispatch(std::string_view shader_hash) {
   if (shader_hash.size() != 16) return false;
+  if (skip_list_active() && skip_listed(shader_hash)) return true;
   if (ready() && skip_denoiser_dispatch(shader_hash)) return true;
   if (!any_rt_area_disabled()) return false;
   if (!rt_area_enabled(RtArea::Gi) && (shader_hash == "f22a76fcb967ee59" || shader_hash == "2dc364df5d3278b8" ||

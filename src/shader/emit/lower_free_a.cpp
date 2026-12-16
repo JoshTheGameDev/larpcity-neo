@@ -379,6 +379,8 @@ std::vector<usize> take_needs() { return std::exchange(detail::switches.needs, {
 
 std::array<u32, 2> take_live_quads() { return std::exchange(detail::switches.live_quads, {0, 0}); }
 
+u32 take_uint_buffer_hits() { return std::exchange(detail::switches.uint_buffer_hits, 0u); }
+
 void need(usize block) {
   auto& n = detail::switches.needs;
   if (std::find(n.begin(), n.end(), block) == n.end()) n.push_back(block);

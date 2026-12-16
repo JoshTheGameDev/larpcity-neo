@@ -104,7 +104,8 @@ bool execute_indirect(State& state, const HostList* list, u32 kind, u32 stride, 
       }
     }
   }
-  if (kind == kIndirectDispatch && (rr::ready() || rr::any_rt_area_disabled() || rr::diag_enabled())) {
+  if (kind == kIndirectDispatch &&
+      (rr::ready() || rr::any_rt_area_disabled() || rr::diag_enabled() || rr::skip_list_active())) {
     if (const pipeline::HostPipeline* const p = pipeline::host_pipeline(as_this(state.pipeline));
         p != nullptr && p->compute && !pipeline::is_skipped(as_this(state.pipeline)) &&
         !pipeline::is_builder(as_this(state.pipeline))) {

@@ -278,6 +278,8 @@ void Lower::buffer(const ir::Inst& inst, usize b, usize i) {
     const auto place = table_place(src);
     scalar_uint = place.has_value() && place->second == used->table_offset_dwords;
   }
+  // (counted for the form log, LARP_EMIT_FORM_LOG: whether the entry takes effect at all)
+  if (scalar_uint) ++detail::switches.uint_buffer_hits;
   // Sixteen bits a channel through a view loaded from a fixed place of
   // a table, where every access through that place moves halves: the
   // bits go as they are, as unsigned integers through an unsigned

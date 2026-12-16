@@ -1219,6 +1219,11 @@ inline constexpr Whole kWhole[] = {
     {0xabd7a22106898c66, Rule::LanePairs}, // CS_ShadowRenderTiledMiscHairAlphaPPPC
     {0xab5455fc6abb804f, Rule::LanePairs}, // CS_ShadowRenderTiledCascadesAlpha
     {0xd7db57731ada919b, Rule::LanePairs}, // CS_ShadowRenderTiledCascadesAlphaPPPC
+    // CS_ShadowRenderTiledCascades, by its family alone: a guess, not checked against its code. It is
+    // in STRIPPED_GONE like the others and the only one of them without the rule. It is translated only
+    // when its prebuilt replacement is not used (LARP_NVIDIA_SHADOW_REPLACE=0, LARP_SHADER_REPLACE_SKIP);
+    // LARP_EMIT_FORM_LOG=1 says whether lane pairs takes it.
+    {0x191ecaed66eea3b1, Rule::LanePairs}, // CS_ShadowRenderTiledCascades
 
     // CS_GenerateShadowMasks_HairOnly (8 x 8 threads: one 8 x 8-pixel tile per console wave).
     // The wave is the tile, and its 64 lanes are also 64 workers on a list:
@@ -1242,6 +1247,11 @@ inline constexpr Whole kWhole[] = {
     // 0x7b90).
     {0xbc76'c37f'9fa3'672b, Rule::WaveWide},
     {0x12b0'005a'30bc'18a9, Rule::WaveWide},
+    // Wave-wide 64-thread (1-console-wave) shadow mask / ray-trace / normal-cone tile shaders.
+    {0x2889'c213'28c6'9e58ull, Rule::WaveWide}, // CS_GenerateShadowMasks_SampleHairScreenSpace
+    {0x888a'f37a'584a'cf98ull, Rule::WaveWide}, // CS_GenerateShadowMasksHairOnly_SampleHairScreenSpace
+    {0x2620'6188'6907'2a85ull, Rule::WaveWide}, // CS_RTConstantCostShadowsTileClassificationNormalCones
+    {0xeb9a'057a'81d1'8c42ull, Rule::WaveWide}, // CS_TraceShadowRays_ScreenSpaceOnlyFullRes
     // The tiled shadow programs (`CS_ShadowRenderTiled*_9945271c`). A thread group is one
     // tile of the tile list (8 x 16 or 16 x 16 threads: two or four console waves); the code
     // steers the filtering of a wave's block of pixels by what its 64 lanes hold together,
@@ -1517,6 +1527,9 @@ inline constexpr u64 kIdleLdsReads[] = {
     0x0a5ecfee6b79e13b, // CS_GenerateShadowMasks_HairOnly
     0xbc76c37f9fa3672b, // CS_GenerateShadowMasks
     0x12b0005a30bc18a9, // CS_GenerateShadowMasks_Raytraced
+    0x2889c21328c69e58ull, // CS_GenerateShadowMasks_SampleHairScreenSpace
+    0x888af37a584acf98ull, // CS_GenerateShadowMasksHairOnly_SampleHairScreenSpace
+    0xeb9a057a81d18c42ull, // CS_TraceShadowRays_ScreenSpaceOnlyFullRes
     0x2cc4c197ee29e291, // CS_Tiling_Generate_Opaque
     // - CS_DensityShadowMapMips: three reductions through LDS, each under an EXEC that a
     //   `v_cmpx_eq_u32` on the lane's coordinate bits narrows in front of an `s_cbranch_execz`
@@ -1884,6 +1897,7 @@ inline constexpr u64 kStrippedGone[] = {
     0x466ec41d3f9d24c0, // CS_ShadowRenderTiledMiscPPPC (without skips, scalars followed; 280 branches left out)
     0x65de113e23fa4fdd, // CS_ShadowRenderTiledMisc (without skips, scalars followed; 145 branches left out)
     0x0c028454b58543f0, // CS_ShadowUnifiedClearRaster (without skips; 5 branches left out)
+    0xeab96ed5d1684967ull, // CS_ShadowUnifiedClearRT (without skips; 5 branches left out)
     0xa1bf269d5b19f025, // CS_SortRayTiles (without skips; 6 branches left out)
     0x5dc3b25986622949, // CS_TV_Tiled (wave-wide branches (last resort), without skips, scalars followed; 36 branches left out)
     0x2b17036bf3a1d615, // CS_TileClassificationNeighborhood3x3 (without skips; 5 branches left out)
@@ -1894,4 +1908,34 @@ inline constexpr u64 kStrippedGone[] = {
     0x369cbe906ea72764, // CS_Visibility (wave-wide branches (last resort); 5 branches left out)
     0xb8f3f7979d6bbc50, // CS_WriteRasterClassificationResults (without skips; 8 branches left out)
     0xc9da71da40af2e28, // ptfx_CS_PreRenderSprite (without skips; 16 branches left out)
+};
+
+// Programs that read/write packed tile flags via R32_UINT typed UAV u17 (user_data=4, table_offset_dwords=480).
+inline constexpr u64 kUintBuffer480[] = {
+    0x9991'e29f'eaa2'6e3eull, // CS_ShadowTileClassify
+    0x6735'3810'417f'6c19ull, // CS_CalcRTClassificationListCounts
+    0x4e9b'58cc'637d'9272ull, // CS_WriteRTClassificationResults
+    0x7b2c'3c1d'b229'8f44ull, // CS_ShadowTileBalanceRTCost
+    0xeae3'498e'6553'afa8ull, // CS_CalcRasterClassificationListCounts
+    0x1580'e5a7'2e54'fcdfull, // CS_ShadowTileSimpleClear
+    0x0c02'8454'b585'43f0ull, // CS_ShadowUnifiedClearRaster
+    0xeab9'6ed5'd168'4967ull, // CS_ShadowUnifiedClearRT
+    0x65de'113e'23fa'4fddull, // CS_ShadowRenderTiledMisc
+    0x804b'342c'b4b9'd1e9ull, // CS_ShadowRenderTiledMiscCB
+    0xab54'55fc'6abb'804full, // CS_ShadowRenderTiledCascadesAlpha
+    0xbe6c'e5d8'49d5'1127ull, // CS_ShadowRenderTiledCascadesCB
+    0x31d7'0320'7b51'549aull, // CS_ShadowRenderTiledMiscAlpha
+    0x240c'b516'c1af'0bc3ull, // CS_ShadowRenderTiledMiscHair
+    0x1d44'a723'bdeb'bf27ull, // CS_ShadowRenderTiledMiscHairAlpha
+    0x922e'1d0e'e1e1'9a85ull, // CS_ShadowRenderTiledCascadesAlphaCB
+    0x466e'c41d'3f9d'24c0ull, // CS_ShadowRenderTiledMiscPPPC
+    0xce79'e9eb'a7ae'0348ull, // CS_ShadowRenderTiledCascadesPPPC
+    0x56f3'bf2d'9388'e5a7ull, // CS_ShadowRenderTiledMiscCBPPPC
+    0x20b7'8ee1'2ecd'b57dull, // CS_ShadowRenderTiledCascadesCBPPPC
+    0xd7db'5773'1ada'919bull, // CS_ShadowRenderTiledCascadesAlphaPPPC
+    0xfa0b'd10a'35bf'ef3cull, // CS_ShadowRenderTiledMiscAlphaPPPC
+    0xabd7'a221'0689'8c66ull, // CS_ShadowRenderTiledMiscHairAlphaPPPC
+    0xb4b0'4272'3270'7598ull, // CS_ShadowRenderTiledMiscHairPPPC
+    0xf133'e35e'fed2'a48aull, // CS_ShadowRenderTiledCascadesAlphaCBPPPC
+    0x191e'caed'66ee'a3b1ull, // CS_ShadowRenderTiledCascades (by its family, as its LanePairs entry)
 };

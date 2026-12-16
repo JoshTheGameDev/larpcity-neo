@@ -2,8 +2,15 @@
 #include "larp/shader/emit/by_hash.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <format>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 
+#include "larp/core/log.h"
 #include "larp/shader/emit/emit.h"
 #include "larp/shader/emit/sites.h"
 #include "larp/shader/emit/scoped_digests.h"  // generated (tools/scoped_digests.cpp)
@@ -62,6 +69,7 @@ std::span<const NamedList> lists() noexcept {
       {"ordered_views", kOrderedViews},
       {"exchanged_adds", kExchangedAdds},
       {"stripped_gone", kStrippedGone},
+      {"uint_buffer_480", kUintBuffer480},
   };
   return kLists;
 }
@@ -119,9 +127,8 @@ Lowering lowering_of(u64 h) noexcept {
   }
   l.ordered_views = contains(kOrderedViews, h);
   l.exchanged_adds = contains(kExchangedAdds, h);
-  // The shadow and raster classifiers access packed tile flags through R32_UINT.
-  if (h == 0x9991'e29f'eaa2'6e3eull || h == 0x6735'3810'417f'6c19ull || h == 0x4e9b'58cc'637d'9272ull)
-    l.uint_buffer = std::pair<u8, u32>{u8{4}, 480u};
+  // The shadow classifiers, clearers, and tiled shadow renderers access packed tile flags through R32_UINT.
+  if (contains(kUintBuffer480, h)) l.uint_buffer = std::pair<u8, u32>{u8{4}, 480u};
   return l;
 }
 Lowering lowering(const Container& c) { return lowering_of(hash(c)); }
@@ -141,6 +148,18 @@ std::optional<Rule> rule_of(u64 h) noexcept {
   return std::nullopt;
 }
 std::optional<Rule> rule(const Container& c) { return rule_of(hash(c)); }
+
+std::string_view rule_name(std::optional<Rule> r) noexcept {
+  if (!r) return "-";
+  switch (*r) {
+    case Rule::WaveWide: return "WaveWide";
+    case Rule::LanePairs: return "LanePairs";
+    case Rule::ConsoleBranches: return "ConsoleBranches";
+    case Rule::WaveWideMade: return "WaveWideMade";
+    case Rule::LocalWaves: return "LocalWaves";
+  }
+  return "?";
+}
 
 void Feed::u64_(u64 v) noexcept {
   std::array<u8, 8> le{};
@@ -355,11 +374,79 @@ std::array<u8, 32> rules_digest(const NativeProgram* program, std::optional<u64>
 
 }  // namespace detail
 
+namespace {
+
+// LARP_EMIT_RULES_LOG: exactly "1" turns log_matched on. Read once.
+bool rules_log_on() noexcept {
+  static const bool on = [] {
+    const char* v = std::getenv("LARP_EMIT_RULES_LOG");  // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && std::string_view(v) == "1";
+  }();
+  return on;
+}
+
+constexpr std::string_view stage_name(HwStage s) noexcept {
+  constexpr std::string_view kNames[] = {"ls", "hs", "es", "gs", "vs", "ps", "ms", "cs"};
+  const auto i = static_cast<usize>(s);
+  return i < std::size(kNames) ? kNames[i] : "?";
+}
+
+// log_matched with the container already parsed. Called from any translating thread: the lock only guards the
+// set of hashes seen; the tags are worked out and the line written outside it. log_text, not LARP_LOG: a warm
+// start asks about ~19k programs in a few seconds and the site's token bucket would drop most of them.
+void log_rules(const NativeProgram* program, std::optional<u64> k, u64 h, const std::array<u8, 32>& digest) {
+  struct Seen {
+    std::mutex mu;
+    std::unordered_set<u64> hashes;
+  };
+  static Seen& seen = *new Seen;  // (never destroyed: translating threads can outlive static destruction)
+  {
+    std::lock_guard lock(seen.mu);
+    if (!seen.hashes.insert(h).second) return;
+  }
+  std::vector<u64> tags;
+  (void)detail::rules_digest(program, k, h, host_uses_wave32(), scoped_digests(), &tags);
+  std::string tag_text;
+  for (const u64 t : tags) {
+    if (!tag_text.empty()) tag_text += ',';
+    tag_text += std::to_string(t);
+  }
+  std::string program_text = "program=none";
+  if (program) {
+    program_text = std::format("stage={} wave64={}", stage_name(program->stage), program->wave64 ? 1 : 0);
+    if (const auto* cs = std::get_if<ComputeIo>(&program->io))
+      program_text += std::format(" threads={}x{}x{}", cs->threads[0], cs->threads[1], cs->threads[2]);
+  }
+  const Lowering l = lowering_of(h);
+  log_text(Level::Info, "shader",
+           std::format("emit rules: hash={:016x} key={} {} rule={} uint480={} idle_lds={} stripped_gone={} "
+                       "any={} tags={}",
+                       h, k ? std::format("{:016x}", *k) : std::string("-"), program_text, rule_name(rule_of(h)),
+                       l.uint_buffer ? 1 : 0, idle_lds_reads_of(h) ? 1 : 0, stripped_gone_of(h) ? 1 : 0,
+                       digest != kNoRules ? 1 : 0, tag_text.empty() ? std::string("-") : tag_text));
+}
+
+}  // namespace
+
+void log_matched(std::span<const u8> container, const std::array<u8, 32>& digest) {
+  if (!rules_log_on()) return;
+  const auto c = Container::parse(container);
+  if (!c) return;
+  const auto program = translated_program(*c);
+  log_rules(program ? &*program : nullptr, key(*c), hash(*c), digest);
+}
+
 std::array<u8, 32> rules_for(std::span<const u8> container) {
   const auto c = Container::parse(container);
   if (!c) return kNoRules;
   const auto program = translated_program(*c);
-  return detail::rules_for_keyed(program ? &*program : nullptr, key(*c), hash(*c));
+  const NativeProgram* p = program ? &*program : nullptr;
+  const std::optional<u64> k = key(*c);
+  const u64 h = hash(*c);
+  const std::array<u8, 32> digest = detail::rules_for_keyed(p, k, h);
+  // (log_matched's work, without parsing and hashing the container a second time)
+  if (rules_log_on()) log_rules(p, k, h, digest);
+  return digest;
 }
 
 }  // namespace larp::shader::emit::by_hash

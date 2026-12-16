@@ -89,6 +89,9 @@ void ask_rt_area(RtArea area, bool enabled) noexcept;
 [[nodiscard]] bool any_rt_area_disabled() noexcept;
 
 [[nodiscard]] bool skip_compute_dispatch(std::string_view shader_hash);
+// Whether LARP_SKIP_COMPUTE names any compute program (read once). The dispatch gates test it so the skip list
+// applies with Ray Reconstruction off.
+[[nodiscard]] bool skip_list_active() noexcept;
 
 [[nodiscard]] bool switching(bool by_rr) noexcept;
 void took(bool by_rr);
@@ -117,7 +120,12 @@ void bound(std::span<const std::pair<usize, u32>> slots, usize depth);
 
 namespace detail {
 
+// LARP_SKIP_COMPUTE's value as program hashes: comma-separated items of exactly 16 hex digits, white space
+// around each ignored. Any other item goes to `bad` (when given) and is left out.
+[[nodiscard]] std::vector<u64> parse_skip_list(std::string_view value, std::vector<std::string>* bad = nullptr);
+
 struct Kinds {
+
   bool oct24 = false;
   u32 rough_channel = 0;
   bool gloss = false;

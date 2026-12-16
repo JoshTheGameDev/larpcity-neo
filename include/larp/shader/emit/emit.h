@@ -345,8 +345,16 @@ struct HostShader {
 
 // Whether a translation of `container` can differ between builds with and
 // without diagnostics: in a diagnostics build, for a program with a site
-// with a candidate body in sites' table. The shader cache keys on it.
+// with a candidate body in sites' table; with LARP_EMIT_FORM_LOG=1, for a
+// program with a rule by hash or a uint480 view (so a warm cache translates
+// it once more and logs its form). The shader cache keys on it.
 [[nodiscard]] bool differs_by_diagnostics(std::span<const u8> container);
+
+// LARP_EMIT_FORM_LOG: exactly "1" turns it on. Read once. With it, translate
+// writes one Info line for each program with a rule by hash or a uint480
+// view: the form taken, the rule forms that refused it and why, and how many
+// accesses of the taken form went through the uint480 view. A diagnostic.
+[[nodiscard]] bool form_log_on() noexcept;
 
 // The bits of a corner's vertex index in a mesh primitive export. The
 // hardware's export gives each corner ten bits: a 9-bit index and above it

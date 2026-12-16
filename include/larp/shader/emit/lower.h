@@ -101,6 +101,9 @@ using Regions = std::vector<std::pair<usize, std::vector<bool>>>;
 [[nodiscard]] bool needs_every_lane(std::string_view what);
 [[nodiscard]] std::vector<usize> take_needs();
 [[nodiscard]] std::array<u32, 2> take_live_quads();
+// The accesses lowered through the program's uint480 view (by_hash::Lowering::uint_buffer) since the last call,
+// on this thread; and back to 0.
+[[nodiscard]] u32 take_uint_buffer_hits();
 [[nodiscard]] std::set<ir::Value> lane_uniform(const ir::Program& p, const structure::Structured& st,
                                                const std::vector<bool>& all);
 // Ok: nullopt. Err: (offset, what).
@@ -123,6 +126,7 @@ struct Switches {
   bool made = false;
   bool measured = false;
   bool quad_mask = false;
+  u32 uint_buffer_hits = 0;
 };
 extern thread_local Switches switches;
 

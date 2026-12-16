@@ -224,3 +224,97 @@ TEST(gpu_shader_replace_install) {
   gpu::pipeline::set_pipeline_hooks(pipeline_saved);
   gpu::descriptor::host::set_host_hooks(host_saved);
 }
+
+namespace {
+
+std::optional<std::string> g_exclude;
+std::optional<std::string> exclude_env(std::string_view name) {
+  if (name == "LARP_SHADER_REPLACE_EXCLUDE") return g_exclude;
+  return std::nullopt;
+}
+
+void add_file(sr::Files& files, u64 key, std::string path) {
+  sr::File f;
+  f.path = std::move(path);
+  f.bytes = {1, 2, 3, 4};
+  files.emplace(std::pair{key, sr::kStages[2].name}, std::move(f));
+}
+
+}  // namespace
+
+// LARP_SHADER_REPLACE_EXCLUDE: listed keys keep their translation (apply refuses, the present hook says none);
+// unset, the folder's files are used as before.
+TEST(gpu_shader_replace_exclude_by_env) {
+  const sr::ReplaceCalls saved = sr::replace_calls();
+  const u32 limit = gpu::descriptor::view_heap_limit();
+  const gpu::pipeline::PipelineHooks pipeline_saved = gpu::pipeline::pipeline_hooks();
+  const gpu::descriptor::host::HostHooks host_saved = gpu::descriptor::host::host_hooks();
+  sr::ReplaceCalls c = saved;
+  c.log = &log_of;
+  c.env = &exclude_env;
+  c.nvidia_shadow_info = &no_host;
+  sr::set_replace_calls(c);
+  gpu::descriptor::set_view_heap_limit(0);
+  sr::detail::forget_heap_for_tests();
+  sr::Files files;
+  add_file(files, 0x559d9f0184e15fe3, "C:\\sr\\559d9f0184e15fe3.compute.dxil");
+  add_file(files, 0x0123456789abcdef, "C:\\sr\\0123456789abcdef.compute.dxil");
+  sr::detail::set_files_for_tests(std::move(files));
+  sr::install();
+  const gpu::pipeline::PipelineHooks& p = gpu::pipeline::pipeline_hooks();
+  g_lines.clear();
+
+  // Unset: the file is used.
+  g_exclude.reset();
+  {
+    gpu::HostShader host;
+    CK(sr::apply("559d9f0184e15fe3", "compute", host) != nullptr);
+    CK(host.dxil == std::vector<u8>{1, 2, 3, 4});
+    CK(p.replace_present("559d9f0184e15fe3", "compute"));
+    CK(!g_lines.empty() && g_lines.back().starts_with("I:shader replaced hash=559d9f0184e15fe3"));
+  }
+
+  // Both prebuilt keys listed: the listed one is skipped and left untouched, the other still replaced.
+  g_exclude = "191ecaed66eea3b1,559d9f0184e15fe3";
+  {
+    g_lines.clear();
+    gpu::HostShader host;
+    host.dxil = {9};
+    const gpu::HostShader unmodified = host;
+    CK(sr::apply("559d9f0184e15fe3", "compute", host) == nullptr);
+    CK(host == unmodified);
+    CK(g_lines.size() == 1 &&
+       g_lines[0] == "W:shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash=559d9f0184e15fe3 stage=compute");
+    CK(!p.replace_present("559d9f0184e15fe3", "compute"));
+    CK(p.replace_present("0123456789abcdef", "compute"));
+    gpu::HostShader other;
+    CK(sr::apply("0123456789abcdef", "compute", other) != nullptr);
+    // No file, no line: the list is read only for programs the folder has.
+    g_lines.clear();
+    gpu::HostShader none;
+    CK(sr::apply("191ecaed66eea3b1", "compute", none) == nullptr && g_lines.empty());
+  }
+
+  // Upper case, and spaces around and between keys.
+  for (const char* value : {"559D9F0184E15FE3", "  0123456789ABCDEF   559d9f0184e15fe3 ", " ,559d9f0184e15fe3, "}) {
+    g_exclude = value;
+    gpu::HostShader host;
+    CK(sr::apply("559d9f0184e15fe3", "compute", host) == nullptr);
+    CK(!p.replace_present("559d9f0184e15fe3", "compute"));
+  }
+  // A near key does not match.
+  g_exclude = "559d9f0184e15fe";
+  {
+    gpu::HostShader host;
+    CK(sr::apply("559d9f0184e15fe3", "compute", host) != nullptr);
+  }
+
+  g_exclude.reset();
+  gpu::pipeline::set_pipeline_hooks(pipeline_saved);
+  gpu::descriptor::host::set_host_hooks(host_saved);
+  sr::detail::forget_heap_for_tests();
+  sr::detail::forget_folder_for_tests();
+  gpu::descriptor::set_view_heap_limit(limit);
+  sr::set_replace_calls(saved);
+  g_lines.clear();
+}

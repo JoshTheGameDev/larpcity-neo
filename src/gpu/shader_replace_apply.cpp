@@ -46,6 +46,25 @@ bool ieq_ascii(std::string_view a, std::string_view b) noexcept {
   return true;
 }
 
+// LARP_SHADER_REPLACE_EXCLUDE: comma/space list of 16-hex keys whose prebuilt DXIL is not used (translated instead). Unset: as before.
+// Read through replace_calls().env on each call, like LARP_NVIDIA_SHADOW_REPLACE: apply runs once a program's
+// translation is made, not per frame. Keys compare case-insensitively after trimming. Left out of the warm
+// manifest's runtime-only names on purpose: it changes which shaders run, so it stays in the manifest's identity.
+[[nodiscard]] bool excluded_by_env(std::string_view hash) {
+  const std::optional<std::string> env = replace_calls().env("LARP_SHADER_REPLACE_EXCLUDE");
+  if (!env || !wpath::is_str(*env)) return false;
+  const std::string_view list = *env;
+  usize at = 0;
+  while (at < list.size()) {
+    usize end = list.find_first_of(", ", at);
+    if (end == std::string_view::npos) end = list.size();
+    const std::string_view key = detail::trim_text(list.substr(at, end - at));
+    if (!key.empty() && ieq_ascii(key, hash)) return true;
+    at = end + 1;
+  }
+  return false;
+}
+
 // Rust's Debug of a ResourceType.
 std::string resource_debug(shader::ResourceType kind) {
   switch (kind) {
@@ -77,8 +96,13 @@ const File* file(std::string_view hash, std::string_view stage) {
 }
 
 const std::string* apply(std::string_view hash, std::string_view stage, HostShader& host) {
+  // Every translated program passes through here; only one with a file in the folder reads the exclude list.
   const File* base = entry(hash, stage);
   if (base == nullptr) return nullptr;
+  if (excluded_by_env(hash)) {
+    warn(std::format("shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash={} stage={}", hash, stage));
+    return nullptr;
+  }
   const File* o3_variant = pick_heap_variant(*base);
   const File* od_variant = base->od ? pick_heap_variant(*base->od) : nullptr;
   // std::env::var(..).ok(): only a value that is text.
@@ -297,7 +321,11 @@ u64 without_count() noexcept { return g_without.load(std::memory_order_relaxed);
 
 void install() {
   pipeline::PipelineHooks p = pipeline::pipeline_hooks();
-  p.replace_present = [](std::string_view hash, std::string_view stage) { return entry(hash, stage) != nullptr; };
+  // An excluded key is not present either, so the pipeline keeps its ordinary translation rather than the one
+  // re-made for the replacement's binding layout (table CBV limit 0).
+  p.replace_present = [](std::string_view hash, std::string_view stage) {
+    return entry(hash, stage) != nullptr && !excluded_by_env(hash);
+  };
   p.replace_apply = [](std::string_view hash, std::string_view stage, HostShader* host) {
     return apply(hash, stage, *host) != nullptr;
   };

@@ -46,6 +46,7 @@ T whole b4b0427232707598 LanePairs
 T whole abd7a22106898c66 LanePairs
 T whole ab5455fc6abb804f LanePairs
 T whole d7db57731ada919b LanePairs
+T whole 191ecaed66eea3b1 LanePairs
 T whole 0a5ecfee6b79e13b WaveWide
 T whole bc76c37f9fa3672b WaveWide
 T whole 12b0005a30bc18a9 WaveWide
@@ -218,6 +219,32 @@ T stripped_gone 55679a0547649d0b
 T stripped_gone 369cbe906ea72764
 T stripped_gone b8f3f7979d6bbc50
 T stripped_gone c9da71da40af2e28
+T uint_buffer_480 9991e29feaa26e3e
+T uint_buffer_480 67353810417f6c19
+T uint_buffer_480 4e9b58cc637d9272
+T uint_buffer_480 7b2c3c1db2298f44
+T uint_buffer_480 eae3498e6553afa8
+T uint_buffer_480 1580e5a72e54fcdf
+T uint_buffer_480 0c028454b58543f0
+T uint_buffer_480 eab96ed5d1684967
+T uint_buffer_480 65de113e23fa4fdd
+T uint_buffer_480 804b342cb4b9d1e9
+T uint_buffer_480 ab5455fc6abb804f
+T uint_buffer_480 be6ce5d849d51127
+T uint_buffer_480 31d703207b51549a
+T uint_buffer_480 240cb516c1af0bc3
+T uint_buffer_480 1d44a723bdebbf27
+T uint_buffer_480 922e1d0ee1e19a85
+T uint_buffer_480 466ec41d3f9d24c0
+T uint_buffer_480 ce79e9eba7ae0348
+T uint_buffer_480 56f3bf2d9388e5a7
+T uint_buffer_480 20b78ee12ecdb57d
+T uint_buffer_480 d7db57731ada919b
+T uint_buffer_480 fa0bd10a35bfef3c
+T uint_buffer_480 abd7a22106898c66
+T uint_buffer_480 b4b0427232707598
+T uint_buffer_480 f133e35efed2a48a
+T uint_buffer_480 191ecaed66eea3b1
 T own_barriers 6b82bc7d22016cb5 8187
 T own_barriers 6832a9da15c2e584 8187
 T own_barriers 1d434307d981352a 5123

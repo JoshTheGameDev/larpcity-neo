@@ -1221,8 +1221,8 @@ inline constexpr Whole kWhole[] = {
     {0xd7db57731ada919b, Rule::LanePairs}, // CS_ShadowRenderTiledCascadesAlphaPPPC
     // CS_ShadowRenderTiledCascades, by its family alone: a guess, not checked against its code. It is
     // in STRIPPED_GONE like the others and the only one of them without the rule. It is translated only
-    // when its prebuilt replacement is not used (LARP_NVIDIA_SHADOW_REPLACE=0, LARP_SHADER_REPLACE_SKIP);
-    // LARP_EMIT_FORM_LOG=1 says whether lane pairs takes it.
+    // when its prebuilt replacement is not used (LARP_NVIDIA_SHADOW_REPLACE=0,
+    // LARP_SHADER_REPLACE_EXCLUDE=191ecaed66eea3b1); LARP_EMIT_FORM_LOG=1 says whether lane pairs takes it.
     {0x191ecaed66eea3b1, Rule::LanePairs}, // CS_ShadowRenderTiledCascades
 
     // CS_GenerateShadowMasks_HairOnly (8 x 8 threads: one 8 x 8-pixel tile per console wave).

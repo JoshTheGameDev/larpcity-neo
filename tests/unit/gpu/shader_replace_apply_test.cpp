@@ -233,10 +233,11 @@ std::optional<std::string> exclude_env(std::string_view name) {
   return std::nullopt;
 }
 
-void add_file(sr::Files& files, u64 key, std::string path) {
+void add_file(sr::Files& files, u64 key, std::string path, bool with_interface = false) {
   sr::File f;
   f.path = std::move(path);
   f.bytes = {1, 2, 3, 4};
+  if (with_interface) f.interface = sr::Interface{};
   files.emplace(std::pair{key, sr::kStages[2].name}, std::move(f));
 }
 
@@ -251,6 +252,7 @@ TEST(gpu_shader_replace_exclude_by_env) {
   const gpu::descriptor::host::HostHooks host_saved = gpu::descriptor::host::host_hooks();
   sr::ReplaceCalls c = saved;
   c.log = &log_of;
+  c.log_debug = [](std::string_view) {};
   c.env = &exclude_env;
   c.nvidia_shadow_info = &no_host;
   sr::set_replace_calls(c);
@@ -259,12 +261,13 @@ TEST(gpu_shader_replace_exclude_by_env) {
   sr::Files files;
   add_file(files, 0x559d9f0184e15fe3, "C:\\sr\\559d9f0184e15fe3.compute.dxil");
   add_file(files, 0x0123456789abcdef, "C:\\sr\\0123456789abcdef.compute.dxil");
+  add_file(files, 0xfedcba9876543210, "C:\\sr\\fedcba9876543210.compute.dxil", true);
   sr::detail::set_files_for_tests(std::move(files));
   sr::install();
   const gpu::pipeline::PipelineHooks& p = gpu::pipeline::pipeline_hooks();
   g_lines.clear();
 
-  // Unset: the file is used.
+  // Unset: the file is used (including without_translation for an .interface entry).
   g_exclude.reset();
   {
     gpu::HostShader host;
@@ -272,10 +275,13 @@ TEST(gpu_shader_replace_exclude_by_env) {
     CK(host.dxil == std::vector<u8>{1, 2, 3, 4});
     CK(p.replace_present("559d9f0184e15fe3", "compute"));
     CK(!g_lines.empty() && g_lines.back().starts_with("I:shader replaced hash=559d9f0184e15fe3"));
+    shader::NativeProgram native;
+    native.stage = shader::HwStage::Cs;
+    CK(sr::without_translation("fedcba9876543210", "compute", native).has_value());
   }
 
-  // Both prebuilt keys listed: the listed one is skipped and left untouched, the other still replaced.
-  g_exclude = "191ecaed66eea3b1,559d9f0184e15fe3";
+  // Listed keys are skipped across apply, replace_present, without_translation and untranslated.
+  g_exclude = "191ecaed66eea3b1,559d9f0184e15fe3,fedcba9876543210";
   {
     g_lines.clear();
     gpu::HostShader host;
@@ -286,13 +292,32 @@ TEST(gpu_shader_replace_exclude_by_env) {
     CK(g_lines.size() == 1 &&
        g_lines[0] == "W:shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash=559d9f0184e15fe3 stage=compute");
     CK(!p.replace_present("559d9f0184e15fe3", "compute"));
+    CK(!p.replace_present("fedcba9876543210", "compute"));
     CK(p.replace_present("0123456789abcdef", "compute"));
     gpu::HostShader other;
     CK(sr::apply("0123456789abcdef", "compute", other) != nullptr);
+
+    const auto counts_before = sr::counts();
+    const u64 without_before = sr::without_count();
+    shader::NativeProgram native;
+    native.stage = shader::HwStage::Cs;
+    CK(!sr::without_translation("fedcba9876543210", "compute", native).has_value());
+    g_lines.clear();
+    sr::untranslated("fedcba9876543210", "compute");
+    CK(g_lines.size() == 1 &&
+       g_lines[0] == "W:shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash=fedcba9876543210 stage=compute");
+    g_lines.clear();
+    sr::untranslated("559d9f0184e15fe3", "compute");
+    CK(g_lines.size() == 1 &&
+       g_lines[0] == "W:shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash=559d9f0184e15fe3 stage=compute");
+    CK(sr::counts() == counts_before && sr::without_count() == without_before);
+
     // No file, no line: the list is read only for programs the folder has.
     g_lines.clear();
     gpu::HostShader none;
     CK(sr::apply("191ecaed66eea3b1", "compute", none) == nullptr && g_lines.empty());
+    sr::untranslated("191ecaed66eea3b1", "compute");
+    CK(g_lines.empty());
   }
 
   // Upper case, and spaces around and between keys.

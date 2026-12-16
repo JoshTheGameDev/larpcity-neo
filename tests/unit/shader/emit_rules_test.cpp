@@ -397,6 +397,31 @@ TEST(emit_by_hash_tables) {
   CHECK(bh::code_key(a) == 0xaf63'dc4c'8601'ec8cull);
 }
 
+// Every lookup scans its whole list and takes the first match, so a hash
+// listed twice is harmless in a membership list and silently shadowed in
+// kWhole (the second rule never applies). Either way it is a table mistake.
+// The code table is left out: one program with several patched stretches is
+// several rows by design.
+TEST(emit_by_hash_tables_have_no_duplicate_hashes) {
+  const auto no_repeats = [](const char* name, std::vector<u64> hashes) {
+    std::ranges::sort(hashes);
+    for (usize i = 1; i < hashes.size(); ++i) {
+      if (hashes[i] != hashes[i - 1]) continue;
+      std::printf("  duplicate in %s: %016llx\n", name, static_cast<unsigned long long>(hashes[i]));
+      CHECK(hashes[i] != hashes[i - 1]);
+    }
+  };
+  REQUIRE(!bh::lists().empty());
+  for (const bh::NamedList& l : bh::lists()) {
+    const std::string name(l.name);
+    no_repeats(name.c_str(), std::vector<u64>(l.hashes.begin(), l.hashes.end()));
+  }
+  std::vector<u64> whole;
+  whole.reserve(bh::whole().size());
+  for (const bh::Whole& w : bh::whole()) whole.push_back(w.hash);
+  no_repeats("whole", std::move(whole));
+}
+
 TEST(emit_by_hash_entered) {
   CHECK(bh::current() == bh::Rules{} && bh::current_hash() == 0 && bh::current_lowering() == bh::Lowering{});
   {
@@ -1429,4 +1454,12 @@ TEST(emit_shadow_classifier_and_rt_shadow_rules) {
   CHECK(bh::rule_of(0x191e'caed'66ee'a3b1ull) == bh::Rule::LanePairs);
   CHECK(bh::lowering_of(0x191e'caed'66ee'a3b1ull).uint_buffer == expected_uint_buffer);
   CHECK(bh::rule_name(bh::Rule::LanePairs) == "LanePairs" && bh::rule_name(std::nullopt) == "-");
+
+  // differs_by_diagnostics_for keys rule-by-hash and uint480 programs when LARP_EMIT_FORM_LOG=1.
+  CHECK(!em::differs_by_diagnostics_for(0x2620'6188'6907'2a85ull, false, false));
+  CHECK(em::differs_by_diagnostics_for(0x2620'6188'6907'2a85ull, false, true));
+  CHECK(!em::differs_by_diagnostics_for(0x1580'e5a7'2e54'fcdfull, false, false));
+  CHECK(em::differs_by_diagnostics_for(0x1580'e5a7'2e54'fcdfull, false, true));
+  CHECK(!em::differs_by_diagnostics_for(0xDEAD'BEEF'CAFE'0001ull, false, false));
+  CHECK(!em::differs_by_diagnostics_for(0xDEAD'BEEF'CAFE'0001ull, true, true));
 }

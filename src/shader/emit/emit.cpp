@@ -377,10 +377,19 @@ std::expected<NativeProgram, ShaderError> translated_program(const Container& c)
       ShaderError::unsupported(0, "a container without a vertex, pixel, compute or mesh program"));
 }
 
+bool differs_by_diagnostics_for(u64 hash, bool sites_counted, bool form_log) noexcept {
+  if (sites_counted && sites::has_bodies(hash)) return true;
+  if (form_log && (by_hash::rule_of(hash).has_value() || by_hash::lowering_of(hash).uint_buffer.has_value()))
+    return true;
+  return false;
+}
+
 bool differs_by_diagnostics(std::span<const u8> container) {
-  if (!sites::counted()) return false;
+  const bool sites_on = sites::counted();
+  const bool form_on = form_log_on();
+  if (!sites_on && !form_on) return false;
   const auto c = Container::parse(container);
-  return c && sites::has_bodies(by_hash::hash(*c));
+  return c && differs_by_diagnostics_for(by_hash::hash(*c), sites_on, form_on);
 }
 
 }  // namespace larp::shader::emit

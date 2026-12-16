@@ -232,16 +232,26 @@ void apply_denoiser_patches(std::string_view blake3_hex, uptr base, bool rr_acti
     lists[list_count++] = kShadowStagePatches;
   } else if (rr_active) {
     why_label = "Ray Reconstruction";
-    // Only the reflection patches wait for rt_ultra: its hooks drive reflection settings and nothing of the
-    // shadow denoiser. rr.cpp's dispatch skip of 0ea6fac38d096770 never fired in the 2026-12-15 run either, so
-    // the title's shadow denoise stage is patched here whatever rt_ultra does. A code patch cannot be undone,
-    // so the menu's "RR shadow denoiser skip" (LARP_RR_SHADOW_BYPASS) takes effect at the next launch.
     const bool reflections_live = rt_ultra::hooks_installed();
+    // LARP_RR_SHADOW_PATCH_EARLY=1 (exactly 1, read once here: this runs once per title load) patches the
+    // title's shadow denoise stage now even when rt_ultra's hooks are live. Its hooks drive reflection
+    // settings and nothing of the shadow denoiser, and rr.cpp's dispatch skip of 0ea6fac38d096770 never
+    // fired in the 2026-12-15 run. A code patch cannot be undone, so the menu's "RR shadow denoiser skip"
+    // (LARP_RR_SHADOW_BYPASS) then takes effect at the next launch. Unset, both bypasses wait for the hooks
+    // as before.
+    const char* const early_raw = std::getenv("LARP_RR_SHADOW_PATCH_EARLY");  // NOLINT(concurrency-mt-unsafe)
+    const bool shadow_early = early_raw != nullptr && std::string_view(early_raw) == "1";
+    if (reflections_live && !shadow_early) {
+      log_text(Level::Info, "larp::run",
+               "Ray Reconstruction: title reflection and shadow denoiser bypasses deferred to live runtime hooks");
+      return;
+    }
     if (!reflections_live) lists[list_count++] = kReflectionSpatialFilters;
     if (gpu::rr::shadow_bypass_wanted()) lists[list_count++] = kShadowStagePatches;
     if (reflections_live) {
       log_text(Level::Info, "larp::run",
-               "Ray Reconstruction: title reflection denoiser bypass deferred to rt-ultra hooks");
+               "Ray Reconstruction: title reflection denoiser bypass deferred to rt-ultra hooks; shadow stage "
+               "patched early (LARP_RR_SHADOW_PATCH_EARLY=1)");
     }
     if (list_count == 0) return;
   } else {

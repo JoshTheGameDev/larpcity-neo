@@ -348,6 +348,7 @@ struct HostShader {
 // with a candidate body in sites' table; with LARP_EMIT_FORM_LOG=1, for a
 // program with a rule by hash or a uint480 view (so a warm cache translates
 // it once more and logs its form). The shader cache keys on it.
+[[nodiscard]] bool differs_by_diagnostics_for(u64 hash, bool sites_counted, bool form_log) noexcept;
 [[nodiscard]] bool differs_by_diagnostics(std::span<const u8> container);
 
 // LARP_EMIT_FORM_LOG: exactly "1" turns it on. Read once. With it, translate

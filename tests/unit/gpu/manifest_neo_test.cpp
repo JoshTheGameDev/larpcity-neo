@@ -117,7 +117,8 @@ TEST(gpu_manifest_reuses_blobs_across_fork_copy_and_diagnostic_switches) {
   const Vars base{{"LARP_DXIL_LAYOUT", "sdk"}, {"LARP_SHADER_OPT", "saturate"}};
   auto all = base;
   for (const char* key : {"LARP_ASYNC_COPY_BATCH", "LARP_ASYNC_TEX_COPY_BATCH", "LARP_GPU_COPY_DESCRIPTORS",
-                          "LARP_RR_DIAG", "LARP_UI_TEX_DIAG", "LARP_EMIT_RULES_LOG"}) {
+                          "LARP_RR_DIAG", "LARP_UI_TEX_DIAG", "LARP_EMIT_RULES_LOG", "LARP_RR_SHADOW_PATCH_EARLY",
+                          "LARP_SKIP_COMPUTE"}) {
     CHECK(!mf::detail::affects_blobs(key));
     auto with = base;
     with.emplace_back(key, "1");
@@ -126,9 +127,11 @@ TEST(gpu_manifest_reuses_blobs_across_fork_copy_and_diagnostic_switches) {
   }
   CHECK(mf::detail::blob_env(all) == base);
   CHECK(!mf::detail::affects_blobs("larp_emit_rules_log"));
+  CHECK(!mf::detail::affects_blobs("larp_skip_compute"));
   // Switches that can change a translation, a view or which shaders run stay in the identity, as do near names.
   for (const char* key : {"LARP_EMIT_FORM_LOG", "LARP_AGILITY_EXPERIMENTAL", "LARP_NATIVE_DEPTH_UAV",
-                          "LARP_SHADER_REPLACE_EXCLUDE", "LARP_RR_DIAG_EXTRA", "LARP_ASYNC_COPY_BATCH_EXTRA"}) {
+                          "LARP_SHADER_REPLACE_EXCLUDE", "LARP_RR_DIAG_EXTRA", "LARP_ASYNC_COPY_BATCH_EXTRA",
+                          "LARP_SKIP_COMPUTE_EXTRA"}) {
     CHECK(mf::detail::affects_blobs(key));
     auto with = base;
     with.emplace_back(key, "1");

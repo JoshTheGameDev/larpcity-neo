@@ -212,7 +212,13 @@ const std::string* apply(std::string_view hash, std::string_view stage, HostShad
 }
 
 void untranslated(std::string_view hash, std::string_view stage) {
-  const File* f = file(hash, stage);
+  const File* base = entry(hash, stage);
+  if (base == nullptr) return;
+  if (excluded_by_env(hash)) {
+    warn(std::format("shader replacement skipped by LARP_SHADER_REPLACE_EXCLUDE hash={} stage={}", hash, stage));
+    return;
+  }
+  const File* f = pick_heap_variant(*base);
   if (f == nullptr) return;
   // Its interface from the layout was refused: said there.
   if (f->interface) return;
@@ -225,7 +231,7 @@ void untranslated(std::string_view hash, std::string_view stage) {
 std::optional<HostShader> without_translation(std::string_view hash, std::string_view stage,
                                               const shader::NativeProgram& native) {
   const File* f = file(hash, stage);
-  if (f == nullptr || !f->interface) return std::nullopt;
+  if (f == nullptr || !f->interface || excluded_by_env(hash)) return std::nullopt;
   const Interface& face = *f->interface;
   const auto refuse = [&](const std::string& why) -> std::optional<HostShader> {
     detail::count_refused();

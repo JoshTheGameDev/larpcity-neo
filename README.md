@@ -7,15 +7,16 @@ This repository is an official fork of [`larpcity/larpcity-neo`](https://git.lar
 - [Features & Settings](FEATURES.md)
 - [Proposed Upstream Pull Request Roadmap](#proposed-upstream-pull-request-roadmap)
 
-## Overview of Differences vs. Upstream (`neo-t13`)
+## Overview of Differences vs. Upstream (`neo-t14`)
 
-Compared to `neo-t13` (`1789769`), this fork spans **136 changed files (+12,891 / -691 lines)** across the C++ D3D12 renderer, shader/resource upload pipeline, DLSS Ray Reconstruction / Frame Generation, F10 settings menu, and unit/refdiff test suites (verified at **2052/2052** passing `larp_unit.exe` unit tests).
+Compared to `neo-t14` (`38a7071`), this fork spans **153 changed files (+13,751 / -1,084 lines)** across the C++ D3D12 renderer, GFX10-to-DXIL shader translator, resource upload pipeline, DLSS Ray Reconstruction / Frame Generation, F10 settings menu, and unit/refdiff test suites (verified at **2070/2070** passing `larp_unit.exe` unit tests).
 
 | Area | What Changed | Key Files |
 | --- | --- | --- |
 | Performance & Agility 1.722.1-Preview | Submission prelude batching, scratch pooling, fed-heap gap coalescing, lower heap-scatter threshold, RT UAV scratch pool, atomic mip-trim state, `LARP_CARD_TIMES` breakdown, and opt-in Agility 1.722.1-preview D3D12 paths | `include/larp/gpu/perf_flags.h`, `src/gpu/host_submit.cpp`, `src/gpu/host_texsends.cpp`, `src/gpu/descriptor_host_win.cpp`, `src/gpu/host_device_win.cpp`, `src/gpu/rt_record.cpp` |
-| DLSS 4.5 Ray Reconstruction | Preset F integration, built-in G-buffer capture, compute guide conversion with bilinear hit-distance upsampling, camera/pre-transparency snapshots, reactive & specular MVs, and denoiser/hole-fill bypasses | `include/larp/gpu/rr.h`, `src/gpu/rr.cpp`, `src/gpu/rr_convert_win.cpp`, `src/gpu/dlss_ngx.cpp`, `src/gpu/draw_dispatch.cpp` |
+| DLSS 4.5 Ray Reconstruction | Preset F integration, built-in G-buffer capture, compute guide conversion with bilinear hit-distance upsampling, camera/pre-transparency snapshots, reactive & specular MVs, denoiser/hole-fill bypasses, early shadow-stage patch, and `LARP_SKIP_COMPUTE` | `include/larp/gpu/rr.h`, `src/gpu/rr.cpp`, `src/gpu/rr_convert_win.cpp`, `src/gpu/dlss_ngx.cpp`, `src/gpu/draw_dispatch.cpp`, `apps/larp/imports.cpp` |
 | RT Ultra & Live RT Gates | Quality-3 NaN roughness guard, Crisp/RawBypass modes, probe spacing (`32px`/`16px`/`8px`), RTGI update batch budget, half/full SR sync, distance scaling, and per-area live RT gates (`RTGI`, `Reflections`, `Shadows`) | `apps/larp/rt_ultra.cpp`, `apps/larp/imports.cpp`, `src/gpu/draw_indirect.cpp`, `src/gpu/rr.cpp` |
+| Wave32 Shadow Lowering & Shader Bisection | `WaveWide` / `LanePairs`, `idle_lds_reads`, `stripped_gone`, and `uint_buffer_480` `(4, 480)` rules for shadow classifier & RT shadow compute shaders, `LARP_SHADER_REPLACE_EXCLUDE`, and `LARP_EMIT_FORM_LOG` / `LARP_EMIT_RULES_LOG` diagnostics | `include/larp/shader/emit/by_hash.h`, `src/shader/emit/by_hash.cpp`, `src/shader/emit/translate.cpp`, `src/shader/emit/emit.cpp`, `src/gpu/shader_replace_apply.cpp`, `src/gpu/pipeline_manifest_win.cpp` |
 | DLSS Frame Generation & Reflex | 12-slot `InputCopies` ring, bounded submitted FIFO, cross-queue fence sync, held-list input commit, Streamline UI color+alpha recomposition, 8-slot refcount-guarded hudless pool, and split Reflex markers | `src/gpu/slfg.cpp`, `src/gpu/dlssfg_inputs.cpp`, `src/gpu/host_show.cpp`, `src/gpu/hudless_win.cpp`, `src/gpu/queue_win.cpp`, `src/gpu/reflex_win.cpp` |
 | Dynamic Texture Uploads & Barriers | Immediate flush for 1-mip 2D dynamic atlases & write locks, `UNDEFINED -> COMMON` copy barriers, tight sub-rect footprints, 256-byte row-pitch repitch, and async texture copy safety guards | `src/gpu/texevents_objects_win.cpp`, `src/gpu/barriers_win.cpp`, `src/gpu/list_win.cpp`, `src/gpu/host_texsends.cpp`, `src/gpu/host_texsends_win.cpp` |
 | F10 Menu, DoF Skip & Prompts | Dedicated **Ray Tracing** tab in F10, live Depth of Field draw skip (`LARP_DOF`), RT Shadows-only preset, and numpad / OEM keyboard prompt labels | `src/hle/settings_menu.inc`, `src/game/settings.cpp`, `src/gpu/dof.cpp`, `src/gpu/draw_draw.cpp`, `src/game/prompts.cpp` |
@@ -58,7 +59,11 @@ All Agility SDK optimizations are gated behind opt-in switches (off by default) 
 - **DLSS 4.5 Ray Reconstruction (Preset F):**
   - Integrated into `src/gpu/dlss_ngx.cpp`, `src/gpu/rr.cpp`, and `src/gpu/rr_convert_win.cpp` with automatic capture of the title's 6-target G-buffer (`albedo`, `oct24` normals, `gloss` roughness, `F0^2` specular reflectance), camera view matrix reconstruction (`View::of_constants`), and pre-transparency snapshots.
   - Added compute-shader guide conversion (`rr_convert_win.cpp`) including **bilinear upsampling** for sub-resolution hit-distance buffers, plus reactive and specular motion-vector guide generation.
-  - Added denoiser and hole-fill bypass controls (`LARP_RR_SHADOW_BYPASS`, defaulting off, and `LARP_RR_SKIP_HOLEFILL`), automatically suppressing the hole-fill bypass whenever half-resolution SR is active to prevent artifacts.
+  - Added denoiser and hole-fill bypass controls (`LARP_RR_SHADOW_BYPASS`, defaulting off, and `LARP_RR_SKIP_HOLEFILL`), automatically suppressing the hole-fill bypass whenever half-resolution SR is active to prevent artifacts, plus opt-in early load-time title shadow-stage patching (`LARP_RR_SHADOW_PATCH_EARLY=1`) and per-hash compute dispatch skipping (`LARP_SKIP_COMPUTE`).
+- **Wave32 Shadow Tile & RT Shadow Shader Lowering (`src/shader/emit/by_hash*.{cpp,inc}`, `src/shader/emit/translate.cpp`, `src/shader/emit/emit.cpp`, `src/gpu/shader_replace_apply.cpp`):**
+  - Added `WaveWide` / `LanePairs`, `idle_lds_reads`, `stripped_gone`, and `uint_buffer_480` `(slot=4, dword=480)` lowering rules for the shadow tile classifier and RT shadow compute families (including `CS_ShadowRenderTiledCascades` `191ecaed66eea3b1`), checked against duplicate hashes in `larp_unit`.
+  - Added `LARP_SHADER_REPLACE_EXCLUDE` across `apply()`, `replace_present()`, `without_translation()`, and `untranslated()` to bisect prebuilt DXIL replacements against native GFX10-to-DXIL translations.
+  - Added `LARP_EMIT_FORM_LOG=1` and `LARP_EMIT_RULES_LOG=1` diagnostics, with `differs_by_diagnostics_for()` re-translating only affected rule/uint480 shaders on a warm shader cache and `kNeoRuntimeNames` preserving the warm PSO manifest across diagnostic and runtime-only switch toggles.
 - **RT Ultra Tuning (`apps/larp/rt_ultra.cpp`, `apps/larp/imports.cpp`):**
   - Patches Quality-3 NaN roughness tables, supports `Off` / `Crisp` / `RawBypass` denoiser modes, configurable RTGI probe spacing (`32px`, `16px`, `8px`), RTGI update batch budget (`2`–`16`), SR resolution (`Auto`, `Half`, `Full`), and ray trace distance scaling (`0.5`–`2.0`).
   - Coordinates active half-res SR state directly with Ray Reconstruction and automatically resets the sticky RTGI probe clamp back to stock `32` if GI quality drops below Ultra.
@@ -112,6 +117,10 @@ All Agility SDK optimizations are gated behind opt-in switches (off by default) 
 | `LARP_CARD_TIMES` | `0` | `1` / `on` adds per-phase `submit preparing breakdown` timing to periodic meter logs. |
 | `LARP_DOF` | `on` | `0` / `off` skips Depth of Field blur and composite draws live. |
 | `LARP_DLSS_RR` / `LARP_RR` | `off` | Enables DLSS 4.5 Ray Reconstruction (`LARP_RR_PRESET`, `LARP_RR_GBUFFER`, `LARP_RR_CAMERA`, `LARP_RR_HIT`, `LARP_RR_REACTIVE`, `LARP_RR_SPEC_MV`, `LARP_RR_TRANSPARENCY`, `LARP_RR_SHADOW_BYPASS`, `LARP_RR_SKIP_HOLEFILL`, `LARP_RR_DIAG`). |
+| `LARP_RR_SHADOW_PATCH_EARLY` | `0` | `1` patches the title's CPU shadow denoise stage at load time even when `rt_ultra` runtime hooks are active. |
+| `LARP_SKIP_COMPUTE` | unset | Comma-separated 16-hex compute shader hashes whose direct and indirect dispatches are dropped (warm manifest preserved). |
+| `LARP_SHADER_REPLACE_EXCLUDE` | unset | Comma/space-separated 16-hex shader hashes excluded from prebuilt DXIL replacement so native translations run instead. |
+| `LARP_EMIT_FORM_LOG` / `LARP_EMIT_RULES_LOG` | `0` | `1` logs active `by_hash` rules and lowering form choices (re-translating only affected shaders on a warm cache). |
 | `LARP_RT_ULTRA` | `off` | Enables RT Ultra tuning (`LARP_RT_ULTRA_PROBES`, `LARP_RT_ULTRA_RTGI_BATCH`, `LARP_RT_ULTRA_DIST_SCALE`, `LARP_RT_SR_RES`). |
 | `LARP_RT_GI_TRACE` / `LARP_RT_REFLECTIONS_TRACE` / `LARP_RT_SHADOWS_TRACE` | `1` | `0` / `off` disables ray-trace dispatches for that RT area live. |
 | `LARP_SLFG_UI_RECOMP` | `on` | `0` / `off` disables Streamline UI color+alpha recomposition (falls back automatically if rejected). |
@@ -129,19 +138,19 @@ Configure and build the MSVC release preset from the repository root:
 .\build.ps1 -Preset msvc-release
 ```
 
-Run the C++ unit test suite (verified **2052/2052 passing**, 0 failed):
+Run the C++ unit test suite (verified **2070/2070 passing**, 0 failed):
 
 ```powershell
-.\build\msvc-release\tests\unit\larp_unit.exe
+..\larpcity-neo-build\msvc-release\larp_unit.exe
 ```
 
-Optional reference-comparison and switch suites (`refdiff_*.exe`, `larp_switch_test.exe`) are also built under `.\build\msvc-release\`.
+Optional reference-comparison and switch suites (`refdiff.exe`, `larp_switch_test.exe`) are also built under `..\larpcity-neo-build\msvc-release\`.
 
 ---
 
 ## Proposed Upstream Pull Request Roadmap
 
-To simplify review and upstream integration into [`larpcity/larpcity-neo`](https://git.larpcity.xyz/larpcity/larpcity-neo), the changes on `neo-t14-custom` are structured to split cleanly onto `upstream/main` in eight independent PRs:
+To simplify review and upstream integration into [`larpcity/larpcity-neo`](https://git.larpcity.xyz/larpcity/larpcity-neo), the changes on `neo-t14-custom` are structured to split cleanly onto `upstream/main` in nine independent PRs:
 
 | # | Proposed PR Scope | Primary Modules |
 | --- | --- | --- |
@@ -151,5 +160,6 @@ To simplify review and upstream integration into [`larpcity/larpcity-neo`](https
 | 4 | **D3D12 Agility 1.722.1-preview opt-ins** (`CopyBufferRegions`, guarded `CopyTextureRegions`, GPU `CopyDescriptors`, native depth UAV, fence barriers, fast-build TLAS, cap probe) | `CMakeLists.txt`, `src/gpu/host_device_win.cpp`, `src/gpu/host_sends_win.cpp`, `src/gpu/host_texsends*.cpp`, `src/gpu/descriptor_host_win.cpp`, `src/gpu/resource_win.cpp` |
 | 5 | **DLSS-FG / Streamline ring hardening, UI recomposition, held-list sync, hudless pool & Reflex marker ordering** | `src/gpu/slfg.cpp`, `src/gpu/dlssfg_inputs.cpp`, `src/gpu/host_show.cpp`, `src/gpu/hudless_win.cpp`, `src/gpu/queue_win.cpp`, `src/gpu/reflex_win.cpp` |
 | 6 | **Depth of Field live draw skip (`LARP_DOF`) & F10 toggle** | `src/gpu/dof.cpp`, `src/gpu/draw_draw.cpp`, `src/game/settings.cpp` |
-| 7 | **DLSS 4.5 Ray Reconstruction (Preset F), guide conversion & per-area live RT trace gates** | `src/gpu/rr.cpp`, `src/gpu/rr_convert_win.cpp`, `src/gpu/dlss_ngx.cpp`, `src/gpu/draw_dispatch.cpp`, `src/gpu/draw_indirect.cpp` |
-| 8 | **RT Ultra tuning & dedicated F10 Ray Tracing tab** | `apps/larp/rt_ultra.cpp`, `apps/larp/imports.cpp`, `src/hle/settings_menu.inc`, `src/hle/settings.cpp`, `src/game/settings.cpp` |
+| 7 | **DLSS 4.5 Ray Reconstruction (Preset F), guide conversion, `LARP_SKIP_COMPUTE` & per-area live RT trace gates** | `src/gpu/rr.cpp`, `src/gpu/rr_convert_win.cpp`, `src/gpu/dlss_ngx.cpp`, `src/gpu/draw_dispatch.cpp`, `src/gpu/draw_indirect.cpp` |
+| 8 | **RT Ultra tuning, `LARP_RR_SHADOW_PATCH_EARLY` & dedicated F10 Ray Tracing tab** | `apps/larp/rt_ultra.cpp`, `apps/larp/imports.cpp`, `src/hle/settings_menu.inc`, `src/hle/settings.cpp`, `src/game/settings.cpp` |
+| 9 | **Wave32 shadow tile & RT shadow lowering rules, `uint480` views, `LARP_SHADER_REPLACE_EXCLUDE` & emit form/rule diagnostics** | `src/shader/emit/by_hash*.{cpp,inc}`, `src/shader/emit/translate.cpp`, `src/shader/emit/emit.cpp`, `src/gpu/shader_replace_apply.cpp`, `src/gpu/pipeline_manifest_win.cpp` |

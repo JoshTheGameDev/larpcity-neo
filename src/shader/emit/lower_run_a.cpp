@@ -26,6 +26,7 @@ Lower::Lower(const Parts& x, Fixed& fixed, const IeeeUses& ieee, const std::map<
       reordered_(x.st.bools),
       phi_at_(fixed.phi_at),
       readers_(fixed.readers),
+      group_values_(fixed.group_values),
       params_(fixed.params),
       descriptors_(fixed.descriptors),
       scalar_(fixed.scalar),
@@ -103,6 +104,9 @@ Lower::Lower(const Parts& x, Fixed& fixed, const IeeeUses& ieee, const std::map<
     if (own) {
       s.lds_dwords = std::min(s.lds_dwords, *own);
     }
+    // Protect the guest allocation before reserving wave-exchange scratch.
+    // Adapted from larp-more-better 5c6340cd (larp-frontier lineage).
+    guest_lds_words_ = s.lds_dwords;
     // each host wave on its own, with no barrier but the console's (by_hash's own barriers)
     const bool own_barriers = own.has_value() && detail::switches.local_waves;
     // Code reading other lanes needs the console's wave size and

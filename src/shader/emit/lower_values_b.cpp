@@ -951,7 +951,7 @@ std::optional<std::pair<V, std::vector<std::pair<u32, u32>>>> Lower::first_threa
     if (w != 1) return std::nullopt;
     if (*at > 0xFFFF'FFFFu - off) return std::nullopt;
     const u32 bytes = *at + off;
-    if (bytes % 4 != 0 || bytes / 4 >= cs->lds_bytes() / 4) return std::nullopt;
+    if (bytes % 4 != 0 || bytes / 4 >= *guest_lds_words_) return std::nullopt;
     if (e >= data.size()) return std::nullopt;
     const std::optional<u32> x = constant(data[e]);
     if (!x) return std::nullopt;
@@ -1091,7 +1091,7 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
     write(inst, ir::Reg::v(reg), r, guard);
     return;
   }
-  if (s_.lds_dwords == 0) fail("LDS the program does not allocate");
+  if (guest_lds_words_.value_or(s_.lds_dwords) == 0) fail("LDS the program does not allocate");
   if (!addr) fail("an LDS address");
   const V a = vgprs(inst, *addr, 1)[0];
   // A read is a load every lane that gets here makes, whose result a lane outside EXEC
@@ -1102,9 +1102,10 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
   // for the programs named (`with_idle_lds_reads`) they read dword 0 instead.
   std::optional<V> idle;
   if (guard && detail::switches.idle_lds_reads && name.starts_with("ds_read")) idle = guard;
-  // shortcut: LDS addresses are taken as dword-aligned and in bounds
-  // (out-of-bounds console accesses read 0 and drop writes).
-  const auto dword = [&](u32 bytes) -> V {
+  const auto source = addr->kind == Operand::Vector ? inst.read(ir::Reg::v(addr->code)) : std::nullopt;
+  const bool bounded = source && group_values_.contains(*source);
+  // Keep pointer arithmetic in range even on a lane which skips the access.
+  const auto dword = [&](u32 bytes) -> std::pair<V, std::optional<V>> {
     const usize c = cur_;
     const V o = s_.m.i32_const(bytes);
     const V at = s_.m.bin(c, Bin::Add, a, o);
@@ -1114,8 +1115,30 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
       const V z = s_.m.i32_const(0);
       index = s_.m.select(c, *idle, index, z);
     }
+    std::optional<V> valid;
+    if (bounded) {
+      const V limit = s_.m.i32_const(*guest_lds_words_);
+      valid = s_.m.cmp(c, pred::kIult, index, limit);
+      if (bytes != 0) {
+        const V ok = s_.m.cmp(c, pred::kIuge, at, a);
+        valid = s_.m.bin(c, Bin::And, *valid, ok);
+      }
+      index = s_.m.select(c, *valid, index, s_.m.i32_const(0));
+    }
     const V lds = s_.lds();
-    return s_.m.element(c, lds, index);
+    return {s_.m.element(c, lds, index), valid};
+  };
+  const auto load = [&](V pointer, std::optional<V> valid) {
+    if (!valid) return s_.m.load(cur_, pointer);
+    const V zero = s_.m.i32_const(0);
+    const auto region = begin_guarded(valid);
+    const V value = s_.m.load(cur_, pointer);
+    const std::array<std::pair<V, V>, 1> result{{{value, zero}}};
+    return end_guarded(region, result)[0];
+  };
+  const auto active = [&](std::optional<V> valid) -> std::optional<V> {
+    if (valid && guard) return s_.m.bin(cur_, Bin::And, *guard, *valid);
+    return valid ? valid : guard;
   };
   const auto width = [](std::string_view n) -> u32 {
     const usize cut = n.rfind('_');
@@ -1148,7 +1171,7 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
   }
   if (sub) {
     const u32 bits = *sub;
-    const V p = dword(offset);
+    const auto [p, valid] = dword(offset);
     const V o = s_.m.i32_const(offset);
     const V at = s_.m.bin(c, Bin::Add, a, o);
     const V three = s_.m.i32_const(3);
@@ -1157,14 +1180,14 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
     const V mask = s_.m.i32_const((u32{1} << bits) - 1);
     if (name.starts_with("ds_read")) {
       const u8 reg = some_or(dst_reg, "an LDS read result");
-      const V w = s_.m.load(c, p);
-      V x = s_.m.bin(c, Bin::LShr, w, sh);
+      const V w = load(p, valid);
+      V x = s_.m.bin(cur_, Bin::LShr, w, sh);
       if (base.find("_i") != std::string_view::npos) {
         const V k = s_.m.i32_const(32 - bits);
-        x = s_.m.bin(c, Bin::Shl, x, k);
-        x = s_.m.bin(c, Bin::AShr, x, k);
+        x = s_.m.bin(cur_, Bin::Shl, x, k);
+        x = s_.m.bin(cur_, Bin::AShr, x, k);
       } else {
-        x = s_.m.bin(c, Bin::And, x, mask);
+        x = s_.m.bin(cur_, Bin::And, x, mask);
       }
       if (base != name) {
         V old;
@@ -1174,17 +1197,17 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
           old = s_.m.i32_const(0);
         }
         const V half = s_.m.i32_const(0xFFFF);
-        x = s_.m.bin(c, Bin::And, x, half);
+        x = s_.m.bin(cur_, Bin::And, x, half);
         V keep;
         if (name.ends_with("_hi")) {
           const V k16 = s_.m.i32_const(16);
-          x = s_.m.bin(c, Bin::Shl, x, k16);
+          x = s_.m.bin(cur_, Bin::Shl, x, k16);
           keep = half;
         } else {
           keep = s_.m.i32_const(0xFFFF'0000);
         }
-        old = s_.m.bin(c, Bin::And, old, keep);
-        x = s_.m.bin(c, Bin::Or, old, x);
+        old = s_.m.bin(cur_, Bin::And, old, keep);
+        x = s_.m.bin(cur_, Bin::Or, old, x);
       }
       write(inst, ir::Reg::v(reg), x, guard);
     } else {
@@ -1202,7 +1225,7 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
       const V m = s_.m.bin(c, Bin::Shl, mask, sh);
       const V ones = s_.m.i32_const(0xFFFF'FFFF);
       const V keep = s_.m.bin(c, Bin::Xor, m, ones);
-      const auto at = begin_guarded(guard);
+      const auto at = begin_guarded(active(valid));
       s_.m.atomic(cur_, Rmw::And, p, keep);
       s_.m.atomic(cur_, Rmw::Or, p, x);
       end_guarded(at, kNoValues);
@@ -1226,8 +1249,8 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
     u8 n = 0;
     for (const auto& [off, w] : elements) {
       for (u32 k = 0; k < w; ++k) {
-        const V p = dword(off + 4 * k);
-        const V x = s_.m.load(cur_, p);
+        const auto [p, valid] = dword(off + 4 * k);
+        const V x = load(p, valid);
         write(inst, ir::Reg::v(static_cast<u8>(reg + n)), x, guard);
         n = static_cast<u8>(n + 1);
       }
@@ -1264,9 +1287,18 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
       const std::vector<V> vals = vgprs(inst, data[e], static_cast<u8>(w));
       for (usize k = 0; k < vals.size(); ++k) stores.push_back({off + 4 * static_cast<u32>(k), vals[k]});
     }
+    if (bounded) {
+      for (const auto& [off, x] : stores) {
+        const auto [p, valid] = dword(off);
+        const auto region = begin_guarded(active(valid));
+        s_.m.store(cur_, p, x);
+        end_guarded(region, kNoValues);
+      }
+      return;
+    }
     const auto at = begin_guarded(guard);
     for (const auto& [off, x] : stores) {
-      const V p = dword(off);
+      const V p = dword(off).first;
       s_.m.store(cur_, p, x);
     }
     end_guarded(at, kNoValues);
@@ -1317,17 +1349,21 @@ void Lower::ds(const ir::Inst& inst, usize b, usize i) {
   } else {
     outside = s_.m.i32_const(0);
   }
-  const V p = dword(offset);
+  const auto [p, valid] = dword(offset);
+  if (valid && dst_reg) {
+    const V zero = s_.m.i32_const(0);
+    outside = guard ? s_.m.select(cur_, *guard, zero, outside) : zero;
+  }
   if (op == "max_f32" || op == "min_f32") {
     const bool max = op == "max_f32";
-    const auto at = begin_guarded(guard);
+    const auto at = begin_guarded(active(valid));
     V r = lds_float_min_max(p, v0, max);
     const std::array<std::pair<V, V>, 1> values{{{r, outside}}};
     r = end_guarded(at, values)[0];
     if (dst_reg) write(inst, ir::Reg::v(*dst_reg), r, std::nullopt);
     return;
   }
-  const auto at = begin_guarded(guard);
+  const auto at = begin_guarded(active(valid));
   V r;
   if (rmw == std::optional<Rmw>(Rmw::Add) && by_hash::current_lowering().exchanged_adds) {
     r = lds_exchanged_add(p, v0);

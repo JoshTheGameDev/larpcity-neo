@@ -255,6 +255,7 @@ struct IeeeUses {
 struct Fixed {
   ir::ValueMap<std::pair<usize, usize>> phi_at;
   Readers readers;
+  ir::ValueSet group_values;
   ir::ValueMap<std::pair<usize, u32>> params;
   std::map<std::pair<resource::Site, bool>, const resource::Source*> descriptors;
   std::map<resource::Site, resource::Address> scalar;
@@ -443,6 +444,7 @@ struct Lower {
   ir::ValueMap<V> lane_bits_;
   const ir::ValueMap<std::pair<usize, usize>>& phi_at_;
   const Readers& readers_;
+  const ir::ValueSet& group_values_;
   ir::ValueSet stale_;
   ir::ValueMap<V> mask_phis_;
   std::vector<std::tuple<V, usize, usize>> pending_masks_;
@@ -499,6 +501,7 @@ struct Lower {
   own_bits::OwnBits own_bits_;
   std::optional<V> clane_;
   std::optional<V> pair_;
+  std::optional<u32> guest_lds_words_;
   std::optional<u32> alternating_base_;
   std::map<usize, usize> exchanges_in_block_;
   std::map<usize, bitcode::Module::Exchanges> exchanges_;

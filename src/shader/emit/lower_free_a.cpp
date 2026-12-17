@@ -260,6 +260,38 @@ Fixed::Fixed(const Parts& x) {
   }
   std::vector<ir::Left> left_out = ir::left(p);
   readers = Readers::of(p, x.res);
+  // Compute once across lowering retries. Follow existing def-use edges instead
+  // of rescanning every block for each loop back edge. EXEC is control, not data.
+  if (const auto* cs = std::get_if<ComputeIo>(&x.native.io); cs && cs->lds_bytes() != 0) {
+    std::vector<Value> work;
+    const auto push = [&](Value v) {
+      if (group_values.insert(v).second) work.push_back(v);
+    };
+    const auto mask = [](Reg r) { return r == Reg::s(ir::kExec) || r == Reg::s(ir::kExec + 1); };
+    for (const auto& [v, input] : x.io.inputs)
+      if (input.kind == io::Input::GroupId) push(v);
+    while (!work.empty()) {
+      const Value v = work.back();
+      work.pop_back();
+      if (auto it = readers.phis.find(v); it != readers.phis.end()) {
+        for (Value dst : it->second) {
+          const auto [b, i] = phi_at.at(dst);
+          if (!mask(p.blocks[b].phis[i].reg)) push(dst);
+        }
+      }
+      const auto sites = readers.insts.find(v);
+      if (sites == readers.insts.end()) continue;
+      for (const auto& [b, i] : sites->second) {
+        const Inst& inst = p.blocks[b].insts[i];
+        if (!std::holds_alternative<fields::Sop>(inst.fields) &&
+            !std::holds_alternative<gfx10::Valu>(inst.fields)) continue;
+        if (!std::ranges::any_of(inst.reads, [&](const auto& r) { return r.second == v && !mask(r.first); }))
+          continue;
+        for (const auto& [reg, dst] : inst.writes)
+          if (!mask(reg)) push(dst);
+      }
+    }
+  }
   for (const auto& param : x.res.params) params.insert_or_assign(param.value, std::pair{param.param, param.dword});
   for (const resource::Descriptor& d : x.res.descriptors) {
     descriptors.insert_or_assign(std::pair{d.site, d.role == Role::Sampler}, &d.source);

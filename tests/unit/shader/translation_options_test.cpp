@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <expected>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <vector>
@@ -35,13 +36,17 @@ constexpr Options kConvert{.native_f16 = true, .supports_f16 = true, .convert_ha
 constexpr Options kNative{.native_f16 = true, .supports_f16 = true};
 
 std::expected<std::vector<u8>, sh::ShaderError> translate_result(Words words, Options options, bool mesh = false,
-                                                                 u32 threads = 4, bool wave64 = false) {
+                                                                 u32 threads = 4, bool wave64 = false,
+                                                                 const sh::ComputeIo* compute = nullptr) {
   sh::NativeProgram native;
   native.stage = mesh ? sh::HwStage::Ms : sh::HwStage::Ps;
   native.vgprs = 8;
   native.wave64 = wave64;
   std::vector<em::container::SigElement> inputs, outputs;
-  if (mesh) {
+  if (compute) {
+    native.stage = sh::HwStage::Cs;
+    native.io = *compute;
+  } else if (mesh) {
     native.io = sh::MeshIo{.outputs = {}, .threads = threads, .max_vertices = 128,
                            .max_primitives = 128, .topology = 2};
     outputs.push_back({"SV_Position", 0, 3, 9, 0, 0, 0, 4});
@@ -89,7 +94,8 @@ std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 t
 }
 
 // Compare the relevant instructions as well as the complete container hashes.
-void instructions(const std::vector<u8>& bytes, std::string_view present, std::string_view absent) {
+void instructions(const std::vector<u8>& bytes, std::string_view present, std::string_view absent,
+                  std::initializer_list<std::string_view> extra = {}) {
 #ifdef _WIN32
   using Microsoft::WRL::ComPtr;
   const auto path = em::Validator::default_path();
@@ -108,11 +114,13 @@ void instructions(const std::vector<u8>& bytes, std::string_view present, std::s
   REQUIRE(SUCCEEDED(result->GetResult(&text)) && text);
   const std::string_view listing(static_cast<const char*>(text->GetBufferPointer()), text->GetBufferSize());
   CHECK(listing.contains(present));
+  for (const auto pattern : extra) CHECK(listing.contains(pattern));
   CHECK(!listing.contains(absent));
 #else
   (void)bytes;
   (void)present;
   (void)absent;
+  (void)extra;
 #endif
 }
 
@@ -120,6 +128,51 @@ void golden(const char* name, const std::vector<u8>& bytes) {
   const auto hash = to_hex(blake3_128(bytes));
   std::printf("golden %s %.32s\n", name, hash.data());
   CHECK(!bytes.empty());
+}
+
+// GroupId.x in s0 supplies a byte address. Five 512-byte granules give
+// 640 guest words. Store both result registers at a fixed address so
+// even a read's second word and the untouched D16 half stay live.
+TEST(translation_lds_group_bounds) {
+  const sh::ComputeIo cs{.rsrc2 = (5u << 15) | (1u << 7), .threads = {32, 1, 1}};
+  const auto program = [](u32 op, u32 operands, u32 offset) {
+    return Words{0x7e02'0200,                         // v_mov_b32 v1, s0
+                 0x7e04'02ff, 0x1234'5678,            // v_mov_b32 v2, literal
+                 0x7e06'0281,                         // v_mov_b32 v3, 1
+                 0x7e08'0290,                         // v_mov_b32 v4, 16
+                 0xd800'0000 | (op << 18) | offset, operands,
+                 0xd934'0000, 0x0000'0204};           // ds_write_b64 v4, v[2:3]
+  };
+  const auto check_ds = [&](u32 op, u32 operands, std::string_view operation) {
+    auto bytes = translate_result(program(op, operands, 4), {}, false, 32, false, &cs);
+    if (!bytes) std::printf("DS op %x failed %s\n", op, bytes.error().message().c_str());
+    REQUIRE(bytes.has_value());
+    // Test unsigned bounds and addition overflow (0xfffffffc + 4).
+    instructions(*bytes, "icmp ult i32", "icmp slt i32", {", 640", "icmp uge i32", "br i1", operation});
+  };
+  check_ds(0x36, 0x0200'0001, "load i32");       // read_b32
+  check_ds(0x76, 0x0200'0001, "load i32");       // read_b64
+  check_ds(0x4d, 0x0000'0201, "store i32");      // write_b64
+  check_ds(0xa6, 0x0200'0001, "and i32");        // read_u16_d16
+  check_ds(0xa7, 0x0200'0001, "shl i32");        // read_u16_d16_hi
+  check_ds(0x1e, 0x0000'0201, "atomicrmw and");  // write_b8
+  check_ds(0x1f, 0x0000'0201, "atomicrmw or");   // write_b16
+  check_ds(0x20, 0x0200'0301, "atomicrmw add");  // add_rtn_u32
+  check_ds(0x30, 0x0203'0201, "cmpxchg");        // cmpst_rtn_b32
+  check_ds(0x33, 0x0200'0301, "cmpxchg");        // max_rtn_f32
+
+  // A lane index alone must not acquire a workgroup guard.
+  auto lane = program(0x36, 0x0200'0001, 4);
+  lane.front() = 0x7e02'0300;  // v_mov_b32 v1, v0
+  auto local = translate_result(lane, {}, false, 32, false, &cs);
+  REQUIRE(local.has_value());
+  instructions(*local, "load i32", "icmp uge i32");
+
+  auto zero = cs;
+  zero.rsrc2 = 1u << 7;
+  auto bad = translate_result(program(0x36, 0x0200'0001, 0), {}, false, 32, false, &zero);
+  REQUIRE(!bad);
+  CHECK(bad.error().message().contains("LDS the program does not allocate"));
 }
 
 TEST(translation_option_keys) {

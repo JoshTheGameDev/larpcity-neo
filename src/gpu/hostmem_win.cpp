@@ -15,6 +15,7 @@
 #include "larp/gpu/mips.h"
 #include "larp/gpu/ownedslab.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/system_pressure.h"
 #include "larp/gpu/texheap.h"
 
 namespace larp::gpu::hostmem {
@@ -309,8 +310,15 @@ void report_pressure(const Groups& groups) {
 }
 
 void second() {
-  heaps::trim_spares();
+  const u64 retired = heaps::trim_spares();
   if (log_cap() < Level::Debug) return;
+  // Piggyback on the normal sweep. The pool lock has already been released.
+  if (const auto p = cardmem::detail::sampled_pressure(); p && (p->streak >= p->kSustained || retired)) {
+    log_text(Level::Debug, kModule,
+             std::format("system VRAM pressure: {} fresh samples, {} missing, {} consecutive over, peak {}, "
+                         "{} sustained events, {} spare heap bytes retired this sweep",
+                         p->samples, p->missing, p->streak, p->peak, p->events, retired));
+  }
   std::call_once(g_started, [] { g_start = std::chrono::steady_clock::now(); });
   const u64 now_ms = static_cast<u64>(
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_start).count());

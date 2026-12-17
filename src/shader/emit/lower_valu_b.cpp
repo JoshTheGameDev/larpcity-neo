@@ -435,6 +435,17 @@ void Lower::valu_op(const ir::Inst& inst, std::optional<V> guard) {
     float_(r);
     return;
   }
+  if (name == "v_med3_f32" && float_mode_.ieee == IeeeMode::fixed(true)) {
+    const std::array<V, 3> words = med3_ieee_words(inst);
+    const V r = med3_ieee(words);
+    float_(r);
+    return;
+  }
+  if (name == "v_med3_f32" && ieee_.reads.contains(cur_site_)) {
+    const V r = med3_runtime_ieee(inst, v.omod);
+    float_(r);
+    return;
+  }
   if (name == "v_max3_f32" || name == "v_min3_f32" || name == "v_med3_f32") {
     const V a = f(0);
     const V bb = f(1);

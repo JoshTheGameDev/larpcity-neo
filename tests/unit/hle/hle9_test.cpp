@@ -205,6 +205,8 @@ TEST(xg_tiling_of_64k_modes) {
   count = 1;
   REQUIRE(xg::method<xg::TilingFn>(held.c, 10)(held.c, nullptr, nullptr, nullptr, &count, 1, tilings.data()) == 0);
   CHECK(count == 1 && tilings[0].start == l.mips[1].offset / 65536);
+  count = 1;
+  CHECK(xg::method<xg::TilingFn>(held.c, 10)(held.c, nullptr, nullptr, nullptr, &count, 0, nullptr) != 0);
   // Not a 64 KiB mode: fails, as on the console.
   const xg::ResourceDesc small = desc_2d(256, 256, 1, 0, kRgba8, 0x100 | tex::Swizzle::k4kbS.value);
   Held other;

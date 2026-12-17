@@ -6,14 +6,23 @@
                           "LARP_CPP_GPU": "ON", "LARP_RUST_GPU": "OFF", "NEO_RELEASE": "OFF" } },
     { "name": "msvc-release", "generator": "Ninja", "binaryDir": "${sourceDir}/../larpcity-neo-build/msvc-release",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_CXX_COMPILER": "cl",
-                          "LARP_CPP_GPU": "ON", "LARP_RUST_GPU": "OFF", "NEO_RELEASE": "OFF" } }
+                          "LARP_CPP_GPU": "ON", "LARP_RUST_GPU": "OFF", "NEO_RELEASE": "OFF" } },
+    { "name": "mingw-gcc-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/../larpcity-neo-build/mingw-gcc-debug",
+      "toolchainFile": "${sourceDir}/cmake/Toolchain-mingw-gcc.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "LARP_RUST_GPU": "OFF" } },
+    { "name": "mingw-gcc-release", "generator": "Ninja", "binaryDir": "${sourceDir}/../larpcity-neo-build/mingw-gcc-release",
+      "toolchainFile": "${sourceDir}/cmake/Toolchain-mingw-gcc.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "LARP_RUST_GPU": "OFF" } }
   ],
   "buildPresets": [
     { "name": "msvc-debug", "configurePreset": "msvc-debug" },
-    { "name": "msvc-release", "configurePreset": "msvc-release" }
+    { "name": "msvc-release", "configurePreset": "msvc-release" },
+    { "name": "mingw-gcc-debug", "configurePreset": "mingw-gcc-debug" },
+    { "name": "mingw-gcc-release", "configurePreset": "mingw-gcc-release" }
   ],
   "testPresets": [
     { "name": "msvc-debug", "configurePreset": "msvc-debug", "output": { "outputOnFailure": true } },
-    { "name": "msvc-release", "configurePreset": "msvc-release", "output": { "outputOnFailure": true } }
+    { "name": "msvc-release", "configurePreset": "msvc-release", "output": { "outputOnFailure": true } },
+    { "name": "mingw-gcc-debug", "configurePreset": "mingw-gcc-debug", "output": { "outputOnFailure": true } }
   ]
 }

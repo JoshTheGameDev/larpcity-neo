@@ -156,6 +156,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -1114,6 +1115,7 @@ castcl L26 -> ok
 execute Q2 L26
 lease 27 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -1565,6 +1567,7 @@ handle_sent 2 h11
 mips::sent 2
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 2 2
 mips::remade 2
 remake 20
@@ -2326,6 +2329,7 @@ execute Q2 L27
 set_sent h14 3
 lease 30 closed
 Signal Q2 F8 3 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 retire
 retire
 mirror_now 7
@@ -2631,6 +2635,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -3908,6 +3913,7 @@ execute Q2 L26
 drained h13
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 graphics_send 1 0
 lease 22 back
@@ -7060,6 +7066,7 @@ execute Q2 L23
 drained h12
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 0
 due 2
@@ -9645,6 +9652,7 @@ castcl L25 -> ok
 execute Q2 L25
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 left 0 0 0 0
@@ -10327,6 +10335,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -10468,6 +10477,7 @@ handle_sent 12 h11
 mips::sent 12
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 12 0
 mips::remade 0
@@ -11151,6 +11161,7 @@ handle_sent 3 h13
 mips::sent 3
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 3 0
 mips::remade 0
 texevents::take 1
@@ -11170,7 +11181,7 @@ castcl L22 -> ok
 execute Q2 L22
 set_sent h10 5
 lease 23 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 mirror_now 1
 due 1
@@ -12875,6 +12886,7 @@ execute Q2 L19
 drained h10
 lease 27 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 linger 13 h10 5
 linger 6 h11 5
@@ -13729,6 +13741,7 @@ set_sent h12 0
 set_sent h10 0
 lease 30 closed
 Signal Q2 F8 3 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 retire
 retire
 retire
@@ -14956,6 +14969,7 @@ drained h10
 drained h13
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 texevents::take 1
@@ -14974,7 +14988,7 @@ castcl L26 -> ok
 execute Q2 L26
 set_sent h13 5
 lease 27 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 mirror_now 12
@@ -15272,6 +15286,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -15424,6 +15439,7 @@ execute Q2 L22
 drained h10
 lease 19 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 linger 12 h10 4
 due 2
@@ -17032,6 +17048,7 @@ handle_sent 4 h10
 mips::sent 4
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 4 1
 mips::remade 1
@@ -17050,7 +17067,7 @@ castcl L21 -> ok
 execute Q2 L21
 set_sent h15 1
 lease 24 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 mirror_now 12
 due 2
 mirror_now 111
@@ -17403,6 +17420,7 @@ handle_sent 1 h14
 mips::sent 1
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 2 2
 mips::remade 2
 remake 20
@@ -19426,6 +19444,7 @@ execute Q2 L26
 set_sent h13 4
 lease 27 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 mirror_now 13
 mirror_now 4
 due 0
@@ -19715,6 +19734,7 @@ drained h15
 drained h10
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 15 h13 0
@@ -19745,7 +19765,8 @@ Close L26 -> ok
 castcl L26 -> ok
 execute Q2 L26
 lease 26 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 left 0 0 0 0
@@ -19772,7 +19793,8 @@ set_sent h15 5
 handle_sent 3 h15
 mips::sent 3
 lease 28 closed
-Signal Q2 F8 3 -> err 0x8ABC00B2
+Signal Q2 F8 1 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 retire
 slots_showing 7 1
 mips::remade 1
@@ -21248,6 +21270,7 @@ execute Q2 L23
 set_sent h13 0
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 due 2
@@ -27537,6 +27560,7 @@ handle_sent 3 h11
 mips::sent 3
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 3 0
 mips::remade 0
 texevents::take 1
@@ -27554,7 +27578,7 @@ castcl L21 -> ok
 execute Q2 L21
 set_sent h14 4
 lease 22 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 mirror_now 3
 due 2
@@ -27581,7 +27605,7 @@ Close L21 -> ok
 castcl L21 -> ok
 execute Q2 L21
 lease 24 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 left 0 0 0 0
@@ -27606,7 +27630,7 @@ set_sent h13 0
 handle_sent 11 h13
 mips::sent 11
 lease 27 closed
-Signal Q2 F8 4 -> ok
+Signal Q2 F8 3 -> ok
 retire
 retire
 slots_showing 11 2
@@ -28402,6 +28426,7 @@ drained h12
 drained h13
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 6 h11 7
@@ -28447,7 +28472,7 @@ drained h11
 drained h10
 drained h13
 lease 29 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 texevents::take 0
@@ -29368,6 +29393,7 @@ handle_sent 11 h10
 mips::sent 11
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 11 2
 mips::remade 2
 remake 110
@@ -31576,6 +31602,7 @@ handle_sent 5 h14
 mips::sent 5
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 slots_showing 5 2
 mips::remade 2
 remake 50
@@ -33714,6 +33741,7 @@ castcl L24 -> ok
 execute Q2 L24
 lease 25 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -34285,6 +34313,7 @@ handle_sent 8 h12
 mips::sent 8
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 8 2
 mips::remade 2
@@ -35641,6 +35670,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 left 0 0 0 0
@@ -36490,6 +36520,7 @@ castcl L22 -> ok
 execute Q2 L22
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -37116,6 +37147,7 @@ handle_sent 7 h12
 mips::sent 7
 lease 25 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 7 1
 mips::remade 1
 remake 70
@@ -37614,6 +37646,7 @@ handle_sent 14 h12
 mips::sent 14
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 14 2
 mips::remade 2
 remake 140
@@ -39173,6 +39206,7 @@ castcl L29 -> ok
 execute Q2 L29
 lease 30 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -39198,7 +39232,7 @@ Close L33 -> ok
 castcl L33 -> ok
 execute Q2 L33
 lease 34 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 retire
@@ -39395,6 +39429,7 @@ handle_sent 11 h13
 mips::sent 11
 lease 29 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 slots_showing 11 2
 mips::remade 2
@@ -40293,6 +40328,7 @@ set_sent h13 0
 set_sent h11 0
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 mirror_now 10
 mirror_now 1
@@ -43177,6 +43213,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -43799,6 +43836,7 @@ castcl L22 -> ok
 execute Q2 L22
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -43822,7 +43860,7 @@ Close L21 -> ok
 castcl L21 -> ok
 execute Q2 L21
 lease 23 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 left 0 0 0 0
@@ -43849,7 +43887,7 @@ castcl L22 -> ok
 execute Q2 L22
 set_sent h12 1
 lease 26 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 mirror_now 0
@@ -45859,6 +45897,7 @@ execute Q2 L22
 drained h10
 lease 27 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -45885,7 +45924,8 @@ execute Q2 L21
 set_sent h13 7
 set_sent h11 7
 lease 29 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 retire
@@ -46072,6 +46112,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -47328,6 +47369,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -47542,6 +47584,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -47919,6 +47962,7 @@ castcl L20 -> ok
 execute Q2 L20
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -47948,7 +47992,7 @@ execute Q2 L20
 drained h14
 drained h11
 lease 22 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 texevents::take 1
 due 1
 mirror_now 103
@@ -48291,6 +48335,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -50413,6 +50458,7 @@ drained h10
 drained h14
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 linger 3 h10 6
 graphics_send 1 0
@@ -51829,6 +51875,7 @@ execute Q2 L20
 drained h13
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 texevents::take 0
@@ -51863,7 +51910,8 @@ set_sent h13 5
 handle_sent 3 h13
 mips::sent 3
 lease 24 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 slots_showing 3 0
 mips::remade 0
@@ -52483,6 +52531,7 @@ castcl L22 -> ok
 execute Q2 L22
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -52518,7 +52567,8 @@ execute Q2 L22
 set_sent h12 5
 set_sent h10 5
 lease 24 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 9
 mirror_now 5
@@ -52976,6 +53026,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 left 0 0 0 0
@@ -53334,6 +53385,7 @@ set_sent h10 0
 set_sent h11 0
 lease 25 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 5
 mirror_now 10
@@ -55026,6 +55078,7 @@ set_sent h12 7
 set_sent h14 7
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 mirror_now 2
@@ -55738,6 +55791,7 @@ handle_sent 5 h11
 mips::sent 5
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 slots_showing 5 2
@@ -58145,6 +58199,7 @@ execute Q2 L21
 drained h13
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 0 h12 1
@@ -59490,6 +59545,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 23 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 due 0
 lingered 1 2
@@ -59634,6 +59690,7 @@ drained h12
 drained h10
 lease 25 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 texevents::take 0
@@ -59776,6 +59833,7 @@ execute Q2 L25
 set_sent h14 6
 lease 28 closed
 Signal Q2 F8 3 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 retire
 retire
 due 0
@@ -60737,6 +60795,7 @@ castcl L27 -> ok
 execute Q2 L27
 lease 28 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -61064,6 +61123,7 @@ handle_sent 8 h12
 mips::sent 8
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 8 2
 mips::remade 2
@@ -63625,6 +63685,7 @@ execute Q2 L19
 drained h11
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 0
 due 2
@@ -64397,6 +64458,7 @@ execute Q2 L25
 set_sent h11 4
 lease 26 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 due 0
 lingered 1 0
@@ -65295,6 +65357,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 retire
@@ -65723,6 +65786,7 @@ castcl L25 -> ok
 execute Q2 L25
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -65744,7 +65808,7 @@ Close L25 -> ok
 castcl L25 -> ok
 execute Q2 L25
 lease 25 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 texevents::take 1
 graphics_send 1 0
 lease 25 back
@@ -66032,6 +66096,7 @@ handle_sent 5 h13
 mips::sent 5
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 5 2
 mips::remade 2
 remake 50
@@ -66057,7 +66122,7 @@ execute Q2 L22
 set_sent h11 7
 set_sent h10 7
 lease 23 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 due 0
@@ -66083,7 +66148,7 @@ Close L28 -> ok
 castcl L28 -> ok
 execute Q2 L28
 lease 29 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 left 0 0 0 0
@@ -67856,6 +67921,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -69497,6 +69563,7 @@ execute Q2 L31
 drained h10
 lease 32 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 4 h13 5
@@ -71624,6 +71691,7 @@ set_sent h14 4
 set_sent h13 4
 lease 22 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 mirror_now 11
 mirror_now 7
 due 1
@@ -76190,6 +76258,7 @@ handle_sent 6 h15
 mips::sent 6
 lease 22 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 slots_showing 6 0
 mips::remade 0
 slots_showing 6 0
@@ -77323,6 +77392,7 @@ execute Q2 L21
 drained h14
 lease 23 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 texevents::take 1
 linger 6 h13 2
 mirror_now 7
@@ -77352,7 +77422,7 @@ Close L18 -> ok
 castcl L18 -> ok
 execute Q2 L18
 lease 27 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 retire
@@ -77605,6 +77675,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -79411,6 +79482,7 @@ handle_sent 6 h11
 mips::sent 6
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 6 0
 mips::remade 0
 texevents::take 0
@@ -80192,6 +80264,7 @@ handle_sent 5 h14
 mips::sent 5
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 5 2
 mips::remade 2
 remake 50
@@ -80212,7 +80285,8 @@ castcl L22 -> ok
 execute Q2 L22
 set_sent h11 2
 lease 23 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 4
 due 0
@@ -80569,6 +80643,7 @@ handle_sent 5 h12
 mips::sent 5
 lease 25 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 5 2
 mips::remade 2
 remake 50
@@ -80595,7 +80670,7 @@ set_sent h15 2
 set_sent h10 2
 set_sent h12 2
 lease 27 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 retire
@@ -82657,6 +82732,7 @@ set_sent h12 5
 set_sent h10 5
 lease 32 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 due 2
@@ -83247,6 +83323,7 @@ handle_sent 2 h12
 mips::sent 2
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 2 2
 mips::remade 2
@@ -84046,6 +84123,7 @@ drained h11
 drained h12
 lease 29 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 linger 13 h10 3
 graphics_send 1 0
@@ -85064,6 +85142,7 @@ castcl L26 -> ok
 execute Q2 L26
 lease 27 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 retire
@@ -87072,6 +87151,7 @@ handle_sent 1 h11
 mips::sent 1
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 6 0
 mips::remade 0
 slots_showing 1 1
@@ -87352,6 +87432,7 @@ execute Q2 L21
 drained h11
 lease 19 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 1 h12 5
@@ -87370,7 +87451,7 @@ execute Q2 L19
 set_sent h11 5
 set_sent h13 5
 lease 21 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 due 2
 mirror_now 107
 tried 107
@@ -87397,7 +87478,7 @@ Close L21 -> ok
 castcl L21 -> ok
 execute Q2 L21
 lease 25 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 retire
@@ -87589,6 +87670,7 @@ execute Q2 L22
 set_sent h14 7
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 mirror_now 15
 mirror_now 0
@@ -87666,6 +87748,7 @@ castcl L22 -> ok
 execute Q2 L22
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -88300,6 +88383,7 @@ castcl L20 -> ok
 execute Q2 L20
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -88724,6 +88808,7 @@ drained h13
 drained h10
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 0
 due 1
 mirror_now 103
@@ -89109,6 +89194,7 @@ castcl L19 -> ok
 execute Q2 L19
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 9 h10 7
@@ -89303,6 +89389,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -90293,6 +90380,7 @@ castcl L22 -> ok
 execute Q2 L22
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -91247,6 +91335,7 @@ execute Q2 L21
 drained h13
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 14 h12 4
@@ -91294,7 +91383,8 @@ set_sent h11 4
 handle_sent 5 h11
 mips::sent 5
 lease 27 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 slots_showing 0 0
 mips::remade 0
@@ -91317,7 +91407,7 @@ castcl L26 -> ok
 execute Q2 L26
 set_sent h11 4
 lease 29 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 due 2
@@ -92708,6 +92798,7 @@ castcl L29 -> ok
 execute Q2 L29
 lease 22 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 left 0 0 0 0
@@ -93607,6 +93698,7 @@ execute Q2 L20
 set_sent h14 2
 lease 23 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 5
 mirror_now 15
@@ -94091,6 +94183,7 @@ handle_sent 4 h10
 mips::sent 4
 lease 32 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 4 1
 mips::remade 1
@@ -95058,6 +95151,7 @@ castcl L25 -> ok
 execute Q2 L25
 lease 26 closed
 Signal Q2 F8 3 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 retire
 retire
 left 0 0 0 0
@@ -95144,6 +95238,7 @@ handle_sent 2 h11
 mips::sent 2
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 2 2
 mips::remade 2
 remake 20
@@ -95164,7 +95259,7 @@ castcl L23 -> ok
 execute Q2 L23
 set_sent h11 5
 lease 24 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 due 2
 mirror_now 106
@@ -95197,7 +95292,7 @@ castcl L29 -> ok
 execute Q2 L29
 drained h14
 lease 30 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 texevents::take 1
 linger 13 h11 6
@@ -95303,6 +95398,7 @@ execute Q2 L19
 drained h13
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 texevents::take 1
 graphics_send 1 0
 lease 20 back
@@ -97221,6 +97317,7 @@ handle_sent 4 h13
 mips::sent 4
 lease 24 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 slots_showing 4 1
 mips::remade 1
 remake 40
@@ -97242,7 +97339,7 @@ castcl L25 -> ok
 execute Q2 L25
 set_sent h13 7
 lease 26 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 mirror_now 3
 due 1
@@ -99251,6 +99348,7 @@ handle_sent 8 h10
 mips::sent 8
 lease 25 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 8 2
 mips::remade 2
@@ -99270,7 +99368,8 @@ castcl L24 -> ok
 execute Q2 L24
 set_sent h12 0
 lease 26 closed
-Signal Q2 F8 2 -> err 0x8ABC00B1
+Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 12
 due 1
@@ -99771,6 +99870,7 @@ execute Q2 L22
 drained h10
 lease 27 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 texevents::take 1
@@ -101508,6 +101608,7 @@ castcl L23 -> ok
 execute Q2 L23
 lease 24 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -102045,6 +102146,7 @@ castcl L24 -> ok
 execute Q2 L24
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -102428,6 +102530,7 @@ castcl L20 -> ok
 execute Q2 L20
 lease 21 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -103033,6 +103136,7 @@ drained h11
 drained h14
 lease 26 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 texevents::take 0
 due 1
 mirror_now 112
@@ -104173,6 +104277,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 23 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 retire
@@ -104195,7 +104300,7 @@ castcl L21 -> ok
 execute Q2 L21
 drained h15
 lease 26 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 texevents::take 0
 due 0
@@ -104276,6 +104381,7 @@ execute Q2 L26
 drained h12
 lease 27 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 0 h10 1
@@ -104292,7 +104398,7 @@ execute Q2 L26
 set_sent h12 1
 set_sent h10 1
 lease 29 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 due 2
 mirror_now 112
@@ -104618,6 +104724,7 @@ handle_sent 14 h13
 mips::sent 14
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 14 2
 mips::remade 2
 remake 140
@@ -106760,6 +106867,7 @@ handle_sent 2 h12
 mips::sent 2
 lease 19 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 slots_showing 2 2
 mips::remade 2
 remake 20
@@ -107476,6 +107584,7 @@ execute Q2 L30
 drained h10
 lease 31 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 texevents::take 0
 due 1
@@ -108243,6 +108352,7 @@ castcl L21 -> ok
 execute Q2 L21
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -109487,6 +109597,7 @@ castcl L19 -> ok
 execute Q2 L19
 lease 20 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 retire
 left 0 0 0 0
@@ -110771,6 +110882,7 @@ execute Q2 L20
 set_sent h10 1
 lease 23 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 mirror_now 8
 mirror_now 3
@@ -111215,6 +111327,7 @@ execute Q2 L24
 set_sent h13 7
 lease 25 closed
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 retire
 retire
@@ -111244,7 +111357,7 @@ set_sent h13 0
 handle_sent 10 h13
 mips::sent 10
 lease 30 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 slots_showing 10 1
 mips::remade 1
 remake 100
@@ -111263,7 +111376,7 @@ execute Q2 L29
 set_sent h11 0
 set_sent h13 0
 lease 32 closed
-Signal Q2 F8 4 -> ok
+Signal Q2 F8 3 -> ok
 retire
 retire
 mirror_now 9
@@ -112471,6 +112584,7 @@ drained h15
 drained h14
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 0 h14 2
@@ -113583,6 +113697,7 @@ handle_sent 2 h14
 mips::sent 2
 lease 22 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 slots_showing 2 2
 mips::remade 2
@@ -113608,7 +113723,7 @@ castcl L23 -> ok
 execute Q2 L23
 set_sent h12 1
 lease 23 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 mirror_now 14
 due 0
@@ -113632,7 +113747,7 @@ Close L21 -> ok
 castcl L21 -> ok
 execute Q2 L21
 lease 26 closed
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 retire
 retire
@@ -113915,6 +114030,7 @@ drained h11
 drained h14
 lease 25 closed
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 texevents::take 1
 linger 2 h14 2
@@ -113934,7 +114050,7 @@ castcl L27 -> ok
 execute Q2 L27
 set_sent h11 2
 lease 28 closed
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 retire
 retire
 retire

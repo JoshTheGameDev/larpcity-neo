@@ -173,6 +173,8 @@ inline void sent(std::span<const CopyUp>) noexcept {}
 namespace detail {
 // Back to the state before `open` (tests and refdiff; the once-per-process lines stay said).
 void reset_for_tests();
+// The upload bytes reserved (waiting for a submission or still being made), as the soft limit sees them.
+[[nodiscard]] u64 reserved_for_tests();
 // `n` units from the first free run that has them; units given back, joined with their neighbours.
 [[nodiscard]] std::optional<u32> take_units(std::map<u32, u32>& free, u32 n);
 void give(std::map<u32, u32>& free, u32 first, u32 n);

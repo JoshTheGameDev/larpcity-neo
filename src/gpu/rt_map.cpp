@@ -126,7 +126,9 @@ std::optional<Structure> gone(Map& m, u64 at) {
   return old;
 }
 
-LiveParts live_parts(const std::vector<LiveItem>& items, usize count) {
+namespace {
+template <class Items, class Project>
+LiveParts collect_parts(const Items& items, usize count, Project project) {
   LiveParts p;
   p.table.reserve(count * 2);
   p.offsets.reserve(count);
@@ -134,7 +136,8 @@ LiveParts live_parts(const std::vector<LiveItem>& items, usize count) {
   p.leases.reserve(count);
   p.spans.reserve(count);
   p.ranges.reserve(count);
-  for (const LiveItem& i : items) {
+  for (const auto& entry : items) {
+    const LiveItem& i = project(entry);
     if (i.top) continue;
     p.table.push_back(i.address);
     p.table.push_back(i.gpu);
@@ -145,6 +148,11 @@ LiveParts live_parts(const std::vector<LiveItem>& items, usize count) {
     if (i.range != nullptr) p.ranges.push_back(*i.range);
   }
   return p;
+}
+}  // namespace
+
+LiveParts live_parts(const std::vector<LiveItem>& items, usize count) {
+  return collect_parts(items, count, [](const LiveItem& i) -> const LiveItem& { return i; });
 }
 
 std::atomic<u64>& tables() noexcept {
@@ -166,18 +174,16 @@ std::shared_ptr<Live> live() {
     const std::optional<Map>& m = map_now();
     at = bottoms().load(std::memory_order_relaxed);
     if (g_live && g_live->first == at) return g_live->second;
-    usize count = 0;
-    std::vector<LiveItem> items;
+    // Use the map size as an upper bound. Project one entry at a time under the read lock so the
+    // snapshot owns its references without a counting pass or an intermediate array of borrowed pointers.
     if (m) {
-      count = static_cast<usize>(std::count_if(m->begin(), m->end(), [](const auto& e) { return !e.second.top; }));
-      items.reserve(m->size());
-      for (const auto& [address, s] : *m) {
-        items.push_back(LiveItem{s.top, address, s.gpu, s.range ? static_cast<u32>(s.range->at()) : kNone, &s.resource,
-                                 s.lease ? &s.lease : nullptr, s.span ? &s.span : nullptr,
-                                 s.range ? &s.range : nullptr});
-      }
+      p = collect_parts(*m, m->size(), [](const auto& entry) {
+        const auto& [address, s] = entry;
+        if (s.top) return LiveItem{true};
+        return LiveItem{false, address, s.gpu, s.range ? static_cast<u32>(s.range->at()) : kNone, &s.resource,
+                        s.lease ? &s.lease : nullptr, s.span ? &s.span : nullptr, s.range ? &s.range : nullptr};
+      });
     }
-    p = live_parts(items, count);
   }
   // (in the order of the title addresses: the map's)
   std::ranges::sort(p.buffers, {}, [](const HostRef& r) { return reinterpret_cast<usize>(r.get()); });

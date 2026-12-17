@@ -2,11 +2,13 @@
 // memory, and the calls table put back. Copies and landings are refdiffed (gpu-copyback-readbacks).
 #include "larp/gpu/copyback.h"
 
+#include <algorithm>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/shadow_copy.h"
 
 using namespace larp;
 namespace rbs = larp::gpu::copyback::readbacks;
@@ -16,6 +18,8 @@ namespace rbs = larp::gpu::copyback::readbacks;
 namespace {
 u8 g_byte = 7;
 bool g_written = false;
+std::vector<std::shared_ptr<rbs::Readback>> g_many_readbacks;
+std::vector<std::shared_ptr<gpu::shadow::Shadow>> g_many_shadows;
 }  // namespace
 
 TEST(gpu_copyback_readbacks_writes_join) {
@@ -30,6 +34,60 @@ TEST(gpu_copyback_readbacks_writes_join) {
   CK(w.ranges == std::vector<std::pair<usize, usize>>{{0, 40}});
   w.insert(50, 50);
   CK(w.ranges == std::vector<std::pair<usize, usize>>{{0, 40}, {50, 50}});
+}
+
+TEST(gpu_copyback_readbacks_many_objects_keep_order_and_ranges) {
+  constexpr usize kObjects = 512;
+  const rbs::ReadbacksCalls saved = rbs::readbacks_calls();
+  rbs::ReadbacksCalls c;
+  c.read_title = [](usize, std::span<u8> into) {
+    std::fill(into.begin(), into.end(), u8{0});
+    return true;
+  };
+  c.debug = [](std::string_view) {};
+  c.warn = [](std::string_view) {};
+  c.finished = [] { return u64{0}; };
+  c.read_back_buffer = [](u64) { return reinterpret_cast<ID3D12Resource*>(uptr{1}); };
+  c.name = [](ID3D12Resource*, std::string_view) {};
+  c.add_ref = [](ID3D12Resource*) {};
+  c.release = [](ID3D12Resource*) {};
+  c.readback_writes = [](const larp::gpu::list::HostList* list) {
+    const usize i = reinterpret_cast<uptr>(list) - 1;
+    rbs::Writes writes;
+    writes.shadow = g_many_shadows.at(i);
+    const usize start = g_many_readbacks.at(i)->start;
+    writes.ranges.emplace_back(start, start + 4);
+    return std::vector<rbs::Writes>{std::move(writes)};
+  };
+  rbs::set_readbacks_calls(c);
+  rbs::detail::reset_readbacks();
+  g_many_readbacks.clear();
+  g_many_shadows.clear();
+  std::vector<const larp::gpu::list::HostList*> runs;
+  runs.reserve(kObjects);
+  constexpr usize kStart = 0x100000;
+  for (usize i = 0; i < kObjects; ++i) {
+    const usize start = kStart + i * 16;
+    rbs::created(start, 8, false);
+    g_many_readbacks.push_back(rbs::at(start));
+    auto shadow = std::make_shared<gpu::shadow::Shadow>();
+    shadow->readback_object = g_many_readbacks.back();
+    g_many_shadows.push_back(std::move(shadow));
+    runs.push_back(reinterpret_cast<const larp::gpu::list::HostList*>(i + 1));
+  }
+
+  std::vector<rbs::Copy> copies = rbs::copies(runs, 1);
+  REQUIRE(copies.size() == kObjects);
+  for (usize i = 0; i < kObjects; ++i) {
+    CHECK(copies[i].rb == g_many_readbacks[i]);
+    CHECK(copies[i].bytes() == 4);
+    CK(copies[i].ranges == std::vector<std::pair<usize, usize>>{{0, 4}});
+  }
+  copies.clear();
+  rbs::detail::reset_readbacks();
+  g_many_shadows.clear();
+  g_many_readbacks.clear();
+  rbs::set_readbacks_calls(saved);
 }
 
 TEST(gpu_copyback_readbacks_objects_and_close) {

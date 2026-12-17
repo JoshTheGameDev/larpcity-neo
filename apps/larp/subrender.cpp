@@ -52,6 +52,7 @@
 #include <expected>
 #include <format>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <span>
@@ -253,21 +254,51 @@ using Fn4 = u64 (*)(uptr, uptr, uptr, uptr);
 // The pointers a texture's state record would hold for the queue slots
 // behind the build's five (two for each: `first_use_rec`, `worker_xrec`), by
 // the record's address. A record's cells are never taken away: the title
-// clears a record it allocates, and so are they then.
+// clears a record it allocates, and so are they then. So a thread may keep
+// the cells it looked up (`track_cells`): they stay right.
 using Cells = std::array<std::atomic<u64>, 6>;
-std::shared_mutex g_track_mu;
-std::unordered_map<uptr, Cells*>& track_map() {
-  static auto* const map = new std::unordered_map<uptr, Cells*>();
-  return *map;
+struct alignas(64) TrackShard {
+  std::shared_mutex mu;
+  std::unordered_map<uptr, Cells*> map;
+};
+TrackShard& track_shard(uptr entry) {
+  static auto* const shards = new std::array<TrackShard, detail::kShards>();
+  return (*shards)[detail::spread(entry) & (detail::kShards - 1)];
+}
+
+// Record `entry`'s cells from its part of the map, made at the first look.
+Cells* track_cells_shared(uptr entry) {
+  TrackShard& s = track_shard(entry);
+  {
+    std::shared_lock lock(s.mu);
+    if (const auto it = s.map.find(entry); it != s.map.end()) return it->second;
+  }
+  std::unique_lock lock(s.mu);
+  Cells*& cells = s.map[entry];
+  if (!cells) cells = new Cells{};
+  return cells;
+}
+
+// The records this thread looked up, a slot for each spread of the address.
+struct TrackSlot {
+  uptr entry;
+  Cells* cells;
+};
+thread_local std::unique_ptr<TrackSlot[]> t_track;
+
+Cells* track_cells(uptr entry) {
+  if (!t_track) t_track = std::make_unique<TrackSlot[]>(detail::kTrackSlots);
+  TrackSlot& slot = t_track[detail::spread(entry) & (detail::kTrackSlots - 1)];
+  if (slot.entry == entry && slot.cells != nullptr) return slot.cells;
+  Cells* const cells = track_cells_shared(entry);
+  slot = {entry, cells};
+  return cells;
 }
 
 // After the title cleared a record it just allocated (`entry`).
 void track_made(uptr entry, uptr) {
   LARP_FIRST_CALL("track_made");
-  std::shared_lock lock(g_track_mu);
-  const auto& map = track_map();
-  if (const auto it = map.find(entry); it != map.end())
-    for (std::atomic<u64>& cell : *it->second) cell.store(0, std::memory_order_relaxed);
+  detail::track_cleared(entry);
 }
 
 // A view as the title keeps it: the texture at +8, the range of its last
@@ -277,11 +308,44 @@ struct alignas(16) View {
 };
 
 // An added thread's views of the shadow maps' depth targets, by the row, the
-// thread and the target.
-std::shared_mutex g_shadow_mu;
-std::map<std::tuple<uptr, uptr, uptr>, uptr>& shadow_views() {
-  static auto* const map = new std::map<std::tuple<uptr, uptr, uptr>, uptr>();
-  return *map;
+// thread and the target. A view is never taken away, so a thread may keep
+// the ones it looked up (`shadow_view_of`).
+using ShadowKey = std::tuple<uptr, uptr, uptr>;
+struct alignas(64) ShadowShard {
+  std::shared_mutex mu;
+  std::map<ShadowKey, uptr> map;
+};
+
+// The view for `key` from its part of the map, made at the first look.
+uptr shadow_view_shared(const ShadowKey& key, usize spread) {
+  static auto* const shards = new std::array<ShadowShard, detail::kShards>();
+  ShadowShard& s = (*shards)[spread & (detail::kShards - 1)];
+  {
+    std::shared_lock lock(s.mu);
+    if (const auto it = s.map.find(key); it != s.map.end()) return it->second;
+  }
+  std::unique_lock lock(s.mu);
+  uptr& view = s.map[key];
+  if (view == 0) view = reinterpret_cast<uptr>(new View{});
+  return view;
+}
+
+// The views this thread looked up, a slot for each spread of the key.
+struct ShadowSlot {
+  ShadowKey key;
+  uptr view;
+};
+thread_local std::unique_ptr<ShadowSlot[]> t_shadow;
+
+uptr shadow_view_of(uptr row, uptr thread, uptr index) {
+  if (!t_shadow) t_shadow = std::make_unique<ShadowSlot[]>(detail::kShadowSlots);
+  const ShadowKey key{row, thread, index};
+  const usize spread = detail::spread_shadow(row, thread, index);
+  ShadowSlot& slot = t_shadow[spread & (detail::kShadowSlots - 1)];
+  if (slot.key == key && slot.view != 0) return slot.view;
+  const uptr view = shadow_view_shared(key, spread);
+  slot = {key, view};
+  return view;
 }
 
 // `frame_run_render_phases` as it was.
@@ -612,6 +676,13 @@ std::expected<usize, std::string> place(const Subrender& s, uptr base, u32 tls_i
 
 }  // namespace
 
+void detail::track_cleared(uptr entry) {
+  TrackShard& s = track_shard(entry);
+  std::shared_lock lock(s.mu);
+  if (const auto it = s.map.find(entry); it != s.map.end())
+    for (std::atomic<u64>& cell : *it->second) cell.store(0, std::memory_order_relaxed);
+}
+
 void recording_threads(std::string_view blake3_hex, uptr base) {
   const game::hooks::Hooks* const hooks = game::hooks::hooks(blake3_hex);
   const Subrender* const s = hooks ? hooks->subrender : nullptr;
@@ -692,15 +763,7 @@ void recording_threads(std::string_view blake3_hex, uptr base) {
 std::atomic<larp::u64>* larp_subrender_track_cell_c(larp::uptr entry, larp::uptr slot, larp::uptr kind) {
   using namespace larp::app::subrender;
   const larp::usize at = std::min<larp::usize>((slot - detail::kBuilt) * 2 + kind, 5);
-  {
-    std::shared_lock lock(g_track_mu);
-    const auto& map = track_map();
-    if (const auto it = map.find(entry); it != map.end()) return &(*it->second)[at];
-  }
-  std::unique_lock lock(g_track_mu);
-  Cells*& cells = track_map()[entry];
-  if (!cells) cells = new Cells{};
-  return &(*cells)[at];
+  return &(*track_cells(entry))[at];
 }
 
 // The view of target `index` of the row at `row` for the thread whose index
@@ -712,19 +775,7 @@ std::atomic<larp::u64>* larp_subrender_track_cell_c(larp::uptr entry, larp::uptr
 larp::uptr larp_subrender_shadow_view_c(larp::uptr row, larp::uptr scaled, larp::uptr index) {
   using namespace larp::app::subrender;
   using larp::uptr;
-  const std::tuple<uptr, uptr, uptr> key{row, scaled >> 4, index};
-  uptr view = 0;
-  {
-    std::shared_lock lock(g_shadow_mu);
-    const auto& map = shadow_views();
-    if (const auto it = map.find(key); it != map.end()) view = it->second;
-  }
-  if (view == 0) {
-    std::unique_lock lock(g_shadow_mu);
-    uptr& slot = shadow_views()[key];
-    if (slot == 0) slot = reinterpret_cast<uptr>(new View{});
-    view = slot;
-  }
+  const uptr view = shadow_view_of(row, scaled >> 4, index);
   const uptr first = *reinterpret_cast<const uptr*>(*reinterpret_cast<const uptr*>(row) + index * 8);
   std::memcpy(reinterpret_cast<void*>(view), reinterpret_cast<const void*>(first), 32);
   return view;

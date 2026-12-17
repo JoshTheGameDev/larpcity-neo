@@ -1,0 +1,5 @@
+; The winmm.dll functions larp.exe imports (apps/larp, mods.cpp's proxy loads beside it).
+LIBRARY winmm.dll
+EXPORTS
+  timeBeginPeriod
+  timeEndPeriod

@@ -44,7 +44,6 @@ Mix g_mix;
 std::string g_said;
 u32 g_ids = 0;
 std::pair<u64, u64> g_sub{0, 0};
-std::vector<u8> g_buf;
 
 constexpr u64 kBase = 0x40'0000'0000ull;
 constexpr usize kArena = 0x10'0000'0000ull;
@@ -116,7 +115,14 @@ std::optional<std::pair<HostRef, u8*>> upload_buffer(u64 size) {
   }
   const u32 id = next_id();
   say("=R{}", id);
-  return std::pair{ref(id), g_buf.data()};
+  // A failed title read clears the full destination. Keep a writable mapping
+  // of the requested size alive for as long as its fake resource is held.
+  struct Upload {
+    u32 id;
+    std::unique_ptr<u8[]> bytes;
+  };
+  auto upload = std::make_shared<Upload>(id, std::make_unique_for_overwrite<u8[]>(size));
+  return std::pair{HostRef(upload, &upload->id), upload->bytes.get()};
 }
 void name(const HostRef& resource, const std::string& text) { say(" nm{}[{}]", id_of(resource), text); }
 ShadowRef make_shadow(const HostRef& resource, u64 start, u64 size) {
@@ -324,7 +330,6 @@ int gpu_pieces_run(int argc, char** argv) {
   if (argc < 2 || std::string(argv[1]) != "gpu-pieces") return -1;
   const u64 n = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 30000;
   g_mix = Mix{0x9e1c'5a77};
-  g_buf.assign(usize{1} << 20, 0);
   PiecesCalls c;
   c.submissions = sub;
   c.host_present = host_present;

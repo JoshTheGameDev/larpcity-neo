@@ -180,20 +180,26 @@ class Taken {
   bool made = false;
 
   // The slot's index in the shader-visible view heap, which a list names.
-  [[nodiscard]] u32 index() const noexcept;
-  [[nodiscard]] const View& view() const noexcept;
+  [[nodiscard]] u32 index() const noexcept { return index_; }
+  [[nodiscard]] const View& view() const noexcept { return *view_; }
   // Its resolved copy, if it has one.
   [[nodiscard]] std::optional<Answer> answer() const noexcept;
   // Of a texture view, what a use of it finds it to be, if its making kept
   // that (null: not).
   [[nodiscard]] const host::TextureUse* texture() const noexcept;
 
-  Taken(const KeptView* kept, Found f, bool m) noexcept : found(f), made(m), kept_(kept) {}
-  Taken(const Framed* framed, Found f, bool m) noexcept : found(f), made(m), framed_(framed) {}
+  [[nodiscard]] static Taken from(const KeptView* kept, Found f, bool m) noexcept;
+  [[nodiscard]] static Taken from(const Framed* framed, Found f, bool m) noexcept;
 
  private:
-  const KeptView* kept_ = nullptr;
-  const Framed* framed_ = nullptr;
+  Taken() = default;
+  [[nodiscard]] const KeptView* kept() const noexcept;
+  [[nodiscard]] const Framed* framed() const noexcept;
+  // 24 bytes, as with two owner pointers: the index fills the padding after `found` and `made`, the owner is one
+  // pointer (its low bit set for a Framed), and the view is read through its own pointer.
+  u32 index_ = 0;
+  uptr owner_ = 0;
+  const View* view_ = nullptr;
 };
 
 // What a record's entry of a table's list is.

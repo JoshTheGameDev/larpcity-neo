@@ -9,6 +9,7 @@
 
 #include "larp/core/hash.h"
 #include "larp/core/log.h"
+#include "larp/core/prof.h"
 #include "larp/gpu/frame.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/pipeline_parts.h"
@@ -77,23 +78,41 @@ bool of_builder(std::span<const std::shared_ptr<Shader>> shaders) {
   return programs && std::ranges::any_of(*programs, shader::spill::is_spilled);
 }
 
+struct SkipHashes {
+  std::vector<std::string> hashes;
+};
 struct Skips {
   std::mutex mu;
-  std::optional<std::vector<std::string>> hashes;
+  // The published list: immutable once stored, replaced under `mu`, and kept
+  // so a reader that loaded it before the swap can finish.
+  std::atomic<const SkipHashes*> hashes{nullptr};
+  std::vector<std::unique_ptr<SkipHashes>> kept;
 };
 Skips& skips() {
   static Skips& s = *new Skips;
   return s;
 }
 
+// The published skip list, reading the environment once on first use.
+const SkipHashes& skip_hashes() {
+  Skips& s = skips();
+  if (const SkipHashes* const list = s.hashes.load(std::memory_order_acquire)) return *list;
+  std::lock_guard lock(s.mu);
+  if (const SkipHashes* const list = s.hashes.load(std::memory_order_relaxed)) return *list;
+  auto list = std::make_unique<SkipHashes>();
+  list->hashes = detail::parse_skip_hashes(detail::env("LARP_SKIP_PIPELINES").value_or(std::string()));
+  const SkipHashes* const published = list.get();
+  s.kept.push_back(std::move(list));
+  s.hashes.store(published, std::memory_order_release);
+  return *published;
+}
+
 // The hash of the first of `shaders` that is skipped, if any.
 std::optional<std::string> skipped_shader(std::span<const std::shared_ptr<Shader>> shaders) {
-  Skips& s = skips();
-  std::lock_guard lock(s.mu);
-  if (!s.hashes) s.hashes = detail::parse_skip_hashes(detail::env("LARP_SKIP_PIPELINES").value_or(std::string()));
-  if (s.hashes->empty()) return std::nullopt;
+  const SkipHashes& list = skip_hashes();
+  if (list.hashes.empty()) return std::nullopt;
   for (const auto& shader : shaders)
-    if (std::ranges::find(*s.hashes, shader->hash) != s.hashes->end()) return shader->hash;
+    if (std::ranges::find(list.hashes, shader->hash) != list.hashes.end()) return shader->hash;
   return std::nullopt;
 }
 
@@ -294,11 +313,13 @@ void bound(This self) {
 }
 
 const HostPipeline* host_pipeline(This self) {
+  LARP_ZONE("pipeline lookup");
   if (self == nullptr) return nullptr;
   return make::ready(pipeline_of(self).host);
 }
 
 const HostPipeline* quad_pipeline(This self) {
+  LARP_ZONE("quad pipeline lookup");
   if (self == nullptr) return nullptr;
   auto& p = const_cast<Pipeline&>(pipeline_of(self));
   return make::ready(p.quad.get_or_init([&] { return make::shared(make::Pending::quad_of(p.host)); }));
@@ -450,9 +471,15 @@ std::vector<std::string> parse_skip_hashes(std::string_view value) {
 
 void set_skip_hashes(std::vector<std::string> hashes) {
   Skips& s = skips();
+  auto list = std::make_unique<SkipHashes>();
+  list->hashes = std::move(hashes);
+  const SkipHashes* const published = list.get();
   std::lock_guard lock(s.mu);
-  s.hashes = std::move(hashes);
+  s.kept.push_back(std::move(list));
+  s.hashes.store(published, std::memory_order_release);
 }
+
+std::unique_lock<std::mutex> lock_skip_hashes_for_tests() { return std::unique_lock<std::mutex>(skips().mu); }
 
 u64 alive() noexcept { return g_alive.load(std::memory_order_relaxed); }
 

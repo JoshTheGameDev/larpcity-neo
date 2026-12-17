@@ -413,6 +413,9 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
       if (ID3D12CommandList* sync = k.sync_list(host, number)) {
         syncs.emplace_back(sync);
         lists.push_back(sync);
+      } else {
+        k.fail("a repeated list's required sync could not be recorded");
+        return std::nullopt;
       }
     }
     if (ID3D12CommandList* prelude = k.prelude(list, noted)) lists.push_back(prelude);

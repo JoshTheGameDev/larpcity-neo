@@ -13,6 +13,13 @@ x86/x86-64 disassembler, vendored unchanged. MIT. Full texts: `third_party/zydis
     Copyright (c) 2018-2024 Florian Bernd   (Zycore)
     Copyright (c) 2018-2024 Joel Höner      (Zycore)
 
+### Tracy (`third_party/tracy`, optional `LARP_TRACY` client)
+
+Profiling client, version 0.11.1, vendored without its GUI. BSD-3-Clause. Full
+text: `third_party/tracy/LICENSE`.
+
+    Copyright (c) 2017-2024, Bartosz Taudul <wolf@nereid.pl>
+
 ### Mesa: GFX10 opcode names (`src/shader/gfx10_opcodes.inc`, `tools/gfx10-opcodes.py`)
 
 The opcode name tables are generated from Mesa's `src/amd/compiler/aco_opcodes.py` (tag `mesa-22.3.0`). MIT. The notice is kept at the top of `src/shader/gfx10_opcodes.inc`:

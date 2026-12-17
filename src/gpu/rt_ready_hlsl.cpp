@@ -55,7 +55,8 @@ static constexpr char kDecodeText[] =
     "}\n";
 const std::string_view kDecode(kDecodeText, sizeof(kDecodeText) - 1);
 
-// rt.rs's POSITIONS (694 bytes).
+// rt.rs's POSITIONS (970 bytes), with upstream larp #2004's sanitize: NaN, +/-Inf or |coord| > 1e10 becomes a
+// quiet NaN so DXR treats the triangle as inactive.
 static constexpr char kPositionsText[] =
     "\n"
     "cbuffer C : register(b0) { uint vertices; uint stride; uint bias; uint unused; };\n"
@@ -72,7 +73,13 @@ static constexpr char kPositionsText[] =
     "    float3 q = float3(float(d.x >> 8), float(((d.y & 0xFFFFu) << 8) | (d.x & 0xFFu)), float(d.y >> 16));\n"
     "    float3 p = q * scale + offset;\n"
     "    float3 o = head.w == 0u ? p.zyx : (head.w == 1u ? p.yzx : p);\n"
-    "    outb.Store3(12u * v, asuint(o));\n"
+    "    uint3 u = asuint(o);\n"
+    "    uint3 m = u & 0x7FFFFFFFu;\n"
+    "    // Map NaN, +/-Inf, or |coord| > 1e10 (0x501502F9) to quiet NaN (DXR inactive triangle).\n"
+    "    if (m.x > 0x501502F9u || m.y > 0x501502F9u || m.z > 0x501502F9u) {\n"
+    "        u = uint3(0x7FC00000u, 0x7FC00000u, 0x7FC00000u);\n"
+    "    }\n"
+    "    outb.Store3(12u * v, u);\n"
     "}\n";
 const std::string_view kPositions(kPositionsText, sizeof(kPositionsText) - 1);
 

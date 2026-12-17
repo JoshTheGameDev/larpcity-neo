@@ -241,11 +241,17 @@ std::expected<Validator, std::string> Validator::load(std::optional<std::wstring
   const HMODULE module = LoadLibraryW(name.c_str());
   if (module == nullptr) return std::unexpected("cannot load " + utf8_lossy(name));
   const FARPROC proc = GetProcAddress(module, "DxcCreateInstance");
-  if (proc == nullptr) return std::unexpected(std::string("dxil.dll lacks DxcCreateInstance"));
+  if (proc == nullptr) {
+    FreeLibrary(module);
+    return std::unexpected(std::string("dxil.dll lacks DxcCreateInstance"));
+  }
   const auto create = reinterpret_cast<CreateInstance>(proc);
   void* object = nullptr;
   const Hresult hr = create(&kClsidDxcValidator, &kIidIDxcValidator, &object);
-  if (hr < 0 || object == nullptr) return std::unexpected(hex_message("DxcCreateInstance(validator) failed: ", hr, ""));
+  if (hr < 0 || object == nullptr) {
+    FreeLibrary(module);
+    return std::unexpected(hex_message("DxcCreateInstance(validator) failed: ", hr, ""));
+  }
   return Validator(object);
 }
 

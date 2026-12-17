@@ -4,6 +4,7 @@
 // stand-in resource. The Rust has no tests here. Every test puts back what it changed.
 #include "larp/core/hash.h"
 #include "larp/gpu/copyback.h"
+#include "larp/gpu/aggregate_return.h"
 #include "larp/gpu/host_list.h"
 #include "larp/gpu/object.h"
 
@@ -59,7 +60,8 @@ class Fake final : public ID3D12Resource {
   }
   HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void**) override { return E_NOTIMPL; }
   void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
-  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override {
+  LARP_AGGREGATE_FORWARD(D3D12_RESOURCE_DESC)
+  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() LARP_AGGREGATE_OVERRIDE {
     D3D12_RESOURCE_DESC d{};
     d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     d.Width = 4;
@@ -92,12 +94,22 @@ std::shared_ptr<rs::HostTexture> texture(std::optional<u32> rest, std::array<u32
 
 std::vector<std::string> g_said;
 bool g_reuse = false;
+bool g_barrier_on_stack = false;
+
+bool stack_address(const void* p) {
+  ULONG_PTR low = 0, high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  const auto at = reinterpret_cast<ULONG_PTR>(p);
+  return at >= low && at < high;
+}
 
 void stand_ins() {
   g_said.clear();
+  g_barrier_on_stack = false;
   ho::HostListCalls c;
   c.resource_barrier = [](ID3D12GraphicsCommandList*, std::span<const ho::Transition> barriers) {
     for (const ho::Transition& t : barriers) g_said.push_back(std::format("barrier {:#x}->{:#x}", t.before, t.after));
+    g_barrier_on_stack = !barriers.empty() && stack_address(barriers.data());
   };
   c.opt_list_reuse = [] { return g_reuse; };
   c.deferred_wrote = [](const ls::HostList&, usize resource, const std::shared_ptr<rs::HostTexture>&) {
@@ -291,6 +303,32 @@ TEST(gpu_host_list_own_moved_and_back) {
   list.own_back();  // nothing out of rest: not even looked at
   CK(g_said.empty());
   g_reuse = false;
+  put_back();
+}
+
+TEST(gpu_host_list_own_back_barriers_use_stack_for_small_batches) {
+  stand_ins();
+  ls::HostList list;
+  const auto own = texture(0x80u);
+  (void)list.uses(reinterpret_cast<gpu::object::This>(usize{1}), own, 0x8);
+  g_said.clear();
+  list.own_back();
+  CK(g_barrier_on_stack);
+  CK((g_said == std::vector<std::string>{"barrier 0x8->0x80"}));
+
+  // Beyond the stack capacity the batch falls back to the heap and keeps every transition.
+  for (u32 i = 0; i < 9; ++i) {
+    const auto t = texture(0x80u);
+    (void)list.uses(reinterpret_cast<gpu::object::This>(usize{1}), t, 0x8);
+  }
+  g_said.clear();
+  list.own_back();
+  CK(!g_barrier_on_stack);
+  u32 barriers = 0;
+  for (const std::string& said : g_said) {
+    if (said == "barrier 0x8->0x80") ++barriers;
+  }
+  CK(barriers == 9);
   put_back();
 }
 

@@ -8,6 +8,7 @@
 
 #include <chrono>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_memory.h"
 
 #include "larp/gpu/host.h"
@@ -42,10 +43,12 @@ RelayBackCalls real_relay_back_calls() noexcept {
                               [&] { return static_cast<ID3D12CommandQueue*>(queue)->Signal(fence, value); }, checked);
   };
   r.set_event_on_completion = [](ID3D12Fence* fence, u64 value, void* event) {
+    LARP_ZONE("fence arm event");
     return checked(fence->SetEventOnCompletion(value, static_cast<HANDLE>(event)));
   };
   r.wait_card = &wait_card;
   r.wait_readback = [](ID3D12Fence* fence, u64 value, void* event, u32 timeout_ms) -> std::expected<void, WinError> {
+    LARP_ZONE("readback fence wait");
     // A previous timed-out wait may have left the event signalled. The caller
     // has verified that previous copy's fence before reusing the event.
     const HANDLE handle = static_cast<HANDLE>(event);

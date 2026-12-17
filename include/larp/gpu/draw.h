@@ -481,10 +481,25 @@ void reuse_built_vec(std::vector<T>& v) {
 
 // The view table a root parameter has, as the title last bound it there.
 struct SlotTable {
+  // One Built list per transient table layout recently filled at this root slot. The active
+  // one is `built`; the others stay here so a fill that alternates layouts can still carry
+  // its list forward (up to kLayoutCache other layouts; the oldest is recycled).
+  static constexpr usize kLayoutCache = 16;
+  struct CachedLayout {
+    u64 layout = 0;
+    std::unique_ptr<Built> built;
+  };
   u64 table = 0;
   Described described;
   std::unique_ptr<Built> built = std::make_unique<Built>();
+  std::array<CachedLayout, kLayoutCache> layout_cache{};
+  usize layout_cache_next = 0;
+  // The transient layout `built` belongs to (0: none yet).
+  u64 active_layout = 0;
   void forget();
+  // Empties the active and cached lists, keeping their room (tables_done).
+  void reset_built();
+  [[nodiscard]] std::unique_ptr<Built> take_layout(u64 layout) noexcept;
 };
 
 // What an entry's word in a list is (at kOwnShift).
@@ -840,6 +855,9 @@ struct Scratch {
   std::vector<u32> words;
   std::vector<Placed> starts;
   std::vector<u32> selected;
+  // Per-table descriptor classifications and the twin kinds in table_lists.
+  std::vector<std::pair<u32, ViewKind>> viewed;
+  std::vector<std::optional<ViewKind>> kinds;
   void clear();
 };
 
@@ -900,6 +918,9 @@ template <class F>
 // Brings a root shader resource view at `address` in `copy` up to date for
 // a draw (`size` from the engine's setter: that many bytes, exactly).
 void refresh_root_srv(const HostList* list, const ShadowRef& copy, u64 address, u64 size, u64 len);
+// Binds host address `gpu` as the root CBV at `param`, or with none the
+// buffer of zeros. False if there is nothing to bind.
+bool root_cbv_at(Sent& sent, const HostList* list, std::optional<u64> gpu, u32 param, bool compute);
 // Binds host address `gpu` as the root SRV at `param`, or with none the
 // buffer of zeros. False if there is nothing to bind.
 bool root_srv_at(Sent& sent, const HostList* list, std::optional<u64> gpu, u32 param, bool compute);

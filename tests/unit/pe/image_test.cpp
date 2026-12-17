@@ -127,6 +127,7 @@ std::vector<u8> pe_with_tls_callback(u64 first_callback_va) {
   put<u32>(d, kSectionHeader + 12, 0x1000);  // VirtualAddress
   put<u32>(d, kSectionHeader + 16, 0x200);   // SizeOfRawData
   put<u32>(d, kSectionHeader + 20, 0x200);   // PointerToRawData
+  put<u32>(d, kSectionHeader + 36, 0x6000'0020);  // code, execute, read
   put<u64>(d, 0x200 + 24, kImageBase + 0x1100);  // AddressOfCallbacks: file offset 0x300
   put<u64>(d, 0x300, first_callback_va);
   return d;
@@ -140,9 +141,62 @@ TEST(pe_tls_callback_rva_outside_image_is_rejected) {
   CHECK(r.error().code == Errc::Malformed);
 }
 
+TEST(pe_entry_rva_outside_image_is_rejected) {
+  Arena a;
+  // A nonzero entry RVA at or past SizeOfImage.
+  auto d = pe_with_tls_callback(0);
+  put<u32>(d, kOptionalHeader + 16, 0x2000);
+  auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+
+  d = pe_with_tls_callback(0);
+  put<u32>(d, kOptionalHeader + 16, 0xF000'0000);
+  r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+
+  // Zero still means no entry point.
+  d = pe_with_tls_callback(0);
+  put<u32>(d, kOptionalHeader + 16, 0);
+  r = pe::ImageInfo::parse(d, a);
+  REQUIRE(r.has_value());
+  CHECK(r->entry_rva == 0);
+}
+
+TEST(pe_entry_rva_must_be_in_an_executable_section) {
+  Arena a;
+  // Inside the image, but the entry's section is not executable.
+  auto d = pe_with_tls_callback(0);
+  put<u32>(d, kSectionHeader + 36, 0xC000'0040);  // data, read, write
+  auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+
+  // Inside the image, but in the headers rather than a section.
+  d = pe_with_tls_callback(0);
+  put<u32>(d, kOptionalHeader + 16, 0x100);
+  r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+}
+
 TEST(pe_tls_callback_rva_inside_image_parses) {
   Arena a;
   const auto d = pe_with_tls_callback(kImageBase + 0x1200);
+  const auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(r.has_value());
+  REQUIRE(r->tls.has_value());
+  REQUIRE(r->tls->callback_vas.size() == 1);
+  CHECK(r->tls->callback_vas[0] == kImageBase + 0x1200);
+}
+
+// Upstream #5386: a section whose VirtualSize is 0 is mapped over its
+// SizeOfRawData, so a TLS directory in one is found.
+TEST(pe_tls_in_a_section_with_virtual_size_zero_parses) {
+  Arena a;
+  auto d = pe_with_tls_callback(kImageBase + 0x1200);
+  put<u32>(d, kSectionHeader + 8, 0);  // VirtualSize
   const auto r = pe::ImageInfo::parse(d, a);
   REQUIRE(r.has_value());
   REQUIRE(r->tls.has_value());
@@ -176,4 +230,75 @@ TEST(pe_section_extent_past_image_is_rejected) {
   r = pe::ImageInfo::parse(d, a);
   REQUIRE(!r.has_value());
   CHECK(r.error().code == Errc::Malformed);
+}
+
+// larp-pe image.rs tests (upstream #5173): an export address at or past
+// SizeOfImage is rejected. One named export `f` whose address table slot is
+// `target_rva`; the export directory (RVA 0x1000, file 0x200) also holds the
+// name and ordinal tables, and SizeOfImage is 0x2000.
+namespace {
+std::vector<u8> pe_with_export(u32 target_rva) {
+  std::vector<u8> d(0x400, 0);
+  d[0] = 'M';
+  d[1] = 'Z';
+  put<u32>(d, 0x3C, 0x80);
+  std::memcpy(d.data() + 0x80, "PE\0\0", 4);
+  put<u16>(d, 0x84, pe::kMachineAmd64);
+  put<u16>(d, 0x86, 1);    // NumberOfSections
+  put<u16>(d, 0x94, 240);  // SizeOfOptionalHeader
+  const usize opt = kOptionalHeader;
+  put<u16>(d, opt, 0x20B);
+  put<u32>(d, opt + 16, 0);  // entry point
+  put<u64>(d, opt + 24, kImageBase);
+  put<u32>(d, opt + 32, 0x1000);  // SectionAlignment
+  put<u32>(d, opt + 36, 0x200);   // FileAlignment
+  put<u32>(d, opt + 56, 0x2000);  // SizeOfImage
+  put<u32>(d, opt + 60, 0x200);   // SizeOfHeaders
+  put<u16>(d, opt + 68, 3);       // Subsystem
+  put<u32>(d, opt + 108, 16);     // NumberOfRvaAndSizes
+  put<u32>(d, opt + 112, 0x1000);  // export directory RVA
+  put<u32>(d, opt + 112 + 4, 0x40);
+  std::memcpy(d.data() + kSectionHeader, ".edata", 6);
+  put<u32>(d, kSectionHeader + 8, 0x1000);   // VirtualSize
+  put<u32>(d, kSectionHeader + 12, 0x1000);  // VirtualAddress
+  put<u32>(d, kSectionHeader + 16, 0x200);   // SizeOfRawData
+  put<u32>(d, kSectionHeader + 20, 0x200);   // PointerToRawData
+  const usize ed = 0x200;
+  put<u32>(d, ed + 12, 0x1028);  // Name
+  put<u32>(d, ed + 16, 1);       // Base
+  put<u32>(d, ed + 20, 1);       // NumberOfFunctions
+  put<u32>(d, ed + 24, 1);       // NumberOfNames
+  put<u32>(d, ed + 28, 0x1030);  // AddressOfFunctions
+  put<u32>(d, ed + 32, 0x1034);  // AddressOfNames
+  put<u32>(d, ed + 36, 0x1038);  // AddressOfNameOrdinals
+  std::memcpy(d.data() + 0x228, "f\0", 2);
+  put<u32>(d, 0x230, target_rva);
+  put<u32>(d, 0x234, 0x1028);
+  put<u16>(d, 0x238, 0);
+  return d;
+}
+}  // namespace
+
+TEST(pe_export_address_at_size_of_image_is_rejected) {
+  Arena a;
+  const auto r = pe::ImageInfo::parse(pe_with_export(0x2000), a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+}
+
+TEST(pe_export_address_past_size_of_image_is_rejected) {
+  Arena a;
+  const auto r = pe::ImageInfo::parse(pe_with_export(0x2001), a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+}
+
+TEST(pe_export_address_inside_image_parses) {
+  Arena a;
+  const auto r = pe::ImageInfo::parse(pe_with_export(0x1100), a);
+  REQUIRE(r.has_value());
+  REQUIRE(r->exports.size() == 1);
+  CHECK(r->exports[0].name == "f");
+  CHECK(r->exports[0].rva == 0x1100);
+  CHECK(r->exports[0].forward.empty());
 }

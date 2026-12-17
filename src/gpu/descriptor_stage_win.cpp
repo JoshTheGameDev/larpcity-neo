@@ -611,7 +611,7 @@ std::optional<Taken> take_carried(const Carried& c) noexcept {
   if (h == nullptr || c.slot >= h->slots) return std::nullopt;
   const Framed* const framed = h->framed[c.slot].load(std::memory_order_acquire);
   if (framed == nullptr || framed->slot != c.slot) return std::nullopt;
-  return Taken(framed, Found::Carried, false);
+  return Taken::from(framed, Found::Carried, false);
 }
 
 // The frame number a use is noted at.
@@ -899,14 +899,14 @@ Got take_kept(u32 i, u32 generation) {
   }
   if (const KeptView* const kept = kept_answering(*e, e->key.load(std::memory_order_acquire), generation, std::nullopt)) {
     touch(e->used, now);
-    return staged(Taken(kept, Found::Table, false));
+    return staged(Taken::from(kept, Found::Table, false));
   }
   // Made here, under the entry's lock (once, whoever asks meanwhile).
   std::unique_lock held(e->kept_mu);
   const u64 key = e->key.load(std::memory_order_acquire);
   if (e->kept != nullptr && kept_answers(*e->kept, key, generation, std::nullopt)) {
     touch(e->used, now);
-    return staged(Taken(e->kept.get(), Found::Table, false));
+    return staged(Taken::from(e->kept.get(), Found::Table, false));
   }
   std::optional<View> view = view_at(i, generation);
   if (!view) {
@@ -932,7 +932,7 @@ Got take_kept(u32 i, u32 generation) {
       moved_now();
       count(detail::kNMetWhileMade);
       retire(kept);
-      return staged(Taken(kept.get(), Found::Table, true));
+      return staged(Taken::from(kept.get(), Found::Table, true));
     }
     if (kept->range)
       (void)g_ranged.ranged->insert(i, generation, kept->range->first, kept->range->second);
@@ -950,7 +950,7 @@ Got take_kept(u32 i, u32 generation) {
     u64 expect = fresh;
     if (e->key.compare_exchange_strong(expect, 0, std::memory_order_acq_rel, std::memory_order_relaxed)) moved_now();
   }
-  return staged(Taken(kept.get(), Found::Table, true));
+  return staged(Taken::from(kept.get(), Found::Table, true));
 }
 
 // The staged view of placed record `i`, `generation` that carries no slot
@@ -969,7 +969,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
     if (auto* const f = m.fallback.find(key);
         f != nullptr && h->owner[(*f)->slot].load(std::memory_order_acquire) == m.set->serial) {
       count(detail::kNFallbackFound);
-      return staged(Taken(f->get(), Found::Fallback, false));
+      return staged(Taken::from(f->get(), Found::Fallback, false));
     }
     if (!make) return gone();
     // Made again in another slot if a change met it (the old one stays its
@@ -983,7 +983,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
     auto made = m.frame(*h, std::move(*view), *range);
     if (!made) return std::move(made.error());
     count(detail::kNFallbackMade);
-    const Taken taken(made->first.get(), Found::Fallback, true);
+    const Taken taken = Taken::from(made->first.get(), Found::Fallback, true);
     m.fallback.insert_or_assign(key, std::move(made->first));
     return staged(taken);
   });
@@ -998,7 +998,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
       if (const auto found = s.map->find(key); found != s.map->end()) {
         if (!found->second->met.load(std::memory_order_acquire)) {
           touch(found->second->used, now);
-          return staged(Taken(found->second.get(), Found::Fallback, false));
+          return staged(Taken::from(found->second.get(), Found::Fallback, false));
         }
       } else if (!make) {
         return gone();
@@ -1015,7 +1015,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
     // (A change that met its range said so on it, `changed`.)
     if (!found->second->met.load(std::memory_order_acquire)) {
       touch(found->second->used, now);
-      return staged(Taken(found->second.get(), Found::Fallback, false));
+      return staged(Taken::from(found->second.get(), Found::Fallback, false));
     }
     // Out of its map and its index, it ends.
     std::shared_ptr<KeptView> stale = std::move(found->second);
@@ -1041,7 +1041,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
       moved_now();
       count(detail::kNMetWhileMade);
       retire(kept);
-      return staged(Taken(kept.get(), Found::Fallback, true));
+      return staged(Taken::from(kept.get(), Found::Fallback, true));
     }
     // (One left in the index under the record's words is in no map: no look
     // finds it.)
@@ -1056,7 +1056,7 @@ Got take_placed(u32 i, u32 generation, bool make) {
     std::shared_ptr<KeptView> was = std::exchange(at->second, kept);
     retire(std::move(was));
   }
-  return staged(Taken(kept.get(), Found::Fallback, true));
+  return staged(Taken::from(kept.get(), Found::Fallback, true));
 }
 
 // The staged view of placed record `r`, which carries no slot of a view of
@@ -1074,14 +1074,14 @@ Got take_entry(const Record& r, bool make) {
   const u64 now = now_frame();
   if (const KeptView* const kept = kept_answering(*e, e->key.load(std::memory_order_acquire), generation, words)) {
     touch(e->used, now);
-    return staged(Taken(kept, Found::Table, false));
+    return staged(Taken::from(kept, Found::Table, false));
   }
   // Made here, under the entry's lock (once, whoever asks meanwhile).
   std::unique_lock held(e->kept_mu);
   const u64 key = e->key.load(std::memory_order_acquire);
   if (e->kept != nullptr && kept_answers(*e->kept, key, generation, words)) {
     touch(e->used, now);
-    return staged(Taken(e->kept.get(), Found::Table, false));
+    return staged(Taken::from(e->kept.get(), Found::Table, false));
   }
   // The entry ended since the record was written (left): the record names
   // its view by its words.
@@ -1113,7 +1113,7 @@ Got take_entry(const Record& r, bool make) {
       moved_now();
       count(detail::kNMetWhileMade);
       retire(kept);
-      return staged(Taken(kept.get(), Found::Table, true));
+      return staged(Taken::from(kept.get(), Found::Table, true));
     }
     if (kept->range)
       (void)g_ranged_entries.ranged->insert(i, generation, kept->range->first, kept->range->second);
@@ -1131,7 +1131,7 @@ Got take_entry(const Record& r, bool make) {
     u64 expect = fresh;
     if (e->key.compare_exchange_strong(expect, 0, std::memory_order_acq_rel, std::memory_order_relaxed)) moved_now();
   }
-  return staged(Taken(kept.get(), Found::Table, true));
+  return staged(Taken::from(kept.get(), Found::Table, true));
 }
 
 // Clears the keys of `table`'s entries whose range in `ranged` meets
@@ -1355,18 +1355,45 @@ std::optional<std::pair<u64, u32>> carried_bytes(const Record& r) noexcept {
   return std::pair<u64, u32>{at, len};
 }
 
-u32 Taken::index() const noexcept { return kept_ != nullptr ? kept_->staged.index : framed_->index; }
-const View& Taken::view() const noexcept { return kept_ != nullptr ? kept_->view : framed_->view; }
+static_assert(alignof(KeptView) >= 2 && alignof(Framed) >= 2, "Taken keeps a tag in its owner's low bit");
+static_assert(sizeof(Taken) == 24, "Taken stays as small as with two owner pointers");
+
+Taken Taken::from(const KeptView* kept, Found f, bool m) noexcept {
+  Taken t;
+  t.found = f;
+  t.made = m;
+  t.index_ = kept->staged.index;
+  t.owner_ = reinterpret_cast<uptr>(kept);
+  t.view_ = &kept->view;
+  return t;
+}
+Taken Taken::from(const Framed* framed, Found f, bool m) noexcept {
+  Taken t;
+  t.found = f;
+  t.made = m;
+  t.index_ = framed->index;
+  t.owner_ = reinterpret_cast<uptr>(framed) | 1;
+  t.view_ = &framed->view;
+  return t;
+}
+const KeptView* Taken::kept() const noexcept {
+  return (owner_ & 1) == 0 ? reinterpret_cast<const KeptView*>(owner_) : nullptr;
+}
+const Framed* Taken::framed() const noexcept {
+  return (owner_ & 1) != 0 ? reinterpret_cast<const Framed*>(owner_ & ~uptr{1}) : nullptr;
+}
 std::optional<Answer> Taken::answer() const noexcept {
-  if (kept_ != nullptr) {
-    if (!kept_->resolved || !kept_->range) return std::nullopt;
-    return Answer{&*kept_->resolved, kept_->stamp, *kept_->range};
+  if (const KeptView* const k = kept()) {
+    if (!k->resolved || !k->range) return std::nullopt;
+    return Answer{&*k->resolved, k->stamp, *k->range};
   }
-  if (!framed_->resolved) return std::nullopt;
-  return Answer{&*framed_->resolved, framed_->stamp, framed_->range};
+  const Framed* const f = framed();
+  if (!f->resolved) return std::nullopt;
+  return Answer{&*f->resolved, f->stamp, f->range};
 }
 const host::TextureUse* Taken::texture() const noexcept {
-  return kept_ != nullptr && kept_->texture ? &*kept_->texture : nullptr;
+  const KeptView* const k = kept();
+  return k != nullptr && k->texture ? &*k->texture : nullptr;
 }
 
 Got take(const Record& r, const Live& live) {
@@ -1394,7 +1421,7 @@ std::optional<Taken> find(const Record& r, const Live& live) {
       const KeptView* const kept =
           kept_answering(*e, e->key.load(std::memory_order_acquire), r.generation, std::nullopt);
       if (kept == nullptr) return std::nullopt;
-      return Taken(kept, Found::Table, false);
+      return Taken::from(kept, Found::Table, false);
     }
     case kPlaced:
       if (const auto c = carried(r))

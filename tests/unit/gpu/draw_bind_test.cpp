@@ -104,8 +104,10 @@ struct St {
 
 struct Fake {
   using Heap = usize;
-  int heaps_set = 0, roots_set = 0, psos_set = 0, kept = 0, dropped = 0;
+  int heaps_set = 0, roots_set = 0, psos_set = 0, kept = 0, dropped = 0, unset_reads = 0;
   std::optional<u64> lists_view = 0x900;
+  std::optional<u64> zeros = 0x7000;
+  std::optional<u64> root_view_gpu;
   std::vector<std::pair<u8, u32>> lists_made;
   bool memo_scope(const dr::HostList*) { return false; }
   bool pass_state_left(const dr::HostList*) { return false; }
@@ -141,12 +143,18 @@ struct Fake {
   std::optional<u64> view_shifts(St&, const dr::HostList*) { return std::nullopt; }
   void once_strides() {}
   void once_shifts() {}
-  void once_unset_read(u8) {}
+  void once_unset_read(u8) { ++unset_reads; }
   void once_unset_write(u8) {}
   void once_positions(u8) {}
+  bool root_cbv_at(St& st, const dr::HostList* list, std::optional<u64> gpu, u32 param, bool compute) {
+    if (!gpu) gpu = zeros;
+    if (!gpu) return false;
+    st.sent.set(list, compute, param, dr::Arg::Cbv, *gpu);
+    return true;
+  }
   bool root_srv_at(St&, const dr::HostList*, std::optional<u64>, u32, bool) { return true; }
   std::optional<u64> root_srv(St&, const dr::HostList*, u64, u64, bool) { return std::nullopt; }
-  std::optional<u64> root_view(St&, const dr::HostList*, u64, u64) { return std::nullopt; }
+  std::optional<u64> root_view(St&, const dr::HostList*, u64, u64) { return root_view_gpu; }
   std::optional<dr::TableRoot> table_root(St&, const dr::HostList*, bool, const shader::resource::TableCbv& view,
                                          std::span<const std::pair<u8, u32>>) {
     return dr::direct_table_root(0x1230, 128, 64, view);
@@ -251,6 +259,49 @@ TEST(draw_bind_host_words_take_the_fast_path_when_the_state_has_one) {
     CK(dr::bind_by(a, st, nullptr, p, false));
     REQUIRE(st.sent.constants_.size() == 1);
     CK((st.sent.constants_[0].second == std::vector<u32>{0x77, 0x77}));
+  }
+}
+
+TEST(draw_bind_binds_zeros_when_a_root_cbv_is_missing_or_unresolved) {
+  Pipe p;
+  Stage s;
+  s.root_cbvs = {{4, 9}};
+  p.stages.push_back(s);
+  // Missing root: the zeros buffer is recorded instead of leaving the previous CBV bound.
+  {
+    Fake a;
+    St st;
+    CK(dr::bind_by(a, st, nullptr, p, false));
+    CK(a.unset_reads == 1);
+    REQUIRE(st.sent.set_.size() == 1);
+    CK((st.sent.set_[0] == std::tuple<u32, dr::Arg, u64>{9, dr::Arg::Cbv, 0x7000}));
+  }
+  // A set view whose host buffer cannot be resolved takes the same zeros.
+  {
+    Fake a;
+    St st;
+    st.roots.resize(5);
+    st.roots[4] = dr::RootView{0x12340, 16};
+    CK(dr::bind_by(a, st, nullptr, p, false));
+    REQUIRE(st.sent.set_.size() == 1);
+    CK((st.sent.set_[0] == std::tuple<u32, dr::Arg, u64>{9, dr::Arg::Cbv, 0x7000}));
+    // With no zeros buffer the draw is dropped.
+    Fake none;
+    none.zeros = std::nullopt;
+    St dropped;
+    dropped.roots = st.roots;
+    CK(!dr::bind_by(none, dropped, nullptr, p, false));
+  }
+  // A resolved view still binds its own address.
+  {
+    Fake a;
+    a.root_view_gpu = 0x20000;
+    St st;
+    st.roots.resize(5);
+    st.roots[4] = dr::RootView{0x12340, 16};
+    CK(dr::bind_by(a, st, nullptr, p, false));
+    REQUIRE(st.sent.set_.size() == 1);
+    CK((st.sent.set_[0] == std::tuple<u32, dr::Arg, u64>{9, dr::Arg::Cbv, 0x20000}));
   }
 }
 

@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "larp/loader/crash.h"
+#include "larp/loader/fault_guard.h"
 #include "larp/loader/hooks.h"
 #include "larp/loader/stacks.h"
 #include "larp/loader/thunks.h"
@@ -429,4 +430,46 @@ TEST(crash_metadata_can_cross_snapshot_boundaries) {
   CHECK(cd::read_cstr_if_readable(pages.at(0xf7f), 129) == std::optional<std::string>(std::string(128, 'a')));
   CHECK(!cd::read_cstr_if_readable(pages.at(0xf7f), 128));
   CHECK(!cd::read_cstr_if_readable(pages.at(0xf7f), 0));
+}
+
+TEST(crash_emulate_amd_only_reads_only_the_faulting_page) {
+  TwoPages pages;
+  REQUIRE(pages.base != nullptr);
+  EXCEPTION_RECORD record{};
+  record.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION;
+  alignas(16) CONTEXT context{};
+  EXCEPTION_POINTERS pointers{&record, &context};
+
+  // A two-byte illegal instruction at the page's edge: reading a third byte
+  // would fault on the unmapped next page.
+  pages.base[0xffe] = 0x0f;
+  pages.base[0xfff] = 0x0b;  // ud2
+  context.Rip = pages.at(0xffe);
+  bool ran = false, emulated = true;
+  const bool survived = loader::guarded([&] {
+    emulated = cd::emulate_amd_only(&pointers);
+    ran = true;
+  });
+  CHECK(survived);
+  CHECK(ran);
+  CHECK(!emulated);
+  CHECK(context.Rip == pages.at(0xffe));
+
+  // An SSE4a instruction whose immediate bytes lie past the page's edge is
+  // not decoded as one.
+  pages.base[0xffc] = 0x66;
+  pages.base[0xffd] = 0x0f;
+  pages.base[0xffe] = 0x78;
+  pages.base[0xfff] = 0xc0;  // extrq xmm0, xmm0, ib, ib
+  context.Rip = pages.at(0xffc);
+  ran = false;
+  emulated = true;
+  const bool survived_sse4a = loader::guarded([&] {
+    emulated = cd::emulate_amd_only(&pointers);
+    ran = true;
+  });
+  CHECK(survived_sse4a);
+  CHECK(ran);
+  CHECK(!emulated);
+  CHECK(context.Rip == pages.at(0xffc));
 }

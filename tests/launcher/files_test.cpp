@@ -318,6 +318,90 @@ TEST(launcher_copy_takes_the_larp_folder_meant_and_replaces_data_only_when_asked
   CHECK(!app.s.copy_plan.data);
 }
 
+TEST(launcher_copy_busy_blocks_launch_settings_and_folder_changes) {
+  const test::Folder folder("copy-busy");
+  const Path root = folder.path() / L"LarpNeo";
+  make_package(root);
+  const std::string settings_text = test::fixture("settings.ini");
+  test::put(settings_path(root), settings_text);
+  test::put(root / L"recommended-settings.txt", test::fixture("recommended-settings.txt"));
+  const Path game = root.parent_path() / L"the game \u00E9";
+  const std::string game_dir_text = test::get(root / L"game-dir.txt");
+
+  App app(root, {});
+  app.load();
+  REQUIRE(app.s.report.has_value());
+  app.s.copy = Busy::Yes;
+
+  // The pages disable what a copy in flight replaces: a start, editing, applying and choosing a folder.
+  app.s.page = Page::Play;
+  const ui::View play = app.view();
+  for (const char* id : {"play:go", "play:folder", "play:console", "play:input", "play:intro"}) {
+    const ui::Item* item = ui::find_item(play, id);
+    REQUIRE(item != nullptr);
+    CHECK(!item->enabled);
+  }
+  app.s.page = Page::ThisPc;
+  const ui::View this_pc = app.view();
+  for (const char* id : {"apply:open", "opt:graphics_mode", "opt:preload_threads"}) {
+    const ui::Item* item = ui::find_item(this_pc, id);
+    REQUIRE(item != nullptr);
+    CHECK(!item->enabled);
+  }
+  app.s.page = Page::Settings;
+  const ui::View settings = app.view();
+  for (const char* id : {"opt:frame_rate", "set:resolution", "advanced:pso_pack", "set:open", "opt:open"}) {
+    const ui::Item* item = ui::find_item(settings, id);
+    REQUIRE(item != nullptr);
+    CHECK(!item->enabled);
+  }
+
+  // And every handler refuses: no run started, no file written, the folder not moved.
+  const std::string options_before = test::get(root / L"options.ini");
+  app.s.have_program = false;  // would become Run::Failed if start_game were reached
+  app.act({"play:go"});
+  CHECK(app.s.run == Run::Idle && app.s.run_error.empty());
+  app.s.have_program = true;
+  app.act({"play:console", 1});
+  app.act({"play:input", 2});
+  app.act({"play:intro", 1});
+  CHECK(app.s.console == Console::SeriesX && app.s.input == Input::Auto && !app.s.intro);
+  CHECK(!is_file(root / L"launcher.ini"));
+  app.act({"opt:graphics_mode", 1});
+  app.act({"opt:frame_rate", 0});
+  CHECK(app.s.options.at("graphics_mode") == "default" && app.s.options.at("frame_rate") == "60");
+  CHECK(test::get(root / L"options.ini") == options_before);
+
+  const SettingDef* resolution = nullptr;
+  for (const SettingDef& def : app.s.defs)
+    if (def.key == "resolution") resolution = &def;
+  REQUIRE(resolution != nullptr);
+  const auto at = std::find(resolution->values.begin(), resolution->values.end(), "3440x1440");
+  REQUIRE(at != resolution->values.end());
+  app.act({"set:resolution", static_cast<int>(at - resolution->values.begin())});
+  CHECK(test::get(settings_path(root)) == settings_text);
+
+  app.act({"advanced:pso_pack", 1});
+  CHECK(!is_file(root / L"launcher.ini"));
+
+  app.s.changes = plan_apply(*app.s.report, app.s.options_ini, app.s.settings_ini, app.s.have_settings, app.s.flavor);
+  app.s.sheet = SheetKind::Apply;
+  app.act({"apply:go"});
+  CHECK(app.s.sheet == SheetKind::Apply);
+  CHECK(test::get(root / L"options.ini") == options_before);
+  CHECK(test::get(settings_path(root)) == settings_text);
+  app.s.sheet = SheetKind::None;
+  app.act({"apply:open"});
+  CHECK(app.s.sheet == SheetKind::None);
+
+  const Path other = folder.path() / L"other game";
+  test::put(other / L"title_program.exe", "");
+  CHECK(!app.use_game_folder(other).has_value());
+  REQUIRE(app.s.game_dir.has_value());
+  CHECK(*app.s.game_dir == game);
+  CHECK(test::get(root / L"game-dir.txt") == game_dir_text);
+}
+
 TEST(launcher_alt_keys_other_than_alt_down_stay_windows_own) {
   constexpr auto down = static_cast<unsigned>(VK_DOWN);
   constexpr auto f4 = static_cast<unsigned>(VK_F4);
@@ -369,10 +453,12 @@ TEST(launcher_starts_the_program_with_the_plans_arguments_environment_and_folder
   CHECK(std::find(seen.begin(), seen.end(), "LARP_FRAME_RATE=40") != seen.end());
   for (const std::string& var : seen) CHECK(!var.starts_with("LARP_LOG=") && !same_text(var.substr(0, 8), "larp_hdr"));
 
-  // The folders were made, and the log has stdout first, then stderr; no second file is left.
+  // The folders were made, and the log has stdout first, then stderr; no second file is left. As launch.ps1
+  // leaves it: stdout's lines as the program wrote them, stderr's ending in \r\n (Add-Content).
   CHECK(is_folder(root / L"cache") && is_folder(root / L"data") && is_folder(root / L"logs"));
   const std::string log = test::get(root / L"logs" / L"play.log");
-  const std::string_view said = "stub: a line on stdout\r\nstub: a line on stderr\r\nlauncher: larp.exe exited 0x00000007 after ";
+  const std::string_view said =
+      "stub: a line on stdout\nstub: a line on stderr\r\nlauncher: larp.exe exited 0x00000007 after ";
   REQUIRE(log.starts_with(said));
   // The run's length in whole seconds: a stand-in ends within a few.
   const std::string_view rest = std::string_view(log).substr(said.size());

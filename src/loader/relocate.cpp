@@ -18,44 +18,97 @@ template <class T>
 }
 
 struct Layout {
+  u32 len = 0;
   std::vector<std::pair<u32, u32>> code;       // executable sections
   std::vector<std::pair<u32, u32>> functions;  // function table, sorted
   std::vector<u32> pointers;                   // DIR64 relocation targets
 };
 
+// Where a PE32+ optional header keeps NumberOfRvaAndSizes, and where its data
+// directories start. layout() reads up to directory 5, the base relocations.
+constexpr usize kRvaCount = 108;
+constexpr usize kDirectories = 112;
+constexpr usize kDirectoriesRead = 6;
+
+// `base` is a mapped image: its headers are there, SizeOfImage is the mapped
+// length, and every read after it, and every extent the headers claim
+// (section, exception table, relocation directory, pointer slot), is checked
+// against that length. A crafted directory cannot make this read or allocate
+// past the image; anything out of bounds refuses the layout (a headers error).
 bool layout(uptr base, Layout& l) noexcept {
-  auto u16_at = [&](usize at) { return rd<u16>(base + at); };
-  auto u32_at = [&](usize at) { return rd<u32>(base + at); };
-  if (u16_at(0) != 0x5A4D) return false;
-  const usize pe = u32_at(0x3C);
-  if (u32_at(pe) != 0x4550 || u16_at(pe + 24) != 0x20B) return false;
-  const usize sections = u16_at(pe + 6);
+  if (rd<u16>(base) != 0x5A4D) return false;
+  const usize pe = rd<u32>(base + 0x3C);
   const usize optional = pe + 24;
-  const usize first = optional + u16_at(pe + 20);
-  auto directory = [&](usize i) {
-    return std::pair<u32, u32>{u32_at(optional + 112 + 8 * i), u32_at(optional + 112 + 8 * i + 4)};
+  // e_lfanew is title-controlled and read before the mapped length is known.
+  // The first page is always committed in a mapped image and SizeOfImage sits
+  // at optional + 56, so the bootstrap reads stay inside it.
+  if (optional + 60 > 0x1000) return false;
+  if (rd<u32>(base + pe) != 0x4550 || rd<u16>(base + optional) != 0x20B) return false;
+  const usize len = rd<u32>(base + optional + 56);
+  if (len == 0) return false;
+  l.len = static_cast<u32>(len);
+  auto u16_at = [&](usize at, u16& v) {
+    if (at > len || len - at < 2) return false;
+    v = rd<u16>(base + at);
+    return true;
+  };
+  auto u32_at = [&](usize at, u32& v) {
+    if (at > len || len - at < 4) return false;
+    v = rd<u32>(base + at);
+    return true;
+  };
+  u16 sections, optional_size;
+  u32 count;
+  if (!u16_at(pe + 6, sections) || !u16_at(pe + 20, optional_size) || !u32_at(optional + kRvaCount, count)) return false;
+  // Directories 3 (exceptions) and 5 (base relocations) are read below. The
+  // optional header must hold and count them, or those reads land in the
+  // section table. An image without them is refused, not read as having none:
+  // a move is only checked against the functions and pointers they list.
+  if (optional_size < kDirectories + 8 * kDirectoriesRead || count < kDirectoriesRead) return false;
+  const usize first = optional + optional_size;
+  auto directory = [&](usize i, std::pair<u32, u32>& d) {
+    return u32_at(optional + kDirectories + 8 * i, d.first) && u32_at(optional + kDirectories + 8 * i + 4, d.second);
   };
   for (usize s = 0; s < sections; ++s) {
     const usize at = first + 40 * s;
-    if ((u32_at(at + 36) & 0x20000000u) != 0)
-      l.code.emplace_back(u32_at(at + 12), u32_at(at + 12) + u32_at(at + 8));
+    u32 begin, size, flags;
+    if (!u32_at(at + 12, begin) || !u32_at(at + 8, size) || !u32_at(at + 36, flags)) return false;
+    if ((flags & 0x20000000u) == 0) continue;
+    const u64 end = u64{begin} + size;
+    if (end > len) return false;
+    l.code.emplace_back(begin, static_cast<u32>(end));
   }
-  const auto [table, tsize] = directory(3);
+  std::pair<u32, u32> exceptions;
+  if (!directory(3, exceptions)) return false;
+  const auto [table, tsize] = exceptions;
+  if (u64{table} + tsize > len) return false;
   for (usize i = 0; i < tsize / 12; ++i) {
-    const u32 b = u32_at(table + 12 * i), e = u32_at(table + 12 * i + 4);
-    if (b < e) l.functions.emplace_back(b, e);
+    u32 b, e;
+    if (!u32_at(table + 12 * i, b) || !u32_at(table + 12 * i + 4, e)) return false;
+    if (b < e && e <= len) l.functions.emplace_back(b, e);
   }
   std::sort(l.functions.begin(), l.functions.end());
-  const auto [relocs, rsize] = directory(5);
+  std::pair<u32, u32> base_relocs;
+  if (!directory(5, base_relocs)) return false;
+  const auto [relocs, rsize] = base_relocs;
+  if (u64{relocs} + rsize > len) return false;
   usize at = relocs;
   const usize end = at + rsize;
   while (at + 8 <= end) {
-    const u32 page = u32_at(at);
-    const usize block = u32_at(at + 4);
+    u32 page, block32;
+    if (!u32_at(at, page) || !u32_at(at + 4, block32)) return false;
+    const usize block = block32;
+    if ((block & 1) != 0) return false;
     if (block < 8 || at + block > end) break;  // a block may not run past the directory
     for (usize e = at + 8; e < at + block; e += 2) {
-      const u16 entry = u16_at(e);
-      if ((entry >> 12) == 10) l.pointers.push_back(page + (entry & 0xFFFu));  // IMAGE_REL_BASED_DIR64
+      u16 entry;
+      if (!u16_at(e, entry)) return false;
+      if ((entry >> 12) == 10) {  // IMAGE_REL_BASED_DIR64
+        const u64 slot = u64{page} + (entry & 0xFFFu);
+        // Refused, not dropped: a pointer left unrelocated would go unseen.
+        if (slot + 8 > len) return false;
+        l.pointers.push_back(static_cast<u32>(slot));
+      }
     }
     at += block;
   }
@@ -258,9 +311,9 @@ std::vector<std::optional<u32>> function_ends(uptr base, std::span<const u32> st
     // table lies in between.
     std::optional<u32> end;
     const u32 cap = start > 0xFFFFFFFFu - 256 ? 0xFFFFFFFFu : start + 256;
-    const u32 limit = std::min(fi == l.functions.end() ? 0xFFFFFFFFu : fi->first, cap);
+    const u32 limit = std::min({fi == l.functions.end() ? 0xFFFFFFFFu : fi->first, cap, l.len});
     const bool clear = fi == l.functions.begin() || (fi - 1)->second <= start;
-    if (clear) {
+    if (clear && limit > start) {
       const u8* bytes = reinterpret_cast<const u8*>(base + start);
       const usize len = limit - start;
       ZydisDecodedInstruction i;

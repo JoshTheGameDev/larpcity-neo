@@ -84,13 +84,15 @@ class Pending;
 // place of its pointers. A record replayed goes through the same reading as
 // the title's call.
 //
-// Four files beside the pipelines' blobs, in the Rust's layout. kFile: kTag,
+// Five files beside the pipelines' blobs, in the Rust's layout. kFile: kTag,
 // then each record behind its length. kShadersFile: the containers the
 // records name. kQuadsFile: the keys of the pipelines a draw asked a quad
 // mask variant of, a line each. kDrawnFile: the keys of the graphics
-// pipelines a draw asked for, a line each. A run appends what the files lack;
-// a file's reading ends at the first record that does not read (one a kill
-// cut short), and the next append writes over it.
+// pipelines a draw asked for, a line each. kHotFile: plain-text hot list of
+// pipelines that caused long in-play waits (LARP_PIPELINE_HOT=1), bounded,
+// aged at each save and written atomically. A run appends what the log files
+// lack; a file's reading ends at the first record that does not read (one a
+// kill cut short), and the next append writes over it.
 namespace created {
 
 inline constexpr std::string_view kFile = "created-pipelines.bin";
@@ -99,6 +101,19 @@ inline constexpr std::string_view kShadersFile = "created-shaders.bin";
 inline constexpr std::string_view kShadersTag = "VICPSHD1";
 inline constexpr std::string_view kQuadsFile = "quad-pipelines.txt";
 inline constexpr std::string_view kDrawnFile = "drawn-pipelines.txt";
+inline constexpr std::string_view kHotFile = "hot-pipelines.txt";
+// Bounded to the top pipelines by accumulated in-play wait time so the file
+// stays small, fast to read, and easy for players to share.
+inline constexpr usize kHotMaxEntries = 512;
+
+// One entry of the hot list: a pipeline that caused a long wait in play,
+// its accumulated wait time in milliseconds, and how many draws waited for it.
+struct HotEntry {
+  std::string key;
+  u64 total_wait_ms = 0;
+  u64 count = 0;
+  friend bool operator==(const HotEntry&, const HotEntry&) = default;
+};
 // What a catalog file is read and written through.
 inline constexpr usize kCatalogBufferCapacity = usize{64} << 10;
 
@@ -138,6 +153,8 @@ void note(std::string_view key, const Record& record, std::span<const std::share
 void note_quad(std::string_view key);
 // A draw asked for the graphics pipeline with `key`.
 void note_drawn(std::string_view key);
+// A draw or dispatch waited longer than kLongWaitMs in play for `key`.
+void note_hot(std::string_view key, u64 wait_ms);
 // Whether anything waits for a save.
 [[nodiscard]] bool waiting();
 
@@ -157,6 +174,8 @@ struct Saved {
 [[nodiscard]] std::unordered_set<std::string> quads();
 // The keys of the graphics pipelines a draw of some run asked for.
 [[nodiscard]] std::unordered_set<std::string> drawn();
+// The hot-listed pipelines from earlier runs, ordered by total wait descending.
+[[nodiscard]] std::vector<HotEntry> hot();
 
 // The shader store's containers, borrowed from the file's bytes, each made a
 // shared Shader (pipeline's `shader_hashed`) when a record first names it.
@@ -257,6 +276,17 @@ void note_in(Catalog& catalog, std::string_view key, const Record& record,
 void note_quad_in(Catalog& catalog, std::string_view key);
 // (`again`: put aside even if this run noted it, as a failed save puts it back)
 void note_drawn_in(Catalog& catalog, std::string_view key, bool again = false);
+void note_hot_in(Catalog& catalog, std::string_view key, u64 wait_ms, u64 count = 1);
+// Accumulates a wait for `key` into `entries` and bounds it to the top
+// `max_entries` by total wait (tie-broken by count descending, key ascending).
+// Returns false if `key` is not 32 hex digits.
+bool record_hot(std::vector<HotEntry>& entries, std::string_view key, u64 wait_ms, u64 count = 1,
+                usize max_entries = kHotMaxEntries);
+// Parses and formats plain-text hot-list files ("<key> <total_wait_ms> <count>"
+// or a bare "<key>" per line; blank, `#` comment, and malformed lines skipped).
+[[nodiscard]] std::vector<HotEntry> parse_hot(std::string_view text, usize max_entries = kHotMaxEntries);
+[[nodiscard]] std::string format_hot(std::span<const HotEntry> entries);
+[[nodiscard]] std::vector<HotEntry> read_hot(const Path& dir, usize max_entries = kHotMaxEntries);
 using AppendShaders = std::function<std::expected<u64, std::string>(const Path& path, u64 whole,
                                                                    std::span<const std::shared_ptr<Shader>> shaders)>;
 // `save` of `catalog` into `dir`; `append_shaders` in place of the store's append, if given.
@@ -622,11 +652,11 @@ void prime_ordered(ID3D12Device* device);
 
 // ---- manifest.rs ----
 //
-// The warm manifest: for each title pipeline made in an earlier run of the
-// same build, the name of its blob on disk (blobs::name), so that a start
-// after the first passes over a pipeline made only for its blob
-// (Pending::make) without translating its shaders or describing its host
-// pipeline to learn that name.
+// The warm manifest: for each title pipeline made in an earlier run with the
+// same shader translator and host pipeline description, the name of its blob
+// on disk (blobs::name), so that a start after the first passes over a
+// pipeline made only for its blob (Pending::make) without translating its
+// shaders or describing its host pipeline to learn that name.
 //
 // The file, kFile beside the blobs: kMagic, the identity (32 bytes), then
 // records of 32 bytes: the title pipeline's key and its blob's name, 16 bytes
@@ -641,14 +671,25 @@ void prime_ordered(ID3D12Device* device);
 // warns and is on. Off with the blobs off or kept in process.
 namespace manifest {
 
-inline constexpr std::string_view kFile = "warm-manifest-v1.bin";
-inline constexpr std::string_view kMagic = "VICMAN01";
+inline constexpr std::string_view kFile = "warm-manifest-v2.bin";
+inline constexpr std::string_view kMagic = "VICMAN02";
 // The first of the identity's parts: a change of the format or of what a
 // name follows from changes it.
-inline constexpr std::string_view kVersion = "warm-manifest-v1";
+inline constexpr std::string_view kVersion = "warm-manifest-v2";
 inline constexpr usize kIdentity = 32;
 inline constexpr usize kHeader = 8 + kIdentity;
 inline constexpr usize kRecord = 32;
+
+// One embedded source file of the host pipeline description (path in the tree
+// and its raw bytes), for the warm manifest's identity.
+struct DescriptionSource {
+  std::string_view path;
+  std::string_view text;
+};
+// The sources that turn a title pipeline into a host pipeline description,
+// root signature and blob name, embedded at build time in path order
+// (cmake/PipelineSources.cmake).
+[[nodiscard]] std::span<const DescriptionSource> description_sources() noexcept;
 
 enum class Mode : u8 { Off, On, Verify };
 // What Pending::make does with a pipeline: describes and makes it as without
@@ -660,9 +701,10 @@ enum class Warm : u8 { Normal, Skip, Verify };
 // of that name is on disk.
 [[nodiscard]] Warm warm_decision(Mode mode, bool warming, bool listed, bool on_disk) noexcept;
 
-// Reads the manifest of this build, if it is on (make's `listed`, before the
-// listed pipelines are queued; until then every pipeline is made as without
-// one). Hashes the executable, on the calling thread.
+// Reads the manifest matching this translator and host pipeline description,
+// if it is on (make's `listed`, before the listed pipelines are queued; until
+// then every pipeline is made as without one). Computes the identity on the
+// calling thread.
 void load();
 // The mode of a loaded manifest; Off without one.
 [[nodiscard]] Mode mode() noexcept;
@@ -700,14 +742,23 @@ bool described_into(Entries& entries, std::string_view key, std::optional<std::s
 [[nodiscard]] std::optional<Entries> decode(std::span<const u8> bytes, const std::array<u8, kIdentity>& identity);
 [[nodiscard]] std::vector<u8> encode(const std::array<u8, kIdentity>& identity, const Entries& entries);
 [[nodiscard]] std::expected<void, std::string> write_whole(const Path& path, std::span<const u8> bytes);
-// What a blob's name follows from, beyond the title pipeline's key.
+// What a blob's name follows from, beyond the title pipeline's key. The whole
+// executable is not part of it: an update that changes neither the shader
+// translator nor the host pipeline description keeps the manifest. A stale
+// entry can only skip warming a pipeline (it is made at first use), never bind
+// a wrong one, because the blob name is recomputed from content when a
+// pipeline is made.
 struct Parts {
   // The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
   std::vector<u8> dir;
-  // The executable's hash: the translator, the host's description of a
-  // pipeline and every other compiled part.
-  std::array<u8, 32> exe{};
-  // The translation's settings; its sources are in `exe`.
+  // The shader translator's build identity (shader_cache::TranslatorHooks::build:
+  // embedded translator sources, target and settings).
+  std::array<u8, 32> translator{};
+  // The embedded host pipeline description sources (description_sources):
+  // what turns a title pipeline into a host description, root signature and
+  // blob name.
+  std::array<u8, 32> description{};
+  // The translation's settings.
   std::array<u8, 32> translation{};
   bool diagnostics = false;
   // The shader replacements (shader_replace::identity).
@@ -718,7 +769,8 @@ struct Parts {
   bool blackwell = false;
   // What the static samplers' places in a name are this run (samplers::identity).
   std::string_view samplers;
-  // The loaded D3D12 runtime's modules: path, size and time.
+  // The loaded D3D12 runtime's modules: path, size and content digest (write
+  // time when the contents cannot be read).
   std::array<std::vector<u8>, 2> modules;
   // The LARP_ and VKD3D_ variables that may change a description.
   std::vector<std::pair<std::string, std::string>> env;
@@ -730,6 +782,10 @@ struct Parts {
 // Those of `vars` that `affects_blobs`, sorted by name and value.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> blob_env(
     std::span<const std::pair<std::string, std::string>> vars);
+// The identity bytes of the module file at `path`: its path, size and a
+// BLAKE3 digest of its contents; its write time when the contents cannot be
+// read.
+[[nodiscard]] std::vector<u8> module_file(const Path& path);
 }  // namespace detail
 
 }  // namespace manifest
@@ -875,6 +931,8 @@ class Pending {
 // title threads.
 [[nodiscard]] u64 waiting() noexcept;
 [[nodiscard]] u64 making_now() noexcept;
+// Long in-play waits that hit a pipeline listed on the hot list at start.
+[[nodiscard]] u64 hot_waits() noexcept;
 
 void feed_watchdog_at(usize at);
 [[nodiscard]] bool holding_input() noexcept;
@@ -961,14 +1019,15 @@ struct WarmupCommit {
   [[nodiscard]] bool requested_only(usize rank) const noexcept { return low && rank >= 2; }
 };
 
-// The queue's lines: the asked-for ones go first, then the compute pipelines
-// (the slowest to make start with every worker free), then the rest; an entry
-// claimed or taken since it was pushed is passed over.
+// The queue's lines: the asked-for ones go first, then hot-listed pipelines
+// (known mid-game hitchers), then compute pipelines (the slowest to make start
+// with every worker free), then the rest; an entry claimed or taken since it
+// was pushed is passed over.
 struct Queue {
-  std::deque<std::shared_ptr<Pending>> compute_queued, queued, requested;
+  std::deque<std::shared_ptr<Pending>> hot_queued, compute_queued, queued, requested;
   // Queues a pipeline, or puts a queued one among those asked for. Whether
   // it is new to the queue, or none if nothing changed.
-  [[nodiscard]] std::optional<bool> push(const std::shared_ptr<Pending>& p, u8 priority);
+  [[nodiscard]] std::optional<bool> push(const std::shared_ptr<Pending>& p, u8 priority, bool hot = false);
   void push_front_requested(const std::shared_ptr<Pending>& p);
   // The next pipeline for worker `worker` to make, marked as being made by it.
   [[nodiscard]] std::shared_ptr<Pending> pop(usize worker, bool requested_only = false);
@@ -989,6 +1048,8 @@ struct BudgetedWait {
 [[nodiscard]] std::optional<std::chrono::milliseconds> parse_wait_budget(std::optional<std::string_view> raw);
 // LARP_KEEP_DRAWN_PIPELINES: off for 0, off, false, no.
 [[nodiscard]] bool parse_keep_drawn_pipelines(std::optional<std::string_view> value);
+// LARP_PIPELINE_HOT: on only for 1 or on; off when unset or anything else.
+[[nodiscard]] bool parse_hot_pipelines(std::optional<std::string_view> value);
 [[nodiscard]] constexpr bool drawn_commit_headroom_low(u64 headroom_bytes) noexcept {
   return headroom_bytes < kDrawnLowCommitHeadroomBytes;
 }
@@ -1159,6 +1220,7 @@ struct Counts {
   u64 finished = 0, made_here = 0, kept_for_draws = 0, kept_compute = 0, released = 0;
   u64 created_graphics = 0, created_compute = 0, workers = 0, feeds = 0;
   u64 world_load_kept = 0, boosts = 0, quad_at_creation = 0;
+  u64 hot_made_live = 0, hot_waits = 0;
 };
 [[nodiscard]] Counts counts() noexcept;
 // Whether the listed pipelines are all queued.
@@ -1193,10 +1255,11 @@ void set_phases_done(bool done) noexcept;
 void forget_world_frames() noexcept;
 
 // make.rs's `ready` over the calls `c` gives: the real ones (pipeline_make_win.cpp) or a test's. `c` has
-// frame(), note_quad(key), note_drawn(key), start(p), wait_budget(), quad_variant_waits(),
-// miss_policy(), waits_for_all(), wait_budgeted(p, frame, budget), wait_for(p, frame), wait(p, frame)
-// and wait_lasting(p, frame); world_loaded() is the module's. With first_ask(key, made) too (Neo common/0001,
-// pipeline_ahead.h) it is told of each first ask of a graphics pipeline.
+// frame(), note_quad(key), note_drawn(key), start(p), now(), note_long_wait(p, waited), wait_budget(),
+// quad_variant_waits(), miss_policy(), waits_for_all(), wait_budgeted(p, frame, budget), wait_for(p, frame),
+// wait(p, frame) and wait_lasting(p, frame); world_loaded() and holding_input() are the module's. With
+// first_ask(key, made) too (Neo common/0001, pipeline_ahead.h) it is told of each first ask of a graphics
+// pipeline.
 template <class C>
 const HostPipeline* ready_with(const std::shared_ptr<Pending>& p, C&& c) {
   constexpr auto relaxed = std::memory_order_relaxed;
@@ -1212,47 +1275,49 @@ const HostPipeline* ready_with(const std::shared_ptr<Pending>& p, C&& c) {
     }
   }
   if (p->made.get() == nullptr) {
+    const auto wait_began = c.now();
     c.start(p);
     // Deferring unused graphics at startup must not lose the first draw.
     // This takes precedence over budgeted misses and quad fallback.
     if (!p->computes() && c.profile_wait() && c.waits_for_all()) {
       c.wait_for(p, frame);
-      const auto* completed = p->made.get();
-      return completed ? completed->get() : nullptr;
+    } else {
+      // (In the Rust's order of the arguments: the two switches are read, and said, once.)
+      const bool lasting = p->lasting();
+      const bool dropped_once = p->dropped_once.load(relaxed);
+      const std::optional<std::chrono::milliseconds> budget = c.wait_budget();
+      const bool quad_waits = c.quad_variant_waits();
+      const BudgetedWait how = budgeted_wait(lasting, p->base != nullptr, dropped_once, budget, quad_waits);
+      switch (how.kind) {
+        case BudgetedWait::SkipQuadVariant:
+          // The draw falls back to the already-compiled base pipeline while
+          // workers compile this variant in the background: nothing of the
+          // frame's wait budget is spent.
+          break;
+        case BudgetedWait::Wait:
+          c.wait_budgeted(p, frame, how.budget);
+          // This pipeline has now lost a draw to the budget once; the next ask
+          // waits in full, so an unknown one-time draw can only be lost once.
+          if (p->made.get() == nullptr) p->dropped_once.store(true, relaxed);
+          break;
+        case BudgetedWait::DefaultPath:
+          if (c.waits_for_all()) {
+            // Never skip compute, lasting draws or initial world loading.
+            const bool async_ok = should_skip_wait_in_play(p->lasting(), world_loaded(), p->dropped_once.load(relaxed),
+                                                           c.miss_policy());
+            if (async_ok)
+              p->dropped_once.store(true, relaxed);
+            else
+              c.wait_for(p, frame);
+          } else {
+            c.wait(p, frame);
+            if (p->made.get() == nullptr && p->lasting() && p->asked.load(relaxed) == frame) c.wait_lasting(p, frame);
+          }
+          break;
+      }
     }
-    // (In the Rust's order of the arguments: the two switches are read, and said, once.)
-    const bool lasting = p->lasting();
-    const bool dropped_once = p->dropped_once.load(relaxed);
-    const std::optional<std::chrono::milliseconds> budget = c.wait_budget();
-    const bool quad_waits = c.quad_variant_waits();
-    const BudgetedWait how = budgeted_wait(lasting, p->base != nullptr, dropped_once, budget, quad_waits);
-    switch (how.kind) {
-      case BudgetedWait::SkipQuadVariant:
-        // The draw falls back to the already-compiled base pipeline while
-        // workers compile this variant in the background: nothing of the
-        // frame's wait budget is spent.
-        break;
-      case BudgetedWait::Wait:
-        c.wait_budgeted(p, frame, how.budget);
-        // This pipeline has now lost a draw to the budget once; the next ask
-        // waits in full, so an unknown one-time draw can only be lost once.
-        if (p->made.get() == nullptr) p->dropped_once.store(true, relaxed);
-        break;
-      case BudgetedWait::DefaultPath:
-        if (c.waits_for_all()) {
-          // Never skip compute, lasting draws or initial world loading.
-          const bool async_ok = should_skip_wait_in_play(p->lasting(), world_loaded(), p->dropped_once.load(relaxed),
-                                                         c.miss_policy());
-          if (async_ok)
-            p->dropped_once.store(true, relaxed);
-          else
-            c.wait_for(p, frame);
-        } else {
-          c.wait(p, frame);
-          if (p->made.get() == nullptr && p->lasting() && p->asked.load(relaxed) == frame) c.wait_lasting(p, frame);
-        }
-        break;
-    }
+    const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(c.now() - wait_began);
+    if (long_in_play(waited, holding_input())) c.note_long_wait(p, waited);
   }
   const auto* host = p->made.get();
   return host != nullptr ? host->get() : nullptr;

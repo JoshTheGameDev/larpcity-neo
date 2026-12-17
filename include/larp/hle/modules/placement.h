@@ -101,6 +101,22 @@ enum class Mode : u8 {
   Free,
 };
 
+// Which hardware threads the layer's audio workers may use. `Fast` uses all
+// allowed logical processors on the fastest core class; `Primary` uses one
+// allowed logical processor per such physical core; `All` leaves affinity
+// unchanged.
+enum class AudioCores : u8 { Fast, Primary, All };
+
+// Selects the audio worker mask from processor topology and the process mask.
+// Each pair is (efficiency class, logical processor mask) for one physical
+// core. A missing result means no affinity change is useful or possible.
+[[nodiscard]] std::optional<u64> audio_affinity_mask(std::span<const std::pair<u8, u64>> cores, u64 allowed,
+                                                     AudioCores policy) noexcept;
+
+// Apply LARP_AUDIO_CORES to the calling audio worker. The default follows
+// LARP_CORES=fast; `primary` excludes SMT siblings, and `all` leaves it free.
+void audio_thread();
+
 // `LARP_CORES` (`fast`, `title` or `free`, and `ccd` where `amd`) as the word reader of
 // core/switch.h reads it (any case, white space around it ignored): unset,
 // empty and anything else is Mode::Fast, the last with the reader's warning.

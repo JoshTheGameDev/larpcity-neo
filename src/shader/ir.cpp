@@ -55,13 +55,17 @@ constexpr std::string_view kDropped[] = {
 };
 
 // Appends the register dwords an operand names; reading vccz, execz, scc or
-// lds_direct reads the register behind it. False: out of range.
-bool add_regs(const Operand& op, u8 lanes, std::vector<Reg>& out) {
+// lds_direct reads the register behind it. Scalar codes from kParked up name
+// parked scalars only where allow_parked says so. False: out of range.
+bool add_regs(const Operand& op, u8 lanes, bool allow_parked, std::vector<Reg>& out) {
   switch (op.kind) {
     case Operand::Scalar: {
       if (op.code == gfx10::kNull) return true;
       const u32 end = u32{op.code} + op.dwords;
-      // A machine operand ends within the machine's codes, a parked scalar within those past them.
+      // A machine operand ends within the machine's codes, a parked scalar
+      // within those past them. An 8-bit VALU scalar destination can encode
+      // a code past the machine's, which names no register.
+      if (op.code >= kParked && !allow_parked) return false;
       const u32 limit = op.code < kParked ? 128 : 256;
       if (end > limit) return false;
       for (u32 c = op.code; c < end; ++c) out.push_back(Reg::s(c));
@@ -117,8 +121,10 @@ std::expected<std::optional<Effects>, ShaderError> effects(const Instruction& in
     for (u32 i = 0; i < lanes; ++i) out.push_back(Reg::s(code + i));
   };
   bool bad = false;
+  // build writes parked codes only into the scalar ALU moves unspill makes.
+  const bool allow_parked = std::holds_alternative<gf::Sop>(fields);
   const auto regs = [&](const Operand& op, std::vector<Reg>& out) {
-    if (!add_regs(op, lanes, out)) bad = true;
+    if (!add_regs(op, lanes, allow_parked, out)) bad = true;
     return !bad;
   };
   const auto out_of_bounds = [&] { return isa(inst.offset, "register range out of bounds"); };
@@ -145,6 +151,13 @@ std::expected<std::optional<Effects>, ShaderError> effects(const Instruction& in
       mask(w, kExec);
     }
     if (writes_scc(inst.encoding, name)) w.push_back(Reg::scc());
+    if (name == "s_setreg_imm32_b32" || name == "s_setreg_b32") {
+      const auto bits = sop->imm ? gfx10::mode_bits(*sop->imm) : std::nullopt;
+      if (bits && bits->contains(gfx10::kModeIeee)) w.push_back(Reg::mode_ieee());
+    } else if (name == "s_getreg_b32") {
+      const auto bits = sop->imm ? gfx10::mode_bits(*sop->imm) : std::nullopt;
+      if (bits && *bits == gfx10::ModeBits{gfx10::kModeIeee, gfx10::kModeIeee + 1}) r.push_back(Reg::mode_ieee());
+    }
   } else if (std::holds_alternative<gf::Sopp>(fields)) {
     if (name == "s_cbranch_scc0" || name == "s_cbranch_scc1") {
       r.push_back(Reg::scc());
@@ -268,11 +281,14 @@ std::expected<std::optional<Effects>, ShaderError> effects(const Instruction& in
   }
 #undef REGS
   if (vector) mask(r, kExec);
-  std::vector<Reg> unique;
-  unique.reserve(r.size());
-  for (const Reg reg : r)
-    if (!contains_v(unique, reg)) unique.push_back(reg);
-  return std::optional<Effects>(Effects{std::move(unique), std::move(w)});
+  const auto dedupe = [](const std::vector<Reg>& regs) {
+    std::vector<Reg> unique;
+    unique.reserve(regs.size());
+    for (const Reg reg : regs)
+      if (!contains_v(unique, reg)) unique.push_back(reg);
+    return unique;
+  };
+  return std::optional<Effects>(Effects{dedupe(r), dedupe(w)});
 }
 
 // ---- register sets --------------------------------------------------------
@@ -513,8 +529,10 @@ std::vector<Move> unspill(std::vector<Instruction>& list, const std::vector<usiz
       for (usize k = 0; k < n_reads + writes.size(); ++k) {
         const Reg reg = k < n_reads ? reads[k] : writes[k - n_reads];
         if (relative && k < n_reads && reg.is_v()) continue;
-        if (reg.is_s()) used[reg.n()] = true;
-        else if (reg.is_v() && park && park->reg == reg.n()) stores[reg.n()] = true;
+        if (reg.is_s()) {
+          if (usize{reg.n()} >= used.size()) return {};
+          used[reg.n()] = true;
+        } else if (reg.is_v() && park && park->reg == reg.n()) stores[reg.n()] = true;
         else if (reg.is_v()) other[reg.n()] = true;
       }
     }
@@ -1185,6 +1203,7 @@ std::expected<Program, ShaderError> build(std::span<const u8> code, bool wave64,
   };
   std::vector<Block> blocks;
   for (const usize offset : leaders) blocks.push_back(Block{offset, {}, {}, {}, Exit::end()});
+  bool writes_ieee = false;
   for (usize n = 0; n < list.size(); ++n) {
     Instruction& machine = list[n];
     const gfx10::Flow flow = flows[n];
@@ -1236,7 +1255,16 @@ std::expected<Program, ShaderError> build(std::span<const u8> code, bool wave64,
     }
     auto eff = effects(machine, fields, name, lanes, vgprs);
     if (!eff) return std::unexpected(eff.error());
-    if (*eff) blocks[b].insts.push_back(make_inst(std::move(machine), std::move(fields), std::move(**eff)));
+    if (*eff) {
+      const auto& w = (**eff).second;
+      writes_ieee = writes_ieee || (!w.empty() && w.back() == Reg::mode_ieee());
+      blocks[b].insts.push_back(make_inst(std::move(machine), std::move(fields), std::move(**eff)));
+    }
+  }
+  if (writes_ieee) {
+    for (auto& block : blocks)
+      for (auto& inst : block.insts)
+        if (inst.name() == "v_med3_f32") inst.reads.emplace_back(Reg::mode_ieee(), kNone);
   }
   link(blocks);
   if (!blocks[0].preds.empty()) return unsupported(0, "a branch to the program entry");
@@ -1572,7 +1600,8 @@ std::optional<Program> without_skips(const Program& p, bool deep) {
     // the join sees no scalar the region changed
     const Block& join = p.blocks[target];
     for (const auto& phi : join.phis) {
-      const bool scalar = phi.reg.is_scc() || (phi.reg.is_s() && phi.reg.n() != 126 && phi.reg.n() != 127);
+      const bool scalar = phi.reg.is_scc() || phi.reg.is_mode_ieee() ||
+                          (phi.reg.is_s() && phi.reg.n() != 126 && phi.reg.n() != 127);
       if (!scalar || (deep && !live.contains(phi.value))) continue;
       std::vector<Value> before;
       for (usize i = 0; i < join.preds.size(); ++i)

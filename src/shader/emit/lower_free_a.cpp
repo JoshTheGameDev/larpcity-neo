@@ -24,30 +24,42 @@ namespace detail {
 thread_local Switches switches;
 }  // namespace detail
 
-std::expected<Lowered, ShaderError> lower(const Parts& parts) {
-  // (not ported: diagnostics, the profiler zone)
+namespace {
+
+template <class F>
+std::expected<Lowered, ShaderError> guarded(F&& body) {
   try {
-    const auto options = parts.options.direct_words ? emit::shader_opt() : 0u;
-    const bool dense = (options & kOptDense) != 0;
-    const auto ordinary = [&] {
-      Parts plain = parts;
-      plain.options.direct_words = false;
-      return lower(plain);
-    };
-    if (!emit::word_stage_allowed(options, parts.native.stage == HwStage::Cs)) return ordinary();
-    // Do not lower twice when a fixed table entry is impossible.
-    if (dense && std::ranges::none_of(parts.native.used, [](const auto& u) {
-          return u.root == RootType::Table && u.table_offset_dwords < 8u * 16384 &&
-                 u.table_offset_dwords % 8 == 0;
-        })) return ordinary();
-    Fixed fixed(parts);
+    return body();
+  } catch (const Panic&) {
+    return std::unexpected(ShaderError::unsupported(0, kPanicked));
+  } catch (const WhyErr&) {
+    // (never in a correct port: every Why is converted where the Rust converts it)
+    return std::unexpected(ShaderError::unsupported(0, kPanicked));
+  } catch (const std::out_of_range&) {
+    return std::unexpected(ShaderError::unsupported(0, kPanicked));
+  } catch (const std::bad_optional_access&) {
+    return std::unexpected(ShaderError::unsupported(0, kPanicked));
+  } catch (const std::bad_variant_access&) {
+    return std::unexpected(ShaderError::unsupported(0, kPanicked));
+  }
+}
+
+std::expected<Lowered, ShaderError> lower_ordinary(const Parts& parts) {
+  Parts plain = parts;
+  plain.options.direct_words = false;
+  return lower(plain);
+}
+
+std::expected<Lowered, ShaderError> lower_with_ieee(const Parts& parts, Fixed& fixed, const IeeeUses& ieee,
+                                                    bool dense) {
+  return guarded([&]() -> std::expected<Lowered, ShaderError> {
     std::map<Value, Why> bad;
     std::set<usize> ask, together, wavewise;
     for (;;) {
       // The kills are counted for the attempt that stands, not for each one tried.
       detail::switches.live_quads = {0, 0};
       try {
-        auto result = Lower(parts, fixed, bad, ask, together, wavewise).run();
+        auto result = Lower(parts, fixed, ieee, bad, ask, together, wavewise).run();
         // The runtime uses the presence of direct words to restore the
         // original layout for replacements. Never expose a compact layout
         // without that marker, even if no eligible entry was encountered.
@@ -55,7 +67,7 @@ std::expected<Lowered, ShaderError> lower(const Parts& parts) {
             std::ranges::none_of(result.user_data, [](const auto& u) {
               return static_cast<u32>(u.root) == resource::kUserTableWord;
             })) {
-          return ordinary();
+          return lower_ordinary(parts);
         }
         return result;
       } catch (const JoinRetries& retries) {
@@ -86,18 +98,35 @@ std::expected<Lowered, ShaderError> lower(const Parts& parts) {
         }
       }
     }
-  } catch (const Panic&) {
-    return std::unexpected(ShaderError::unsupported(0, kPanicked));
-  } catch (const WhyErr&) {
-    // (never in a correct port: every Why is converted where the Rust converts it)
-    return std::unexpected(ShaderError::unsupported(0, kPanicked));
-  } catch (const std::out_of_range&) {
-    return std::unexpected(ShaderError::unsupported(0, kPanicked));
-  } catch (const std::bad_optional_access&) {
-    return std::unexpected(ShaderError::unsupported(0, kPanicked));
-  } catch (const std::bad_variant_access&) {
-    return std::unexpected(ShaderError::unsupported(0, kPanicked));
-  }
+  });
+}
+
+}  // namespace
+
+std::expected<Lowered, ShaderError> lower(const Parts& parts) {
+  // (not ported: diagnostics, the profiler zone)
+  return guarded([&]() -> std::expected<Lowered, ShaderError> {
+    const auto options = parts.options.direct_words ? emit::shader_opt() : 0u;
+    const bool dense = (options & kOptDense) != 0;
+    if (!emit::word_stage_allowed(options, parts.native.stage == HwStage::Cs)) return lower_ordinary(parts);
+    // Do not lower twice when a fixed table entry is impossible.
+    if (dense && std::ranges::none_of(parts.native.used, [](const auto& u) {
+          return u.root == RootType::Table && u.table_offset_dwords < 8u * 16384 &&
+                 u.table_offset_dwords % 8 == 0;
+        })) return lower_ordinary(parts);
+    Fixed fixed(parts);
+    auto exact = lower_with_ieee(parts, fixed, fixed.ieee, dense);
+    if (parts.native.stage != HwStage::Cs && fixed.ieee.runtime_med3 && !exact &&
+        exact.error().kind == ShaderError::Unsupported) {
+      // Graphics stages cannot widen branches to a console wave. Also, a runtime MODE update inside a whole-wave
+      // section can prevent its usual reduction from lowering. Keep the previous MED3 in those shaders. Exact
+      // s_getreg reads still need a value.
+      const IeeeUses ieee = IeeeUses::find(parts.p, fixed.float_modes, fixed.phi_at, fixed.readers, false);
+      (void)take_needs();
+      if (auto shader = lower_with_ieee(parts, fixed, ieee, dense)) return shader;
+    }
+    return exact;
+  });
 }
 
 // The f16 bits of inline float constant `c` (240..=248: 0.5, -0.5, 1.0,
@@ -231,6 +260,38 @@ Fixed::Fixed(const Parts& x) {
   }
   std::vector<ir::Left> left_out = ir::left(p);
   readers = Readers::of(p, x.res);
+  // Compute once across lowering retries. Follow existing def-use edges instead
+  // of rescanning every block for each loop back edge. EXEC is control, not data.
+  if (const auto* cs = std::get_if<ComputeIo>(&x.native.io); cs && cs->lds_bytes() != 0) {
+    std::vector<Value> work;
+    const auto push = [&](Value v) {
+      if (group_values.insert(v).second) work.push_back(v);
+    };
+    const auto mask = [](Reg r) { return r == Reg::s(ir::kExec) || r == Reg::s(ir::kExec + 1); };
+    for (const auto& [v, input] : x.io.inputs)
+      if (input.kind == io::Input::GroupId) push(v);
+    while (!work.empty()) {
+      const Value v = work.back();
+      work.pop_back();
+      if (auto it = readers.phis.find(v); it != readers.phis.end()) {
+        for (Value dst : it->second) {
+          const auto [b, i] = phi_at.at(dst);
+          if (!mask(p.blocks[b].phis[i].reg)) push(dst);
+        }
+      }
+      const auto sites = readers.insts.find(v);
+      if (sites == readers.insts.end()) continue;
+      for (const auto& [b, i] : sites->second) {
+        const Inst& inst = p.blocks[b].insts[i];
+        if (!std::holds_alternative<fields::Sop>(inst.fields) &&
+            !std::holds_alternative<gfx10::Valu>(inst.fields)) continue;
+        if (!std::ranges::any_of(inst.reads, [&](const auto& r) { return r.second == v && !mask(r.first); }))
+          continue;
+        for (const auto& [reg, dst] : inst.writes)
+          if (!mask(reg)) push(dst);
+      }
+    }
+  }
   for (const auto& param : x.res.params) params.insert_or_assign(param.value, std::pair{param.param, param.dword});
   for (const resource::Descriptor& d : x.res.descriptors) {
     descriptors.insert_or_assign(std::pair{d.site, d.role == Role::Sampler}, &d.source);
@@ -247,14 +308,19 @@ Fixed::Fixed(const Parts& x) {
       for (const Site& s : interp.first) interps.try_emplace(s, &interp);
     }
   }
+  bool has_ieee_write = false;
   for (usize b = 0; b < p.blocks.size(); ++b) {
     const ir::Block& block = p.blocks[b];
     for (const Inst& i : block.insts) {
-      for (const auto& w : i.writes) def_block.insert_or_assign(w.second, b);
+      for (const auto& w : i.writes) {
+        has_ieee_write = has_ieee_write || w.first.is_mode_ieee();
+        def_block.insert_or_assign(w.second, b);
+      }
     }
     for (const ir::Phi& phi : block.phis) def_block.insert_or_assign(phi.value, b);
   }
-  round16 = lower::round16(p);
+  float_modes = lower::float_modes(p);
+  if (has_ieee_write) ieee = IeeeUses::find(p, float_modes, phi_at, readers, true);
   if (!left_out.empty()) {
     if (const std::vector<bool>* whole = whole_blocks(x.st)) every = *whole;
   }
@@ -309,55 +375,65 @@ bool computed_with_readers(const Program& p, const Readers& readers, Value v, u3
   return false;
 }
 
-// The round mode of 16-bit float results (MODE bits 3:2: 0 nearest even, 3 toward zero)
-// after `inst`, from `mode` before it (none: not known). The title writes that field
-// alone, with a constant (`s_setreg_imm32_b32 hwreg(HW_REG_MODE, 2, 2)`, 0 or 3).
-std::optional<u8> round16_after(const Inst& inst, std::optional<u8> mode) {
+IeeeMode IeeeMode::join(IeeeMode other) const noexcept {
+  if (kind == Unknown || other.kind == Unknown) return {};
+  if (kind == Fixed && other.kind == Fixed && on == other.on) return *this;
+  return runtime();
+}
+
+// The MODE fields after `inst`, from these before it. The title writes the 16-bit round mode alone, with a
+// constant (`s_setreg_imm32_b32 hwreg(HW_REG_MODE, 2, 2)`, 0 or 3).
+FloatMode FloatMode::after(const Inst& inst) const {
+  FloatMode mode = *this;
   const std::string_view name = inst.name();
   if (name == "s_round_mode") {
-    if (const auto* sopp = std::get_if<fields::Sopp>(&inst.fields)) return static_cast<u8>(sopp->imm >> 2 & 3);
+    if (const auto* sopp = std::get_if<fields::Sopp>(&inst.fields)) mode.round16 = static_cast<u8>(sopp->imm >> 2 & 3);
     return mode;
   }
   if (name == "s_setreg_imm32_b32" || name == "s_setreg_b32") {
     const auto* sop = std::get_if<fields::Sop>(&inst.fields);
     if (sop == nullptr || !sop->imm) return mode;
-    const u32 h = *sop->imm;
-    const u32 id = h & 0x3F, off = h >> 6 & 0x1F, size = (h >> 11 & 0x1F) + 1;
-    // (register 1 is MODE; a write that misses bits 3:2 leaves them)
-    if (id != 1 || off >= 4 || off + size <= 2) return mode;
-    if (!sop->src.empty() && sop->src[0].kind == Operand::Literal && off <= 2 && off + size >= 4) {
-      return static_cast<u8>(sop->src[0].literal >> (2 - off) & 3);
+    const std::optional<gfx10::ModeBits> bits = gfx10::mode_bits(*sop->imm);
+    if (!bits) return mode;
+    std::optional<u32> literal;
+    if (!sop->src.empty() && sop->src[0].kind == Operand::Literal) literal = sop->src[0].literal;
+    if (bits->start < 4 && bits->end > 2) {
+      if (bits->start <= 2 && bits->end >= 4) {
+        mode.round16 = literal ? std::optional<u8>(static_cast<u8>(*literal >> (2 - bits->start) & 3)) : std::nullopt;
+      } else {
+        mode.round16 = std::nullopt;
+      }
     }
-    return std::nullopt;
+    if (bits->contains(gfx10::kModeIeee)) {
+      mode.ieee = literal ? IeeeMode::fixed(((*literal >> (gfx10::kModeIeee - bits->start)) & 1) != 0)
+                          : IeeeMode::runtime();
+    }
   }
   return mode;
 }
 
-// The round mode of 16-bit float results each block starts with: nearest even at the
-// program's start, then as the MODE writes on the way set it; none where paths that set
-// it differently join (or a write is not a constant). (The start: every program record of
-// the title holds 0xC0 at +0x44, read as its FLOAT_MODE: every rounding to nearest even.)
-std::vector<std::optional<u8>> round16(const Program& p) {
-  // None: not reached yet; Some(m): the mode (m None: not known).
-  std::vector<std::optional<std::optional<u8>>> entry(p.blocks.size());
-  if (entry.empty()) panic("round16: a program without blocks");
-  entry[0] = std::optional<u8>(u8{0});
+FloatMode FloatMode::join(const FloatMode& other) const noexcept {
+  return {round16 == other.round16 ? round16 : std::nullopt, ieee.join(other.ieee)};
+}
+
+// The MODE fields at each block's entry: nearest even 16-bit rounding at the program's start, then as the MODE
+// writes on the way set them; unknown where paths that set them differently join (or a write is not a constant).
+// (The start: every program record of the title holds 0xC0 at +0x44, read as its FLOAT_MODE: every rounding to
+// nearest even.)
+std::vector<FloatMode> float_modes(const Program& p) {
+  // None: not reached yet.
+  std::vector<std::optional<FloatMode>> entry(p.blocks.size());
+  if (entry.empty()) panic("float_modes: a program without blocks");
+  entry[0] = FloatMode::initial();
   const std::vector<usize> order = ir::reverse_postorder(p.blocks);
   for (;;) {
     bool changed = false;
     for (usize b : order) {
       if (!entry[b]) continue;
-      std::optional<u8> m = *entry[b];
-      for (const Inst& inst : p.blocks[b].insts) m = round16_after(inst, m);
+      FloatMode m = *entry[b];
+      for (const Inst& inst : p.blocks[b].insts) m = m.after(inst);
       for (usize s : p.blocks[b].exit.successors()) {
-        std::optional<std::optional<u8>> next;
-        if (!entry[s]) {
-          next = m;
-        } else if (*entry[s] == m) {
-          continue;
-        } else {
-          next = std::optional<u8>();
-        }
+        const std::optional<FloatMode> next = entry[s] ? entry[s]->join(m) : m;
         if (entry[s] != next) {
           entry[s] = next;
           changed = true;
@@ -365,12 +441,49 @@ std::vector<std::optional<u8>> round16(const Program& p) {
       }
     }
     if (!changed) {
-      std::vector<std::optional<u8>> out;
+      std::vector<FloatMode> out;
       out.reserve(entry.size());
-      for (const auto& e : entry) out.push_back(e ? *e : std::optional<u8>());
+      for (const auto& e : entry) out.push_back(e ? *e : FloatMode{});
       return out;
     }
   }
+}
+
+IeeeUses IeeeUses::find(const Program& p, std::span<const FloatMode> entry,
+                        const ir::ValueMap<std::pair<usize, usize>>& phi_at, const Readers& readers,
+                        bool enable_runtime_med3) {
+  IeeeUses result;
+  std::vector<Value> pending;
+  for (usize b = 0; b < p.blocks.size(); ++b) {
+    const ir::Block& block = p.blocks[b];
+    FloatMode mode = entry[b];
+    for (usize i = 0; i < block.insts.size(); ++i) {
+      const Inst& inst = block.insts[i];
+      const std::optional<Value> value = inst.read(Reg::mode_ieee());
+      if (value && std::ranges::any_of(inst.writes, [&](const auto& w) { return readers.has_read(w.second); })) {
+        const bool readback = inst.name() == "s_getreg_b32";
+        if (mode.ieee.kind == IeeeMode::Runtime && (readback || enable_runtime_med3)) {
+          pending.push_back(*value);
+          result.reads.insert({b, i});
+          result.runtime_med3 = result.runtime_med3 || !readback;
+        } else if (mode.ieee.kind == IeeeMode::Fixed && readback) {
+          result.reads.insert({b, i});
+        }
+      }
+      mode = mode.after(inst);
+    }
+  }
+  while (!pending.empty()) {
+    const Value value = pending.back();
+    pending.pop_back();
+    if (result.runtime.insert(value).second) {
+      if (const auto at = phi_at.find(value); at != phi_at.end()) {
+        const auto& args = p.blocks[at->second.first].phis[at->second.second].args;
+        pending.insert(pending.end(), args.begin(), args.end());
+      }
+    }
+  }
+  return result;
 }
 
 // ---- the switches ----
@@ -675,7 +788,13 @@ bool is_type_neutral_passthrough(const Inst& u, std::span<const Reg> regs) {
   }
   if (const auto* ds = std::get_if<fields::Ds>(&u.fields)) {
     if (!one_of(name, {"ds_swizzle_b32", "ds_bpermute_b32"})) return false;
+    // `ds_swizzle_b32` takes its source value in the address field; `ds_bpermute_b32`'s is in `data`.
+    const bool swizzle = name == "ds_swizzle_b32";
     for (Reg r : regs) {
+      if (swizzle) {
+        if (!has(ds->addr, r)) return false;
+        continue;
+      }
       bool in_data = false;
       for (const Operand& d : ds->data) in_data = in_data || operand_has_reg(d, r);
       if (!(in_data && !has(ds->addr, r))) return false;
@@ -736,6 +855,8 @@ bool is_int_only_consumer(const Inst& u, std::span<const Reg> regs) {
     return true;
   }
   if (const auto* ds = std::get_if<fields::Ds>(&u.fields)) {
+    // `ds_swizzle_b32`'s address field holds its source value, not an address.
+    if (name == "ds_swizzle_b32") return false;
     for (Reg r : regs) {
       bool in_data = false;
       for (const Operand& d : ds->data) in_data = in_data || operand_has_reg(d, r);

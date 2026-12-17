@@ -229,6 +229,47 @@ TEST(gpu_host_sends_clock_observes_only_outstanding_graphics_copy_waits) {
   g_completed = 0;
 }
 
+TEST(gpu_host_sends_card_sent_does_not_publish_a_failed_signal) {
+  ho::detail::reset_card_clock();
+  ho::CardClock* clock = nullptr;
+  with_stand_ins([&clock](ho::Host& host) {
+    auto calls = lists();
+    calls.create_fence = [](ID3D12Device*) { return reinterpret_cast<ID3D12Fence*>(&g_graphics); };
+    calls.spawn = [](std::string, std::function<void()>) -> std::optional<std::string> { return std::nullopt; };
+    ho::set_lists_calls(calls);
+    clock = ho::card_clock(host);
+    REQUIRE(clock && clock == ho::current_card_clock());
+    auto sends = ho::send_calls();
+    sends.signal = [](void* queue, void* fence, u64 value) -> std::expected<void, ho::WinError> {
+      say(std::format("signal {} {} {}", name(queue), name(fence), value));
+      return std::unexpected(ho::error_from_hresult(static_cast<i32>(0x8876'017C)));
+    };
+    ho::set_send_calls(sends);
+    const auto idle = clock->state.idle[0];
+    const auto err = ho::error_from_hresult(static_cast<i32>(0x8876'017C));
+    g_said.clear();
+    ho::card_sent(host, 0);
+    const std::vector<std::string> want{
+        "signal G G 1",
+        std::format("log the card's clock fence could not be signalled on the graphics queue ({})",
+                    ho::error_text(err))};
+    CK(g_said == want);
+    CK(clock->state.sent[0] == 0 && clock->state.idle[0] == idle && clock->state.gaps.sends == 0);
+    // The failed send did not take a value: the next one signals and commits 1.
+    sends.signal = [](void* queue, void* fence, u64 value) -> std::expected<void, ho::WinError> {
+      say(std::format("signal {} {} {}", name(queue), name(fence), value));
+      return {};
+    };
+    ho::set_send_calls(sends);
+    g_said.clear();
+    ho::card_sent(host, 0);
+    CK(g_said == std::vector<std::string>{"signal G G 1"});
+    CK(clock->state.sent[0] == 1 && !clock->state.idle[0] && clock->state.gaps.sends == 1);
+  });
+  ho::detail::reset_card_clock();
+  delete clock;
+}
+
 TEST(gpu_host_sends_no_list) {
   g_opt = false;
   g_no_list = true;

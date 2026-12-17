@@ -572,7 +572,9 @@ void Lower::buffer(const ir::Inst& inst, usize b, usize i) {
     if (typed) {
       // shortcut: typed stores are taken to write all four channels
       // of a float format.
-      if (count != 4 || offen || offset != 0) fail("a typed buffer store of some channels or at an offset");
+      if (count != 4 || offen || off.kind == V::Inst || offset != 0) {
+        fail("a typed buffer store of some channels or at an offset");
+      }
       if (scalar_uint) {
         // DXIL requires a full typed-store mask even for a scalar UAV.
         args.push_back(handle(site, src, false, {10u | u, 0x105u}));

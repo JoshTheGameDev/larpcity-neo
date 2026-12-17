@@ -457,6 +457,32 @@ TEST(gpu_host_submit_not_sent) {
   g_host = nullptr;
 }
 
+TEST(gpu_host_submit_failed_required_sync_stops) {
+  const Saved saved;
+  stand_tables();
+  ho::Host host;
+  g_host = &host;
+  auto k = ho::submit_calls();
+  k.repeat = [](const HostList& l) {
+    gp::list::Repeat repeat{};
+    repeat.syncs = list_id(l) == 1;
+    repeat.again = list_id(l) == 1;
+    return repeat;
+  };
+  k.sync_list = [](ho::Host&, u64) -> ID3D12CommandList* {
+    note("sync_list");
+    return nullptr;
+  };
+  k.fail = [](std::string what) { note("fail " + what); };
+  ho::set_submit_calls(k);
+  g_log.clear();
+  const std::vector<const HostList*> runs = lists(1);
+  CHECK(!ho::submit(host, runs, true, false, 0, {}).has_value());
+  CHECK(g_log == "sync_list\nfail a repeated list's required sync could not be recorded\n");
+  CHECK(lock_free(host));
+  g_host = nullptr;
+}
+
 TEST(gpu_host_submit_fill_hooks) {
   const Saved saved;
   const auto order = ho::execute_calls().order;

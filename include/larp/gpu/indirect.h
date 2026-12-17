@@ -42,7 +42,12 @@ namespace larp::gpu::indirect {
 
 // The parts bound_split makes of a dispatch, the most groups of each, and the
 // bytes between them (draw_dispatch.h's kSplit/kPart/kPartBytes are these).
-inline constexpr u32 kSplit = 2;
+// Four parts hold the final gather at every render size the layer gives: 8
+// groups for each 16x16 tile are 153,920 at 2960x1664 and 259,200 at
+// 3840x2160, and a record over what the parts hold runs its first 65,535
+// groups alone (the clamp), so the tiles after them keep what they showed
+// before (upstream larp #716).
+inline constexpr u32 kSplit = 4;
 inline constexpr u32 kPart = 65'535;
 inline constexpr u64 kPartBytes = 12;
 // Bits of the clamp's `has_count`: one dispatch in parts.
@@ -130,7 +135,16 @@ template <class A, class C, class L, class R>
   const auto bytes = validate_layout(spec, src_offset, count_offset);
   if (!bytes) return false;
   const u64 src_base = a.gpu(src);
-  const u64 dst_gpu = a.gpu(dst) + dst_at;
+  const auto address_range = [](u64 base, u64 offset, u64 size) -> std::optional<u64> {
+    if (offset > ~u64{0} - base) return std::nullopt;
+    const u64 first = base + offset;
+    if (size > ~u64{0} - first) return std::nullopt;
+    return first;
+  };
+  const auto dst_address = address_range(a.gpu(dst), dst_at, *bytes);
+  const auto src_address = address_range(src_base, src_offset, *bytes);
+  if (!dst_address || !src_address) return false;
+  const u64 dst_gpu = *dst_address;
   if (src_base % 4 != 0 || dst_gpu % 4 != 0 || budget % 4 != 0) return false;
   constexpr u64 kU32 = 0xFFFF'FFFFull;
   u64 src_gpu = 0;
@@ -139,8 +153,7 @@ template <class A, class C, class L, class R>
     src_gpu = src_base;
     args_offset = static_cast<u32>(src_offset);
   } else {
-    if (src_offset > ~u64{0} - src_base) return false;
-    src_gpu = src_base + src_offset;
+    src_gpu = *src_address;
     args_offset = 0;
   }
   u64 count_gpu = src_gpu;
@@ -150,13 +163,14 @@ template <class A, class C, class L, class R>
     const u64 base = a.gpu(count->first);
     if (base % 4 != 0) return false;
     const u64 off = count->second;
+    const auto count_address = address_range(base, off, sizeof(u32));
+    if (!count_address) return false;
     if (off <= ~u64{0} - 4 && off + 4 <= kU32) {
       count_gpu = base;
       has_count = 1;
       count_at = static_cast<u32>(off);
     } else {
-      if (off > ~u64{0} - base) return false;
-      count_gpu = base + off;
+      count_gpu = *count_address;
       has_count = 1;
       count_at = 0;
     }

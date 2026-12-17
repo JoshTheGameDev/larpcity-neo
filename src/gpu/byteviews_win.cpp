@@ -134,8 +134,9 @@ bool srv(ID3D12Device* device, ID3D12Resource* buffer, const D3D12_SHADER_RESOUR
   const BufferView view{static_cast<u32>(desc->Format),      desc->Shader4ComponentMapping,
                         desc->Buffer.FirstElement,           desc->Buffer.NumElements,
                         desc->Buffer.StructureByteStride,    static_cast<u32>(desc->Buffer.Flags)};
-  const ByteDesc by_bytes_desc = by_bytes(view, element);
-  const HRESULT made = by->create(by->device, buffer, &by_bytes_desc, handle);
+  const auto by_bytes_desc = try_by_bytes(view, element);
+  if (!by_bytes_desc) return false;
+  const HRESULT made = by->create(by->device, buffer, &*by_bytes_desc, handle);
   if (FAILED(made)) {
     static std::atomic<bool> said{false};
     if (!said.exchange(true)) {
@@ -143,8 +144,8 @@ bool srv(ID3D12Device* device, ID3D12Resource* buffer, const D3D12_SHADER_RESOUR
       log_text(Level::Warn, "larp_gpu::byteviews",
                std::format("buffer view by byte offset: refused, its slot cannot be used error={} format={} "
                            "offset={:#x} size={:#x} stride={} flags={}",
-                           host::error_text(e), by_bytes_desc.format, by_bytes_desc.offset, by_bytes_desc.size,
-                           by_bytes_desc.stride, by_bytes_desc.flags));
+                           host::error_text(e), by_bytes_desc->format, by_bytes_desc->offset, by_bytes_desc->size,
+                           by_bytes_desc->stride, by_bytes_desc->flags));
     }
     return false;
   }

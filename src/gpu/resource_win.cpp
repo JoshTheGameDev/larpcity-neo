@@ -398,7 +398,8 @@ struct Tables {
   // object alive during setup but cannot own the CPU pointer afterwards.
   std::map<usize, u32> textures;
   std::mutex targets_mu;
-  std::map<u64, usize> targets_at;
+  // Every live writer at the address, oldest first.
+  std::map<u64, std::vector<usize>> targets_at;
   std::mutex addressed_mu;
   std::map<u64, std::vector<usize>> addressed;
   std::mutex placed_mu;
@@ -654,7 +655,7 @@ std::optional<HostMade> host_texture(const ResourceDesc& desc, u32 state, const 
       // In a live heap at an offset of its layout's.
       const HRESULT made = device->CreatePlacedResource2(pool_heap.p, pool_offset, &desc1,
                                                          static_cast<D3D12_BARRIER_LAYOUT>(state), clear_ptr, count,
-                                                         castable, __uuidof(ID3D12Resource),
+                                                         const_cast<DXGI_FORMAT*>(castable), __uuidof(ID3D12Resource),
                                                          reinterpret_cast<void**>(&texture.p));
       if (SUCCEEDED(made) && texture.p != nullptr && g_hooks.poolheap_hold != nullptr &&
           g_hooks.poolheap_hold(texture.p, pool_heap.p)) {
@@ -674,7 +675,7 @@ std::optional<HostMade> host_texture(const ResourceDesc& desc, u32 state, const 
     // then color or depth and stencil), the formats as many as given.
     error = device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc1,
                                              static_cast<D3D12_BARRIER_LAYOUT>(state), clear_ptr, nullptr, count,
-                                             castable, __uuidof(ID3D12Resource),
+                                             const_cast<DXGI_FORMAT*>(castable), __uuidof(ID3D12Resource),
                                              reinterpret_cast<void**>(&texture.p));
     if (FAILED(error)) texture.reset();
     return texture;
@@ -876,6 +877,34 @@ Made hosted(This self, bool make) {
   return r.host.made;
 }
 
+// The raw resources of a made host side, borrowed from it.
+HostResources borrow_of(const Made& made) {
+  if (!made) return {};
+  HostResources out;
+  out.host = made.host->texture;
+  if (made.twin != nullptr) {
+    out.twin = made.twin->colour != nullptr ? made.twin->colour->texture : nullptr;
+    out.plane = made.twin->plane != nullptr ? made.twin->plane->texture : nullptr;
+  }
+  return out;
+}
+
+// The host resources of title texture `self`, borrowed: made now if `make`
+// says so. A made host side is read under the shared lock without copying
+// its shared ownership; otherwise the owning path makes it.
+HostResources borrowed(This self, bool make) {
+  if (self == nullptr) return {};
+  Resource& r = res(self);
+  if (r.desc.dimension == kBuffer) return {};
+  {
+    std::shared_lock lock(r.host.mu);
+    if (r.host.made) return borrow_of(r.host.made);
+    if (!make || r.host.refused.load(std::memory_order_relaxed)) return {};
+  }
+  const Made made = hosted(self, true);
+  return borrow_of(made);
+}
+
 // ---- Creation ----
 
 constexpr HeapProperties kDefaultHeap = {1, 0, 0, 1, 1};
@@ -911,7 +940,7 @@ Hresult hand_out_resource(const ResourceDesc& desc, const HeapProperties& heap, 
     if (!fills(desc)) {
       {
         std::lock_guard lock(t.targets_mu);
-        t.targets_at[data] = at;
+        t.targets_at[data].push_back(at);
       }
       object_changed(data);
     }
@@ -1121,9 +1150,11 @@ Resource::~Resource() {
     if (!fills(desc)) {
       std::lock_guard lock(t.targets_mu);
       const u64 at = reinterpret_cast<u64>(data());
-      if (const auto it = t.targets_at.find(at); it != t.targets_at.end() && it->second == self) {
-        t.targets_at.erase(it);
-        object_changed(at);
+      if (const auto it = t.targets_at.find(at); it != t.targets_at.end()) {
+        const bool current = it->second.back() == self;
+        std::erase(it->second, self);
+        if (it->second.empty()) t.targets_at.erase(it);
+        if (current) object_changed(at);
       }
     }
     // One the title created at an address (those texture_at makes are
@@ -1792,12 +1823,12 @@ bool host_waits(This self) {
   return !r.host.made && !r.host.refused.load(std::memory_order_relaxed);
 }
 
+HostResources host_resources(This self) { return borrowed(self, true); }
+
 ID3D12Resource* host_resource(This self) {
-  if (self == nullptr) return nullptr;
-  const Made made = hosted(self, true);
   // The resource holds the host copy until the title releases it (lists
   // and slots that name the texture hold it past that).
-  return made ? made.host->texture : nullptr;
+  return host_resources(self).host;
 }
 
 std::shared_ptr<HostTexture> host_copy(This self) {
@@ -1824,18 +1855,12 @@ bool host_copy_stated(This self) {
 }
 
 ID3D12Resource* twin_resource(This self) {
-  if (self == nullptr) return nullptr;
-  const Made made = hosted(self, true);
   // As in host_resource: the twin lives as long as the host copy, which a
   // depth texture keeps until the title releases it.
-  return made && made.twin != nullptr ? made.twin->colour->texture : nullptr;
+  return host_resources(self).twin;
 }
 
-ID3D12Resource* twin_plane_resource(This self) {
-  if (self == nullptr) return nullptr;
-  const Made made = hosted(self, true);
-  return made && made.twin != nullptr && made.twin->plane != nullptr ? made.twin->plane->texture : nullptr;
-}
+ID3D12Resource* twin_plane_resource(This self) { return host_resources(self).plane; }
 
 bool stands_in(This self) {
   if (self == nullptr) return false;
@@ -1867,7 +1892,7 @@ This alias_of(This self) {
   std::lock_guard lock(t.targets_mu);
   const auto it = t.targets_at.find(reinterpret_cast<u64>(r.data()));
   if (it == t.targets_at.end()) return nullptr;
-  const This other = as_this(it->second);
+  const This other = as_this(it->second.back());
   return same_shape(res(other).desc, r.desc) ? other : nullptr;
 }
 
@@ -1880,7 +1905,7 @@ std::optional<std::expected<Cast, Left>> cast_at(u64 address, const Words& desc,
     std::lock_guard lock(t.targets_mu);
     const auto it = t.targets_at.find(address);
     if (it == t.targets_at.end()) return std::nullopt;
-    written = as_this(it->second);
+    written = as_this(it->second.back());
     const ResourceDesc& w = res(written).desc;
     if (g_hooks.formatviews_pair == nullptr || !g_hooks.formatviews_pair(w.format, format)) return std::nullopt;
     if (!fills(read) || !one_texture(read) || !same_shape(w, read)) return std::unexpected(Left::Shape);

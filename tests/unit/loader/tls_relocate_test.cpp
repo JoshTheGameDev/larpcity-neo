@@ -153,33 +153,214 @@ TEST(tls_patch_bails_without_writing_when_thunk_out_of_reach) {
   CHECK(std::memcmp(code.data() + 5, nop4, 4) == 0);
 }
 
+namespace {
+// What a linker writes for a PE32+ optional header: 16 data directories, 240
+// bytes in all.
+constexpr usize kRvaCount = 108, kDirectories = 112, kDirectoriesRead = 6;
+constexpr u16 kOptionalSize = kDirectories + 8 * 16;
+constexpr usize kPe = 0x80;
+
+template <class T>
+void put(std::vector<u8>& b, usize at, T v) {
+  std::memcpy(b.data() + at, &v, sizeof v);
+}
+
+// The header fields every fixture shares: MZ, PE32+ magic, one section, a
+// full optional header (16 directories, all empty), and SizeOfImage (the
+// mapped length the walk bounds itself by). Returns the optional header
+// offset; the section table starts kOptionalSize bytes after it.
+usize headers(std::vector<u8>& b, u32 size_of_image) {
+  b[0] = 'M';
+  b[1] = 'Z';
+  put<u32>(b, 0x3C, static_cast<u32>(kPe));
+  std::memcpy(b.data() + kPe, "PE\0\0", 4);
+  put<u16>(b, kPe + 4, 0x8664);  // machine
+  put<u16>(b, kPe + 6, 1);       // sections
+  put<u16>(b, kPe + 20, kOptionalSize);
+  const usize optional = kPe + 24;
+  put<u16>(b, optional, 0x20B);
+  put<u32>(b, optional + 56, size_of_image);
+  put<u32>(b, optional + kRvaCount, 16);
+  return optional;
+}
+
+// search with nothing moved: only the layout is read.
+bool layout_ok(const std::vector<u8>& b) {
+  const auto found = relocate::search(reinterpret_cast<uptr>(b.data()), {});
+  return found.has_value();
+}
+bool layout_refused(const std::vector<u8>& b) {
+  const auto found = relocate::search(reinterpret_cast<uptr>(b.data()), {});
+  return !found.has_value() && found.error().code == relocate::MoveErrc::Headers;
+}
+}  // namespace
+
 // larp-loader relocate.rs test at 06c7b857: a relocation block whose size
 // runs past the directory is not walked. The block names page 0x2000, so the
 // entry an unbounded walk reads at the directory's end is a pointer slot in
 // the moved range, whose value points into the range: a false Pointer error.
 TEST(relocate_search_stops_at_the_relocation_directory_end) {
   std::vector<u8> bytes(0x3000, 0);
-  auto put16 = [&](usize at, u16 v) { std::memcpy(bytes.data() + at, &v, 2); };
-  auto put32 = [&](usize at, u32 v) { std::memcpy(bytes.data() + at, &v, 4); };
-  bytes[0] = 'M';
-  bytes[1] = 'Z';
-  const usize pe = 0x80;
-  put32(0x3C, static_cast<u32>(pe));
-  std::memcpy(bytes.data() + pe, "PE\0\0", 4);
-  put16(pe + 6, 1);     // sections
-  put16(pe + 20, 112);  // optional header size
-  const usize optional = pe + 24;
-  put16(optional, 0x20B);
-  const usize d = optional + 112 + 8 * 5;
-  put32(d, 0x1000);       // relocation directory
-  put32(d + 4, 8);        // its size
-  put32(0x1000, 0x2000);  // block page
-  put32(0x1004, 4096);    // block size: past the directory
-  put16(0x1008, 0xA000);  // a DIR64 entry behind the directory
+  const usize optional = headers(bytes, 0x3000);
+  const usize d = optional + kDirectories + 8 * 5;
+  put<u32>(bytes, d, 0x1000);       // relocation directory
+  put<u32>(bytes, d + 4, 8);        // its size
+  put<u32>(bytes, 0x1000, 0x2000);  // block page
+  put<u32>(bytes, 0x1004, 4096);    // block size: past the directory
+  put<u16>(bytes, 0x1008, 0xA000);  // a DIR64 entry behind the directory
   const uptr base = reinterpret_cast<uptr>(bytes.data());
   const u64 pointer = base + 0x2000;
   std::memcpy(bytes.data() + 0x2000, &pointer, 8);
   const relocate::Moved moved{0x2000, 0x100, 0x100, 0};
   const auto found = relocate::search(base, std::span(&moved, 1));
   CHECK(found.has_value());
+}
+
+// larp-loader relocate.rs tests (upstream #4383): every header, section,
+// exception-table and relocation read is bounded by SizeOfImage, and the
+// optional header must hold and count directories 3 and 5.
+TEST(relocate_full_optional_header_with_empty_directories_is_a_layout) {
+  std::vector<u8> bytes(0x2000, 0);
+  headers(bytes, 0x2000);
+  CHECK(layout_ok(bytes));
+}
+
+TEST(relocate_optional_header_holding_the_read_directories_is_enough) {
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  put<u16>(bytes, kPe + 20, static_cast<u16>(kDirectories + 8 * kDirectoriesRead));
+  put<u32>(bytes, optional + kRvaCount, 6);
+  CHECK(layout_ok(bytes));
+}
+
+TEST(relocate_truncated_optional_header_refuses_the_layout) {
+  // An optional header too short to hold directory 5 puts the relocation
+  // directory read in the section table. 112 is no directories at all; 152
+  // stops one entry short.
+  for (const u16 size : {u16{0}, u16{112}, u16{152}, static_cast<u16>(kDirectories + 8 * kDirectoriesRead - 1)}) {
+    std::vector<u8> bytes(0x2000, 0);
+    const usize optional = headers(bytes, 0x2000);
+    put<u16>(bytes, kPe + 20, size);
+    // Section-table bytes that would read as a relocation directory pointing
+    // at a DIR64 entry, were they trusted.
+    const usize d = optional + kDirectories + 8 * 5;
+    put<u32>(bytes, d, 0x1000);
+    put<u32>(bytes, d + 4, 10);
+    put<u32>(bytes, 0x1000, 0x1000);
+    put<u32>(bytes, 0x1004, 10);
+    put<u16>(bytes, 0x1008, 0xA000);
+    CHECK(layout_refused(bytes));
+  }
+}
+
+TEST(relocate_too_few_data_directories_refuses_the_layout) {
+  // The header has room for all 16, but says it holds fewer than 6:
+  // directory 5 is not there to read.
+  for (const u32 count : {0u, 3u, 5u}) {
+    std::vector<u8> bytes(0x2000, 0);
+    const usize optional = headers(bytes, 0x2000);
+    put<u32>(bytes, optional + kRvaCount, count);
+    CHECK(layout_refused(bytes));
+  }
+}
+
+TEST(relocate_exception_directory_past_the_image_refuses_the_layout) {
+  // The exception directory claims a size that runs far past the image:
+  // unbounded, the walk would try to collect gigabytes of function entries.
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  const usize d = optional + kDirectories + 8 * 3;
+  put<u32>(bytes, d, 0x1000);
+  put<u32>(bytes, d + 4, 0xFFFF'FFF0u);
+  CHECK(layout_refused(bytes));
+}
+
+TEST(relocate_relocation_directory_past_the_image_refuses_the_layout) {
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  const usize d = optional + kDirectories + 8 * 5;
+  put<u32>(bytes, d, 0x1000);
+  put<u32>(bytes, d + 4, 0x4000);
+  CHECK(layout_refused(bytes));
+}
+
+TEST(relocate_executable_section_past_the_image_refuses_the_layout) {
+  // Wrapping and merely overlong extents alike: both would become inverted or
+  // out-of-image ranges to slice code from.
+  const std::pair<u32, u32> cases[] = {{0xFFFF'F000u, 0x2000u}, {0x1000, 0x5000}};
+  for (const auto& [va, size] : cases) {
+    std::vector<u8> bytes(0x2000, 0);
+    const usize optional = headers(bytes, 0x2000);
+    const usize first = optional + kOptionalSize;
+    put<u32>(bytes, first + 8, size);              // VirtualSize
+    put<u32>(bytes, first + 12, va);               // VirtualAddress
+    put<u32>(bytes, first + 36, 0x2000'0000u);     // executable
+    CHECK(layout_refused(bytes));
+  }
+}
+
+TEST(relocate_wild_e_lfanew_refuses_the_layout_without_reading_it) {
+  // e_lfanew is title-controlled and read before the mapped length is known:
+  // a wild offset must fail closed inside the first-page bound.
+  std::vector<u8> bytes(0x2000, 0);
+  headers(bytes, 0x2000);
+  put<u32>(bytes, 0x3C, 0x7FFF'0000u);
+  CHECK(layout_refused(bytes));
+}
+
+TEST(relocate_dir64_slot_straddling_the_image_end_refuses_the_layout) {
+  // One DIR64 entry whose 8-byte slot crosses SizeOfImage: the layout refuses
+  // rather than dropping the entry, so no pointer is silently left
+  // unrelocated.
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  const usize d = optional + kDirectories + 8 * 5;
+  put<u32>(bytes, d, 0x1000);
+  put<u32>(bytes, d + 4, 10);
+  put<u32>(bytes, 0x1000, 0x1000);  // page RVA
+  put<u32>(bytes, 0x1004, 10);      // block size
+  put<u16>(bytes, 0x1008, (10u << 12) | 0xFFC);
+  CHECK(layout_refused(bytes));
+}
+
+TEST(relocate_odd_sized_relocation_block_refuses_the_layout) {
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  const usize d = optional + kDirectories + 8 * 5;
+  put<u32>(bytes, d, 0x1000);
+  put<u32>(bytes, d + 4, 9);
+  put<u32>(bytes, 0x1000, 0x1000);
+  put<u32>(bytes, 0x1004, 9);
+  put<u16>(bytes, 0x1008, 0xAFFC);
+  CHECK(layout_refused(bytes));
+}
+
+TEST(relocate_exception_entries_past_the_image_are_dropped_valid_ones_kept) {
+  std::vector<u8> bytes(0x2000, 0);
+  const usize optional = headers(bytes, 0x2000);
+  const usize d = optional + kDirectories + 8 * 3;
+  put<u32>(bytes, d, 0x1000);
+  put<u32>(bytes, d + 4, 24);
+  // Entry 0: inside the image. Entry 1 (begins 0x1100): end past SizeOfImage.
+  put<u32>(bytes, 0x1000, 0x1000);
+  put<u32>(bytes, 0x1004, 0x1010);
+  put<u32>(bytes, 0x100C, 0x1100);
+  put<u32>(bytes, 0x1010, 0x3000);
+  const u32 starts[] = {0x1000, 0x1100};
+  const auto ends = relocate::function_ends(reinterpret_cast<uptr>(bytes.data()), starts);
+  REQUIRE(ends.size() == 2);
+  REQUIRE(ends[0].has_value());
+  CHECK(*ends[0] == 0x1010);
+  CHECK(!ends[1].has_value());
+}
+
+TEST(relocate_leaf_function_within_256_bytes_of_the_image_end_stops_there) {
+  std::vector<u8> bytes(0x2100, 0);
+  headers(bytes, 0x2000);
+  std::memset(bytes.data() + 0x1F80, 0x90, 0x80);
+  bytes[0x2000] = 0xC3;
+  const u32 starts[] = {0x1F80};
+  const auto ends = relocate::function_ends(reinterpret_cast<uptr>(bytes.data()), starts);
+  REQUIRE(ends.size() == 1);
+  CHECK(!ends[0].has_value());
 }

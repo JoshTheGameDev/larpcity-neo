@@ -1,6 +1,6 @@
 // shader_replace.rs's use of the folder (gpu-mods-d-3): apply, untranslated, without_translation, heap_structures,
 // counts, the heap variant picked, and install() filling the pipelines' and descriptor::host's hook entries. See
-// gpu/shader_replace.h. Every outside call is a ReplaceCalls entry (shader_replace_win.cpp's real ones).
+// gpu/shader_replace.h. Every outside call is a ReplaceCalls entry (shader_replace_calls.cpp's real ones).
 #include <algorithm>
 #include <atomic>
 #include <format>

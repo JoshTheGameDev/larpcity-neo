@@ -34,6 +34,7 @@
 #include "heap_events.h"
 #include "hooks.h"
 #include "imports.h"
+#include "imports_report.h"
 #include "mips.h"
 #include "nvprofile.h"
 #include "prompts.h"
@@ -404,10 +405,12 @@ int run(const RunArgs& args, const nvprofile::StartHeap& heap) {
   // imports are bound as before.
   const loader::WithTitleDlls with_dlls(resolver, dlls);
   BindReport total;
+  imports_report::Report census;
   const auto bind = [&](std::string_view name, const LoadedImage& what) -> bool {
     Result<BindReport> report = what.bind_imports(with_dlls, policy);
     if (!report) return false;
     show(name, *report);
+    census.add(*report);
     total.hle += report->hle;
     total.host += report->host;
     total.title += report->title;
@@ -420,6 +423,8 @@ int run(const RunArgs& args, const nvprofile::StartHeap& heap) {
   if (!bind(exe_name, *image)) return failed(std::format("binding the imports of {}", exe_name));
   LARP_LOG(Info, "larp::run", "imports: bound", log_arg("hle", total.hle), log_arg("host", total.host),
            log_arg("title", total.title), log_arg("missing", total.missing.size()));
+  if (args.imports_report && !census.write(*args.imports_report))
+    return failed(std::format("writing the imports report {}", *args.imports_report));
   if (!args.execute) {
     say("not executing (pass --execute to start the title)");
     log_flush();

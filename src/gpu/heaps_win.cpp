@@ -494,8 +494,9 @@ std::optional<Tiles> tiles(ID3D12Device* device, Kind kind, Pool pool, u64 len) 
 // Retain one empty block per kind. A take clears the mark even if
 // the piece comes back before the next sample. Never release a heap or
 // enter the host accounting callbacks with the allocation mutex held.
-void trim_spares() {
-  if (block_bytes() == kHeap) return;
+u64 trim_spares() {
+  const u64 bytes = block_bytes();
+  if (bytes == kHeap) return 0;
   constexpr usize max_extra = 4 * (kHeap / kMost - 1);
   std::array<Com<ID3D12Heap>, max_extra> gone;
   std::array<Place, max_extra> places{};
@@ -520,10 +521,11 @@ void trim_spares() {
       }
     }
   }
-  if (!count) return;
+  if (!count) return 0;
   g_count[3].fetch_add(count, std::memory_order_relaxed);
   if (const auto f = g_heap_of_pieces_gone.load(std::memory_order_acquire))
-    for (usize i = 0; i < count; ++i) f(places[i], block_bytes());
+    for (usize i = 0; i < count; ++i) f(places[i], bytes);
+  return count * bytes;
 }
 
 std::array<u64, 5> counts() {

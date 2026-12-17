@@ -19,6 +19,7 @@
 #include "larp/core/containers/spsc_ring.h"
 #include "larp/core/log.h"
 #include "larp/hle/modules/xasync.h"
+#include "larp/hle/modules/placement.h"
 #include "larp/hle/perf_switch.h"
 #include "larp/hle/sound_class.h"
 #include "larp/hle/worker.h"
@@ -569,6 +570,7 @@ ApuResult fresh_result(const CommandId& id) noexcept {
 // The connection's worker: each queued command in turn, its result out.
 void work(Connection* connection) {
   thread::set_name("larp apu");
+  placement::audio_thread();
   host::raise_worker_priority();
   Async& async = *connection->async;
   const auto run = [&](const Queued& queued) {

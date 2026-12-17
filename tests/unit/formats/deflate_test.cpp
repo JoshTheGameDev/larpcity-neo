@@ -1,5 +1,7 @@
 // DEFLATE edge cases with the verdicts zlib gives (see deflate.h). The bulk
 // check against zlib-rs is the refdiff_sgd5 test (sgd5_golden.txt).
+#include <array>
+#include <string_view>
 #include <vector>
 
 #include "check.h"
@@ -32,6 +34,21 @@ TEST(deflate_stored_fixed_and_errors) {
   CHECK(!inf({0x4B, 0x4C, 0x04, 0x02, 0x00}, 4).has_value());  // more output than expected
   // Distance 1 with nothing written yet: too far back.
   CHECK(!inf({0x03, 0x02, 0x00}, 3).has_value());
+}
+
+TEST(deflate_zlib_exact_requires_the_whole_stream_and_exact_output) {
+  const std::vector<u8> stream = {0x78, 0x01, 0x01, 0x03, 0x00, 0xFC, 0xFF, 'a', 'b', 'c',
+                                  0x02, 0x4D, 0x01, 0x27};
+  std::array<u8, 4> out{};
+  CHECK(deflate::zlib_inflate_exact(stream, out, 3) == 3);
+  CHECK(std::string_view(reinterpret_cast<const char*>(out.data()), 3) == "abc");
+  CHECK(!deflate::zlib_inflate_exact(stream, out, 2));
+  auto trailing = stream;
+  trailing.push_back(0);
+  CHECK(!deflate::zlib_inflate_exact(trailing, out, 3));
+  auto bad_checksum = stream;
+  bad_checksum.back() ^= 1;
+  CHECK(!deflate::zlib_inflate_exact(bad_checksum, out, 3));
 }
 
 TEST(sgd5_finds_records_by_marker) {

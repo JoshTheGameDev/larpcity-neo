@@ -53,6 +53,7 @@ u64 completed(This self) {
 // lost between the look and the wait.
 template <class Settle>
 Hresult wait_null_event_with(Fence& f, u64 value, Settle&& settle) {
+  LARP_ZONE("fence wait");
   if (f.value.load(std::memory_order_acquire) >= value) return object::kOk;
   settle();
   std::unique_lock lock(f.mu);

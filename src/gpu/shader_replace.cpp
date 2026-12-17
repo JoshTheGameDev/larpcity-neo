@@ -1,5 +1,5 @@
 // shader_replace.rs's declarations' side (gpu-mods-d-1). See gpu/shader_replace.h. The real calls are
-// shader_replace_win.cpp's.
+// shader_replace_calls.cpp's.
 #include "larp/gpu/shader_replace.h"
 
 #include <algorithm>

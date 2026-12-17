@@ -14,6 +14,7 @@
 #include <set>
 #include <tuple>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_cardwork.h"
 #include "larp/gpu/host_pure.h"
 #include "larp/gpu/host_report.h"
@@ -339,7 +340,11 @@ void relay_card_back(Host& host, std::span<const CardPlan* const> plans, std::op
     order_lock.unlock();
     k.card_sent(host, queues::kGraphics);
     if (auto r = b.set_event_on_completion(fence, sent, event); !r) return std::unexpected(r.error());
-    const u32 status = b.wait_card(event, "the relay's fetch");
+    u32 status;
+    {
+      LARP_ZONE("relay fetch fence wait");
+      status = b.wait_card(event, "the relay's fetch");
+    }
     if (auto r = b.check_fetch_wait(status, fence, sent); !r) return std::unexpected(r.error());
     return after;
   }();

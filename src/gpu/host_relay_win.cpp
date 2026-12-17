@@ -109,8 +109,12 @@ RelayCalls real_relay_calls() noexcept {
   r.copy_buffer_region = [](ID3D12GraphicsCommandList* list, ID3D12Resource* to, u64 to_at, ID3D12Resource* from,
                             u64 from_at, u64 bytes) { list->CopyBufferRegion(to, to_at, from, from_at, bytes); };
   r.transitions = [](ID3D12GraphicsCommandList* list, std::span<const Transition> barriers) {
-    std::vector<D3D12_RESOURCE_BARRIER> made;
-    made.reserve(barriers.size());
+    if (barriers.size() == 1) {
+      const D3D12_RESOURCE_BARRIER made = transition(barriers.front());
+      list->ResourceBarrier(1, &made);
+      return;
+    }
+    SmallBatch<D3D12_RESOURCE_BARRIER, 8> made;
     for (const Transition& t : barriers) made.push_back(transition(t));
     list->ResourceBarrier(static_cast<UINT>(made.size()), made.data());
   };

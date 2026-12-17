@@ -203,20 +203,67 @@ struct Readers {
   std::map<resource::Site, std::vector<std::pair<resource::Site, u8>>> loaded_uses;
   std::set<resource::Site> sampler_loads;
 
+  [[nodiscard]] bool has_read(ir::Value value) const { return insts.contains(value) || phis.contains(value); }
   [[nodiscard]] static Readers of(const ir::Program& p, const resource::Resources& res);
   [[nodiscard]] static Readers from_program(const ir::Program& p);
+};
+
+// Whether MODE.IEEE is known at compilation, defined by the running program, or may still have the unknown
+// initial setting of the guest wave.
+struct IeeeMode {
+  enum Kind : u8 { Unknown, Fixed, Runtime };
+  Kind kind = Unknown;
+  bool on = false;
+  [[nodiscard]] static constexpr IeeeMode fixed(bool on) noexcept { return {Fixed, on}; }
+  [[nodiscard]] static constexpr IeeeMode runtime() noexcept { return {Runtime, false}; }
+  [[nodiscard]] IeeeMode join(IeeeMode other) const noexcept;
+  friend constexpr bool operator==(const IeeeMode&, const IeeeMode&) = default;
+};
+
+// MODE fields tracked independently of one another.
+struct FloatMode {
+  // Bits 3:2, with 0 for round-nearest-even and 3 for round-toward-zero.
+  std::optional<u8> round16;
+  // Bit 9, currently used by V_MED3_F32's ordered reduction on NaNs.
+  IeeeMode ieee;
+
+  // The title's FLOAT_MODE starts with nearest-even rounding (0xC0 at +0x44). The guest's initial IEEE bit is
+  // unknown.
+  [[nodiscard]] static constexpr FloatMode initial() noexcept { return {u8{0}, {}}; }
+  [[nodiscard]] FloatMode after(const ir::Inst& inst) const;
+  [[nodiscard]] FloatMode join(const FloatMode& other) const noexcept;
+  friend constexpr bool operator==(const FloatMode&, const FloatMode&) = default;
+};
+
+// The MODE fields at each block's entry. Different known IEEE values are joined at runtime. A path with unknown
+// initial mode cannot supply that value.
+[[nodiscard]] std::vector<FloatMode> float_modes(const ir::Program& p);
+
+struct IeeeUses {
+  // Values that need a DXIL representation, including incoming phi values.
+  std::set<ir::Value> runtime;
+  // Runtime consumers and observed reads of a statically known bit.
+  std::set<resource::Site> reads;
+  // Whether graphics stages can retry without needing a MODE value for MED3.
+  bool runtime_med3 = false;
+
+  [[nodiscard]] static IeeeUses find(const ir::Program& p, std::span<const FloatMode> entry,
+                                     const ir::ValueMap<std::pair<usize, usize>>& phi_at, const Readers& readers,
+                                     bool enable_runtime_med3);
 };
 
 struct Fixed {
   ir::ValueMap<std::pair<usize, usize>> phi_at;
   Readers readers;
+  ir::ValueSet group_values;
   ir::ValueMap<std::pair<usize, u32>> params;
   std::map<std::pair<resource::Site, bool>, const resource::Source*> descriptors;
   std::map<resource::Site, resource::Address> scalar;
   std::map<resource::Site, const io::Export*> exports;
   std::map<resource::Site, const io::Interp*> interps;
   ir::ValueMap<usize> def_block;
-  std::vector<std::optional<u8>> round16;
+  std::vector<FloatMode> float_modes;
+  IeeeUses ieee;
   // `all_lane_blocks`, made at the first attempt that needs it (`whole_blocks`): the Rust's OnceCell.
   std::optional<std::optional<std::vector<bool>>> whole_blocks_cell;
   std::optional<std::vector<bool>> every;
@@ -277,9 +324,6 @@ struct Walked {
     return !seen;
   }
 };
-
-[[nodiscard]] std::optional<u8> round16_after(const ir::Inst& inst, std::optional<u8> mode);
-[[nodiscard]] std::vector<std::optional<u8>> round16(const ir::Program& p);
 
 // A branch a stripped form left out, as the lowering asks about it (lower.rs `Gone`).
 struct Gone {
@@ -356,8 +400,6 @@ using Packs = std::span<const std::pair<u8, std::optional<u8>>>;
 // The free functions after `impl Lower` (lower.rs 15166 on).
 [[nodiscard]] std::optional<u8> interp_mode(io::Barycentric kind);
 [[nodiscard]] bool operand_has_reg(const gfx10::Operand& op, ir::Reg r);
-[[nodiscard]] bool is_type_neutral_passthrough(const ir::Inst& u, std::span<const ir::Reg> regs);
-[[nodiscard]] bool is_int_only_consumer(const ir::Inst& u, std::span<const ir::Reg> regs);
 
 // The largest exponent field Lower::rcp_rounded corrects: above it the reciprocal is
 // near or below the smallest normal, where a host that flushes denormals may return zero.
@@ -402,6 +444,7 @@ struct Lower {
   ir::ValueMap<V> lane_bits_;
   const ir::ValueMap<std::pair<usize, usize>>& phi_at_;
   const Readers& readers_;
+  const ir::ValueSet& group_values_;
   ir::ValueSet stale_;
   ir::ValueMap<V> mask_phis_;
   std::vector<std::tuple<V, usize, usize>> pending_masks_;
@@ -458,6 +501,7 @@ struct Lower {
   own_bits::OwnBits own_bits_;
   std::optional<V> clane_;
   std::optional<V> pair_;
+  std::optional<u32> guest_lds_words_;
   std::optional<u32> alternating_base_;
   std::map<usize, usize> exchanges_in_block_;
   std::map<usize, bitcode::Module::Exchanges> exchanges_;
@@ -505,8 +549,10 @@ struct Lower {
   std::optional<std::optional<std::vector<bool>>> quad_every_;
   std::optional<Span> span_;
   std::map<std::pair<usize, V>, V> live_guards_;
-  std::span<const std::optional<u8>> round16_;
-  std::optional<u8> mode16_;
+  // The tracked MODE fields on entry to each IR block and at the current instruction.
+  std::span<const FloatMode> float_modes_;
+  FloatMode float_mode_;
+  const IeeeUses& ieee_;
   std::map<u32, OpenQuery> ray_queries_;
   // The shader::kUserZero dword once loaded, and whether it is being loaded
   // (user_at; Neo patch upstream/0105).
@@ -514,8 +560,8 @@ struct Lower {
   bool user_zero_loading_ = false;
 
   // lower.rs `Lower::new`.
-  Lower(const Parts& x, Fixed& fixed, const std::map<ir::Value, Why>& bad, const std::set<usize>& ask,
-        const std::set<usize>& together, const std::set<usize>& wavewise);
+  Lower(const Parts& x, Fixed& fixed, const IeeeUses& ieee, const std::map<ir::Value, Why>& bad,
+        const std::set<usize>& ask, const std::set<usize>& together, const std::set<usize>& wavewise);
 
 #include "lower_methods.inc"
 #include "lower_ext_methods.inc"

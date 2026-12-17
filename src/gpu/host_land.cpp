@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "larp/core/log.h"
+#include "larp/core/prof.h"
 #include "larp/gpu/host.h"
 #include "larp/gpu/host_late.h"
 #include "larp/gpu/host_memory.h"
@@ -130,6 +131,7 @@ LandCalls real_land_calls() noexcept {
     return static_cast<ID3D12Fence*>(h->fences[queue])->GetCompletedValue();
   };
   r.wait_fence = [](usize queue, u64 target, void* event) -> std::optional<u32> {
+    LARP_ZONE("relay fence wait");
     Host* h = host();
     if (FAILED(static_cast<ID3D12Fence*>(h->fences[queue])->SetEventOnCompletion(target, event))) return std::nullopt;
     return wait_card(event, "the relay");
@@ -146,6 +148,7 @@ LandCalls real_land_calls() noexcept {
   };
   r.copy_feeder = [] { return perf_flags::opt_copy_feeder(); };
   r.feed_wait = [] {
+    LARP_ZONE("copy feeder wait");
     // One timer for the thread, made at its first wait (queue_win.cpp's sleep_for makes one a call);
     // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION.
     thread_local const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2, TIMER_ALL_ACCESS);

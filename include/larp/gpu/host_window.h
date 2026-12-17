@@ -53,9 +53,11 @@ inline constexpr u32 kSwpNoOwnerZOrder = 0x200;
 // GWL_STYLE, GWL_EXSTYLE.
 inline constexpr i32 kGwlStyle = -16;
 inline constexpr i32 kGwlExStyle = -20;
-// WS_OVERLAPPEDWINDOW, WS_VISIBLE; WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE.
+// WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_POPUP, WS_MAXIMIZE; WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE.
 inline constexpr u32 kWsOverlappedWindow = 0x00CF'0000;
 inline constexpr u32 kWsVisible = 0x1000'0000;
+inline constexpr u32 kWsPopup = 0x8000'0000;
+inline constexpr u32 kWsMaximize = 0x0100'0000;
 inline constexpr u32 kWsExDlgModalFrame = 0x1;
 inline constexpr u32 kWsExWindowEdge = 0x100;
 inline constexpr u32 kWsExClientEdge = 0x200;
@@ -216,6 +218,22 @@ struct Borderless {
   // Whether the window stays a pixel short of its monitor (and topmost), so DWM keeps it in composed flip.
   [[nodiscard]] constexpr bool stays_short() const noexcept { return !exact && !wine && composed; }
 };
+
+// A window's style as a borderless window: the overlapped frame stripped, and under Wine WS_POPUP set so Wayland
+// compositors (KWin, Hyprland) take it for true borderless full screen, and WS_MAXIMIZE cleared: winex11 keeps a
+// maximized window _NET_WM_STATE_MAXIMIZED beside _NET_WM_STATE_FULLSCREEN, and where the window manager's full-screen
+// size is not the monitor's the two fight, the screen flashing every few frames. The saved placement maximizes the
+// window again on the way back. Native Windows keeps the style bits DWM's flip modes look at.
+[[nodiscard]] constexpr iptr borderless_style(iptr style, bool wine) noexcept {
+  const iptr stripped = style & ~static_cast<iptr>(kWsOverlappedWindow);
+  return wine ? (stripped & ~static_cast<iptr>(kWsMaximize)) | static_cast<iptr>(kWsPopup) : stripped;
+}
+// The windowed style put back: the saved one, with the window's live WS_VISIBLE, so leaving borderless never hides a
+// visible window (a style saved before the window was shown lacks it).
+[[nodiscard]] constexpr iptr restored_style(iptr saved, iptr current) noexcept {
+  const iptr visible = static_cast<iptr>(kWsVisible);
+  return (saved & ~visible) | (current & visible);
+}
 
 // Makes `hwnd` a borderless window over the monitor it is on, or, if it is one, puts back its frame, place and size.
 // On the window's thread.

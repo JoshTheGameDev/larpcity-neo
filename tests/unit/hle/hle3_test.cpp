@@ -334,6 +334,11 @@ TEST(xgamesave_names_and_formats) {
   CHECK(no_room(10, 0, 0, 5) == std::optional<Hresult>(gs::kOutOfLocalStorage));
   CHECK(!no_room(100, 100, quota, plenty).has_value());
   CHECK(no_room(101, 100, quota, plenty) == std::optional<Hresult>(gs::kQuotaExceeded));
+  CHECK(!no_room(quota, plenty, 0, plenty).has_value());
+  CHECK(saturating_add(plenty - 5, 3) == plenty - 2);
+  const u64 huge = saturating_add(plenty - 5, 6);
+  CHECK(huge == plenty);
+  CHECK(no_room(1, 0, huge, plenty) == std::optional<Hresult>(gs::kQuotaExceeded));
 
   const std::vector<Blob> one = {{"a", {1, 2}}};
   const std::vector<u8> laid = layout(one, 0x1000);

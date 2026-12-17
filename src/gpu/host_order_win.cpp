@@ -8,6 +8,7 @@
 
 #include <d3d12.h>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/cardzones.h"
 #include "larp/gpu/host_lists.h"
 #include "larp/gpu/host_relay.h"
@@ -37,12 +38,14 @@ OrderCalls real_order_calls() noexcept {
   OrderCalls r;
   r.completed = [](void* fence) -> u64 { return f(fence)->GetCompletedValue(); };
   r.wait = [](void* queue, void* fence, u64 value) {
+    LARP_ZONE("queue wait for fence");
     return checked_queue_call(queue, [&] { return q(queue)->Wait(f(fence), value); }, checked);
   };
   r.signal = [](void* queue, void* fence, u64 value) {
     return checked_queue_call(queue, [&] { return q(queue)->Signal(f(fence), value); }, checked);
   };
   r.execute = [](void* queue, std::span<ID3D12CommandList* const> lists) {
+    LARP_ZONE("ordered queue ExecuteCommandLists");
     const auto guard = lock_if_graphics(queue);
     q(queue)->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
   };

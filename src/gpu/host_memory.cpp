@@ -7,6 +7,7 @@
 #include <cstring>
 #include <format>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/draw.h"
 #include "larp/gpu/heapfeed.h"
 #include "larp/gpu/host.h"
@@ -201,6 +202,7 @@ void write_mapped(u8* dst, const u8* src, usize len) {
 }
 
 u32 wait_card(void* event, const char* what) {
+  LARP_ZONE("wait for card");
   (void)what;
   const MemoryCalls& c = calls();
   if (c.stall_doing != nullptr) c.stall_doing(kDoingCardWait, 0);

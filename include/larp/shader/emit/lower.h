@@ -75,6 +75,7 @@ struct Parts {
 inline constexpr u32 kLoopLimit = u32{1} << 20;
 
 inline constexpr Why kLaneMask = "a lane mask read as data";
+inline constexpr Why kIeeeWave = "MODE.IEEE without full guest-wave control flow";
 inline constexpr Why kMaskElsewhere = "a lane mask holding lanes elsewhere read as data";
 inline constexpr std::string_view kOnlyData = "a descriptor read only as data";
 
@@ -88,6 +89,7 @@ using Regions = std::vector<std::pair<usize, std::vector<bool>>>;
 [[nodiscard]] std::optional<std::vector<bool>> all_lane_blocks(const structure::Structured& st);
 [[nodiscard]] std::optional<Regions> lane_regions(const structure::Structured& st);
 [[nodiscard]] std::optional<Regions> branch_regions(const structure::Structured& st, bool every);
+[[nodiscard]] std::vector<usize> ieee_lane_branches(const structure::Structured& st);
 [[nodiscard]] std::optional<std::vector<bool>> own_loop_tests(const structure::Structured& st);
 [[nodiscard]] std::optional<std::vector<bool>> quad_blocks(const structure::Structured& st);
 [[nodiscard]] std::optional<std::vector<std::pair<usize, usize>>> scalar_escapes(const ir::Program& p,
@@ -112,6 +114,14 @@ using Regions = std::vector<std::pair<usize, std::vector<bool>>>;
 [[nodiscard]] std::array<usize, 3> lane_reads(const ir::Program& p, HwStage stage, bool wave64);
 [[nodiscard]] bool reads_mask_as_data(const structure::Structured& st, const ir::Inst& i);
 [[nodiscard]] bool early_depth(const StageIo& io, std::span<const container::SigElement> outputs);
+
+// Whether `u` copies, selects, or applies type-neutral bitwise/lane-shuffle
+// ops to `regs` without implying either float or integer interpretation on its
+// own.
+[[nodiscard]] bool is_type_neutral_passthrough(const ir::Inst& u, std::span<const ir::Reg> regs);
+// Whether `u` consumes `regs` unambiguously as integer data (integer ALU,
+// integer compare/convert, bit shift/extract, or memory address/coordinate).
+[[nodiscard]] bool is_int_only_consumer(const ir::Inst& u, std::span<const ir::Reg> regs);
 
 // The switches the driver sets around a lowering (the Rust's thread locals).
 namespace detail {

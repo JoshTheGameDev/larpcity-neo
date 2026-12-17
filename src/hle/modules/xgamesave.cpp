@@ -166,7 +166,7 @@ struct Version {
 
   [[nodiscard]] u64 total() const {
     u64 sum = 0;
-    for (const auto& entry : sizes()) sum += entry.second;
+    for (const auto& entry : sizes()) sum = detail::saturating_add(sum, entry.second);
     return sum;
   }
 };
@@ -407,7 +407,7 @@ u64 used_bytes(const Path& root) {
   u64 sum = 0;
   for (const auto& entry : containers(root)) {
     const Current found = current_named(entry.second, entry.first);
-    if (found && found->has_value()) sum += (*found)->total();
+    if (found && found->has_value()) sum = detail::saturating_add(sum, (*found)->total());
   }
   return sum;
 }
@@ -812,9 +812,13 @@ std::optional<std::vector<std::string>> parse_manifest(std::span<const u8> bytes
 
 std::optional<Hresult> no_room(u64 written, u64 replaced, u64 used, u64 free) noexcept {
   const u64 left = kQuota > used ? kQuota - used : 0;
-  if (written > left + replaced) return kQuotaExceeded;
+  if (written > replaced && written - replaced > left) return kQuotaExceeded;
   if (written > free) return kOutOfLocalStorage;
   return std::nullopt;
+}
+
+u64 saturating_add(u64 a, u64 b) noexcept {
+  return b > ~u64{0} - a ? ~u64{0} : a + b;
 }
 
 std::vector<u8> layout(std::span<const Blob> blobs, usize base) {
@@ -890,7 +894,7 @@ Hresult Update::submit() const {
     for (const auto& entry : cur->sizes()) {
       const bool is_changed = std::any_of(changes.begin(), changes.end(),
                                           [&entry](const auto& change) { return change.first == entry.first; });
-      if (is_changed) replaced += entry.second;
+      if (is_changed) replaced = detail::saturating_add(replaced, entry.second);
     }
   }
   const Path root = dir.has_parent_path() ? dir.parent_path() : dir;

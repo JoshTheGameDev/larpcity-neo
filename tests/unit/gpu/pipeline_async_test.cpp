@@ -1,6 +1,7 @@
 // Patch upstream-open/0208 (async pipelines) in pipeline_make_win.cpp: the Rust's own tests of pipeline/make.rs's
 // world_load_tests, LARP_ASYNC_PIPELINES' words, and `ready`'s default path (detail::ready_with) with fake waits.
 // The refdiff mode gpu-pipeline-async runs the same against the Rust's lines.
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,11 +34,21 @@ struct Calls {
   bool opt_in = false;
   int* waited = nullptr;
   bool profile = false;
+  std::chrono::steady_clock::time_point* now_at = nullptr;
+  int* long_waits = nullptr;
+  std::chrono::nanoseconds* long_waited = nullptr;
   bool profile_wait() const { return profile; }
   u64 frame() const { return 7; }
   void note_quad(const std::string&) const {}
   void note_drawn(const std::string&) const {}
   void start(const std::shared_ptr<make::Pending>&) const {}
+  std::chrono::steady_clock::time_point now() const {
+    return now_at != nullptr ? *now_at : std::chrono::steady_clock::now();
+  }
+  void note_long_wait(const std::shared_ptr<make::Pending>&, std::chrono::nanoseconds duration) const {
+    if (long_waits != nullptr) ++*long_waits;
+    if (long_waited != nullptr) *long_waited = duration;
+  }
   std::optional<std::chrono::milliseconds> wait_budget() const { return std::nullopt; }
   bool quad_variant_waits() const { return false; }
   make::detail::MissPolicy miss_policy() const { return make::detail::native_miss_policy(opt_in); }
@@ -173,6 +184,95 @@ TEST(gpu_pipeline_async_ready_waits_unless_the_worker_policy_is_selected) {
   const auto bake = graphics("c0a7fe77b1862e10");
   CHECK(make::detail::ready_with(bake, Calls{true, &waited}) == nullptr);
   CHECK(waited == 4 && !bake->dropped_once.load());
+}
+
+TEST(gpu_pipeline_ready_records_one_long_wait_for_the_whole_draw) {
+  using namespace std::chrono_literals;
+  const Fresh fresh;
+  struct TimedCalls : Calls {
+    std::chrono::nanoseconds first{};
+    std::chrono::nanoseconds second{};
+    mutable int wait_calls = 0;
+    mutable int lasting_calls = 0;
+    bool profile_wait() const { return false; }
+    bool waits_for_all() const { return false; }
+    void wait(const std::shared_ptr<make::Pending>&, u64) const {
+      ++wait_calls;
+      *now_at += first;
+    }
+    void wait_lasting(const std::shared_ptr<make::Pending>&, u64) const {
+      ++lasting_calls;
+      *now_at += second;
+    }
+  };
+  std::chrono::steady_clock::time_point at{};
+  int long_waits = 0;
+  std::chrono::nanoseconds long_waited{};
+  const auto make_calls = [&](std::chrono::milliseconds first, std::chrono::milliseconds second) {
+    TimedCalls calls{};
+    calls.now_at = &at;
+    calls.long_waits = &long_waits;
+    calls.long_waited = &long_waited;
+    calls.first = first;
+    calls.second = second;
+    return calls;
+  };
+  // Both phases over the threshold: one record for the draw with the total.
+  at = {};
+  long_waits = 0;
+  long_waited = {};
+  const auto both = make_calls(300ms, 300ms);
+  CHECK(make::detail::ready_with(graphics("c0a7fe77b1862e10"), both) == nullptr);
+  CHECK(both.wait_calls == 1 && both.lasting_calls == 1);
+  CHECK(long_waits == 1 && long_waited == 600ms);
+  // Two waits under the threshold each are recorded once with their total.
+  at = {};
+  long_waits = 0;
+  long_waited = {};
+  const auto split = make_calls(200ms, 200ms);
+  CHECK(make::detail::ready_with(graphics("c0a7fe77b1862e10"), split) == nullptr);
+  CHECK(split.wait_calls == 1 && split.lasting_calls == 1);
+  CHECK(long_waits == 1 && long_waited == 400ms);
+  // A total under the threshold is not recorded.
+  at = {};
+  long_waits = 0;
+  long_waited = {};
+  const auto short_wait = make_calls(100ms, 100ms);
+  CHECK(make::detail::ready_with(graphics("c0a7fe77b1862e10"), short_wait) == nullptr);
+  CHECK(short_wait.wait_calls == 1 && short_wait.lasting_calls == 1);
+  CHECK(long_waits == 0);
+}
+
+TEST(gpu_pipeline_ready_counts_a_synchronous_start_in_the_wait) {
+  using namespace std::chrono_literals;
+  const Fresh fresh;
+  struct SyncStartCalls : Calls {
+    mutable int starts = 0;
+    mutable int wait_calls = 0;
+    std::chrono::nanoseconds start_time{};
+    std::chrono::nanoseconds wait_time{};
+    bool profile_wait() const { return true; }
+    void start(const std::shared_ptr<make::Pending>&) const {
+      ++starts;
+      *now_at += start_time;
+    }
+    void wait_for(const std::shared_ptr<make::Pending>&, u64) const {
+      ++wait_calls;
+      *now_at += wait_time;
+    }
+  };
+  std::chrono::steady_clock::time_point at{};
+  int long_waits = 0;
+  std::chrono::nanoseconds long_waited{};
+  SyncStartCalls calls{};
+  calls.now_at = &at;
+  calls.long_waits = &long_waits;
+  calls.long_waited = &long_waited;
+  calls.start_time = 300ms;
+  calls.wait_time = 100ms;
+  CHECK(make::detail::ready_with(graphics("4444444444444444"), calls) == nullptr);
+  CHECK(calls.starts == 1 && calls.wait_calls == 1);
+  CHECK(long_waits == 1 && long_waited == 400ms);
 }
 
 // host::Side PipelineGameplayFrames / PipelineNonGameplayWindow: the real meter's side() feeds the counters, as

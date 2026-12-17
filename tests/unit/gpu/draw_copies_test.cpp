@@ -24,6 +24,13 @@ namespace {
 int g_finds = 0;
 sh::ShadowRef g_copy;
 
+struct RootArgument {
+  u32 param = 0;
+  dr::Arg kind = dr::Arg::Srv;
+  u64 value = 0;
+  bool operator==(const RootArgument&) const = default;
+};
+
 void hooks() {
   dr::DrawHooks h;
   h.shadow_find = [](u64 a, u64 l) -> dr::ShadowRef {
@@ -154,6 +161,29 @@ TEST(gpu_draw_flat_tables_hold_and_release_buffers) {
   for (const auto& item : s.built_pool) CK(item && item->constants.empty());
   s.clear();
   dr::set_draw_hooks({});
+}
+
+TEST(gpu_draw_root_cbv_at_binds_its_address_or_the_zeros_buffer) {
+  const auto saved = dr::draw_hooks();
+  static std::vector<RootArgument> calls;
+  calls.clear();
+  dr::DrawHooks h{};
+  h.root_argument = [](const dr::HostList*, bool, u32 param, dr::Arg kind, u64 value) {
+    calls.push_back(RootArgument{param, kind, value});
+  };
+  h.shadow_zeros = [] { return std::optional<u64>{0x9000}; };
+  dr::set_draw_hooks(h);
+  dr::Sent sent;
+  CK(dr::root_cbv_at(sent, nullptr, std::nullopt, 9, false));
+  CK(dr::root_cbv_at(sent, nullptr, 0xa000, 10, false));
+  // The same zeros at the same parameter are not set again.
+  CK(dr::root_cbv_at(sent, nullptr, std::nullopt, 9, false));
+  CK(calls.size() == 2 && calls[0] == RootArgument{9, dr::Arg::Cbv, 0x9000} &&
+     calls[1] == RootArgument{10, dr::Arg::Cbv, 0xa000});
+  dr::set_draw_hooks(dr::DrawHooks{});
+  dr::Sent none;
+  CK(!dr::root_cbv_at(none, nullptr, std::nullopt, 9, false));
+  dr::set_draw_hooks(saved);
 }
 
 TEST(gpu_draw_tables_done_gives_back_once_and_clear_forgets) {

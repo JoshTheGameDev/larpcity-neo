@@ -4,7 +4,9 @@
 // alias table's instruction, the buffer and lock readers, and the installs'
 // answers for a build with no table.
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <expected>
 
 #include "../../../apps/larp/hooks.h"
 #include "check.h"
@@ -89,6 +91,72 @@ TEST(hooks_map_upscaler_mode) {
     CHECK(hooks::map_upscaler_mode(mode, 0x40, false) == mode);
     CHECK(hooks::map_upscaler_mode(mode, 0x40, true) == mode);
   }
+}
+
+namespace {
+struct UpscalerPlacements {
+  usize calls = 0;
+  bool render_size = true;
+  bool pick = true;
+};
+UpscalerPlacements g_upscaler_placements;
+
+detour::Res<> stand_in_upscaler_detour(uptr /*base*/, const game::hooks::Function& f, uptr /*hook*/,
+                                        std::atomic<uptr>& original) noexcept {
+  ++g_upscaler_placements.calls;
+  const bool ok = f.rva == 0x10 ? g_upscaler_placements.render_size : g_upscaler_placements.pick;
+  if (!ok) return std::unexpected(detour::Error{detour::Errc::Protect, 0x2000});
+  original.store(0x1000);
+  return {};
+}
+}  // namespace
+
+TEST(hooks_upscaler_override_only_after_both_hooks) {
+  using namespace hooks::detail;
+  game::hooks::UpscalerMode mode{};
+  mode.render_size.rva = 0x10;
+  mode.pick.rva = 0x20;
+  std::atomic<uptr> render_original{0};
+  std::atomic<uptr> pick_original{0};
+  std::atomic<bool> override_on{false};
+  const auto place = [&] {
+    return place_upscaler_mode(0x4000, mode, 0x100, 0x200, render_original, pick_original, override_on,
+                               &stand_in_upscaler_detour);
+  };
+
+  // A failed pick leaves the override off: the size hook alone is not enough.
+  g_upscaler_placements = {.calls = 0, .render_size = true, .pick = false};
+  const auto pick_failed = place();
+  REQUIRE(pick_failed.has_value());
+  CHECK(pick_failed->which == UpscalerHook::Pick);
+  CHECK(g_upscaler_placements.calls == 2);
+  CHECK(!override_on.load(std::memory_order_acquire));
+  CHECK(render_original.load() == 0x1000 && pick_original.load() == 0);
+
+  // A failed render size stops before the pick and clears any stale override.
+  override_on.store(true, std::memory_order_relaxed);
+  g_upscaler_placements = {.calls = 0, .render_size = false, .pick = true};
+  const auto render_failed = place();
+  REQUIRE(render_failed.has_value());
+  CHECK(render_failed->which == UpscalerHook::RenderSize);
+  CHECK(g_upscaler_placements.calls == 1);
+  CHECK(!override_on.load(std::memory_order_acquire));
+
+  // Both in place: the override is on.
+  g_upscaler_placements = {.calls = 0, .render_size = true, .pick = true};
+  CHECK(!place().has_value());
+  CHECK(g_upscaler_placements.calls == 2);
+  CHECK(override_on.load(std::memory_order_acquire));
+}
+
+TEST(hooks_upscaler_size_override_answer) {
+  const hooks::detail::RenderSizeAnswer title =
+      hooks::detail::fsr_render_size_answer(0x1234, 320, 180, 1920, 1080, false);
+  CHECK(title.width == 320 && title.height == 180 && title.result == 0x1234);
+  const hooks::detail::RenderSizeAnswer over =
+      hooks::detail::fsr_render_size_answer(0x1234, 320, 180, 1920, 1080, true);
+  CHECK(over.width > 0 && over.height > 0 && over.result == over.height);
+  CHECK(over.width != 320 || over.height != 180);
 }
 
 TEST(hooks_first_person) {

@@ -20,6 +20,7 @@
 #include "larp/hle/modules/xnetworking.h"
 #include "larp/hle/modules/xpackage.h"
 #include "larp/hle/modules/xuser.h"
+#include "larp/hle/modules/xsystem.h"
 #include "larp/hle/registry.h"
 
 namespace {
@@ -102,6 +103,16 @@ TEST(xasync_run_completes_in_order) {
 
   xasync::XTaskQueueUnregisterMonitor(queue, token);
   xasync::XTaskQueueCloseHandle(queue);
+}
+
+TEST(xsystem_analytics_accepts_a_missing_output) {
+  const Object* const object = &xsystem::analytics_object;
+  using Analytics = xsystem::AnalyticsInfo*(const Object*, xsystem::AnalyticsInfo*);
+  const auto get = method<Analytics>(object, 3);
+  CHECK(get(object, nullptr) == nullptr);
+  xsystem::AnalyticsInfo info{};
+  CHECK(get(object, &info) == &info);
+  CHECK(std::string_view(reinterpret_cast<const char*>(info.family)) == "Xbox");
 }
 
 TEST(xasync_cancel) {

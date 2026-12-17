@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "larp/core/log.h"
+#include "larp/core/prof.h"
 #include "larp/gpu/allocators.h"
 #include "larp/gpu/copyback.h"
 #include "larp/gpu/descriptor.h"
@@ -190,12 +191,14 @@ SubmitCalls real_submit_calls() noexcept {
   r.sent_at_submission = [](u64 bytes) { bufobj::sent_at_submission(bytes); };
   r.write = [](const queue::Written& what, usize at, usize bytes) { what.write(reinterpret_cast<u8*>(at), bytes); };
   r.set_event = [](Host& h, u64 value) -> std::expected<void, WinError> {
+    LARP_ZONE("fence arm event");
     const HRESULT hr = static_cast<ID3D12Fence*>(h.fences[queues::kGraphics])
                            ->SetEventOnCompletion(value, static_cast<HANDLE>(h.event));
     if (FAILED(hr)) return std::unexpected(error_from_thread(static_cast<i32>(hr)));
     return {};
   };
   r.wait_event = [](Host& h) -> std::expected<u64, WinError> {
+    LARP_ZONE("submission fence wait");
     const DWORD status = WaitForSingleObject(static_cast<HANDLE>(h.event), INFINITE);
     if (status != WAIT_OBJECT_0) {
       const HRESULT hr = status == WAIT_FAILED ? HRESULT_FROM_WIN32(GetLastError()) : E_UNEXPECTED;

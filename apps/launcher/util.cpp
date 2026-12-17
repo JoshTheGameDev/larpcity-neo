@@ -67,6 +67,20 @@ std::vector<std::string_view> lines_of(std::string_view text) {
   return out;
 }
 
+std::string added_lines(std::string_view text) {
+  std::string out;
+  out.reserve(text.size() + text.size() / 16);
+  while (!text.empty()) {
+    const usize end = text.find_first_of("\r\n");
+    out.append(text.substr(0, end));
+    out.append("\r\n");
+    if (end == std::string_view::npos) break;
+    const usize past = text[end] == '\r' && end + 1 < text.size() && text[end + 1] == '\n' ? end + 2 : end + 1;
+    text.remove_prefix(past);
+  }
+  return out;
+}
+
 std::string_view without_bom(std::string_view text) noexcept {
   if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
   return text;

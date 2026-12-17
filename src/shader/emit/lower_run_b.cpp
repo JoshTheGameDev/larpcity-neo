@@ -26,6 +26,16 @@ namespace {
 Lowered Lower::run() {
   // (the Rust's test-only record of heap handles is not ported: diagnostics)
   const ir::Program& p = x_.p;
+  // Host lanes must not select MODE or its scalar sources separately. An exact read also cannot use a program that
+  // has already left out an EXEC skip.
+  if (!ieee_.reads.empty() &&
+      (local_ || !ieee_lane_branches(x_.st).empty() ||
+       std::ranges::any_of(p.blocks, [](const ir::Block& block) {
+         return block.exit.kind == ir::Exit::Jump && !block.insts.empty() &&
+                block.insts.back().name() == "s_cbranch_execz";
+       }))) {
+    throw unsupported(0, kIeeeWave);
+  }
   if (x_.options.direct_words && x_.native.stage == HwStage::Cs && (emit::shader_opt() & kOptSelectiveBias))
     index_packed_words();
   halves_only_ = places_read_as_halves();
@@ -112,6 +122,8 @@ Lowered Lower::run() {
         val = Val::missing("a lane mask");
       } else if (const auto bad = bad_.find(phi.value); bad != bad_.end()) {
         val = Val::missing(bad->second);
+      } else if (phi.reg.is_mode_ieee() && !ieee_.runtime.contains(phi.value)) {
+        continue;
       } else if (phi.reg.is_scc()) {
         const V v = s_.m.phi(cur_, s_.t.i1);
         data_phis_.emplace_back(v, b, i);
@@ -143,10 +155,10 @@ Lowered Lower::run() {
       }
     }
     usize i = 0;
-    mode16_ = round16_[b];
+    float_mode_ = float_modes_[b];
     while (i < p.blocks[b].insts.size()) {
       inst(b, i);
-      mode16_ = round16_after(p.blocks[b].insts[i], mode16_);
+      float_mode_ = float_mode_.after(p.blocks[b].insts[i]);
       std::optional<usize> end;
       if (const auto sb = sections_.find(b); sb != sections_.end()) {
         if (const auto sec = sb->second.find(i); sec != sb->second.end()) end = sec->second.end;
@@ -155,7 +167,7 @@ Lowered Lower::run() {
         close_span();
         for (usize j = i + 1; j < *end; ++j) {
           section_inst(b, j, i);
-          mode16_ = round16_after(p.blocks[b].insts[j], mode16_);
+          float_mode_ = float_mode_.after(p.blocks[b].insts[j]);
         }
         i = *end;
         continue;
@@ -267,6 +279,8 @@ void Lower::inputs() {
       }
     } else if (reg.is_scc()) {
       val = Val::missing("SCC on entry");
+    } else if (reg.is_mode_ieee()) {
+      val = Val::missing("initial HW_REG_MODE.IEEE");
     } else if (known) {
       val = input(in->second);
     } else {

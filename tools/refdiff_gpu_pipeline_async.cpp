@@ -95,6 +95,8 @@ void made_if_chosen(const std::shared_ptr<make::Pending>& p) {
 
 struct FakeCalls {
   u64 frame() const { return g_frame; }
+  std::chrono::steady_clock::time_point now() const { return std::chrono::steady_clock::now(); }
+  void note_long_wait(const std::shared_ptr<make::Pending>&, std::chrono::nanoseconds) const {}
   void note_quad(const std::string&) const { g_said += " nq"; }
   void note_drawn(const std::string&) const { g_said += " nd"; }
   void start(const std::shared_ptr<make::Pending>&) const { g_said += " st"; }

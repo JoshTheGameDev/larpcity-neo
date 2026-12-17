@@ -677,8 +677,9 @@ int analyses_cases(const char* path, u64 limit) {
     static constexpr const char* kReads[3] = {"lrc", "lrp", "lrv"};
     static constexpr sh::HwStage kStages[3] = {sh::HwStage::Cs, sh::HwStage::Ps, sh::HwStage::Vs};
     for (usize k = 0; k < 3; ++k) {
+      const sh::HwStage stage = kStages[k];
       out += part(c, kReads[k], [&] {
-        const auto r = lw::lane_reads(p, kStages[k], p.wave64);
+        const auto r = lw::lane_reads(p, stage, p.wave64);
         return num(r[0]) + "." + num(r[1]) + "." + num(r[2]);
       });
     }

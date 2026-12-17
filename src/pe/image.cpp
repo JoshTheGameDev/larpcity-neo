@@ -22,6 +22,8 @@
 //  * ImageImportDescriptor::is_null / ImageDelayloadDescriptor::is_null test
 //    every field of the descriptor (as in upstream object).
 //  * usize is 64 bits on the Rust side (`u32 as usize` never truncates).
+//  * Unlike larp-pe, ImageInfo::parse rejects a nonzero entry RVA outside
+//    SizeOfImage or not inside an executable section (zero means none).
 //
 // Field-value conventions where image.h cannot express the Rust type:
 //  * Strings are converted like String::from_utf8_lossy (U+FFFD per invalid
@@ -217,6 +219,22 @@ std::optional<View> pe_data_at(std::span<const Section> secs, View file, u32 va)
     const u32 size = std::min(s.virtual_size, s.file_size);
     if (off >= size) continue;                           // must be inside, not at the end
     if (s.file_offset > 0xFFFFFFFFu - off) continue;     // checked_add overflow
+    if (const auto b = bytes_at(file, u64{s.file_offset} + off, u64{size} - off)) return b;
+  }
+  return std::nullopt;
+}
+
+// The file data from `va` to the end of its section, mapped as
+// ImageInfo::rva_to_file_offset maps it: a section whose VirtualSize is 0 is
+// backed by its SizeOfRawData (upstream #5386). pe_data_at maps nothing of
+// such a section.
+std::optional<View> file_data_at(std::span<const Section> secs, View file, u32 va) noexcept {
+  for (const Section& s : secs) {
+    if (va < s.rva) continue;
+    const u32 off = va - s.rva;
+    const u32 size = s.virtual_size == 0 ? s.file_size : std::min(s.virtual_size, s.file_size);
+    if (off >= size) continue;
+    if (s.file_offset > 0xFFFFFFFFu - off) continue;
     if (const auto b = bytes_at(file, u64{s.file_offset} + off, u64{size} - off)) return b;
   }
   return std::nullopt;
@@ -492,7 +510,12 @@ Result<void> parse_exports(ImageInfo& info, View file, Arena& arena) noexcept {
     e.address = field<u32>(addresses, 4ULL * i);
     // target_from_address: an address inside the export data is a forwarder.
     const u64 fo = static_cast<u32>(e.address - d.rva);
-    if (fo >= data.size()) continue;  // ExportTarget::Address
+    if (fo >= data.size()) {  // ExportTarget::Address
+      // larp: an export address is an RVA into the image, so a target at or
+      // past SizeOfImage cannot be real. An address of 0 is an unused slot.
+      if (e.address >= info.size_of_image) return err(Errc::Malformed);  // "export #{} address ... is outside the image"
+      continue;
+    }
     const auto fwd = str_at(data, fo);
     if (!fwd) return err(Errc::Malformed);  // "Invalid PE forwarded export address"
     usize dot = fwd->size();
@@ -565,6 +588,7 @@ Result<void> parse_exports(ImageInfo& info, View file, Arena& arena) noexcept {
 // ---------------------------------------------------------------------------
 
 constexpr usize kMaxTlsCallbacks = 1024;
+constexpr u32 kScnMemExecute = 0x2000'0000;  // IMAGE_SCN_MEM_EXECUTE
 
 std::optional<u32> va_to_rva(u64 va, u64 image_base) noexcept {
   if (va < image_base) return std::nullopt;
@@ -577,7 +601,7 @@ Result<void> parse_tls(ImageInfo& info, View file, Arena& arena) noexcept {
   const DataDir d = info.dirs[kDirTls];
   if (d.rva == 0) return {};  // the directory size is not consulted
 
-  const auto tls = pe_data_at(info.sections, file, d.rva);
+  const auto tls = file_data_at(info.sections, file, d.rva);
   if (!tls) return err(Errc::Malformed);  // "TLS directory outside of sections"
   const auto cb = rd<u64>(*tls, 24);      // TLS64_ADDRESS_OF_CALLBACKS
   if (!cb) return err(Errc::Malformed);   // "truncated TLS directory"
@@ -596,7 +620,7 @@ Result<void> parse_tls(ImageInfo& info, View file, Arena& arena) noexcept {
   if (*cb != 0) {
     const auto array_rva = va_to_rva(*cb, info.image_base);
     if (!array_rva) return err(Errc::Malformed);  // "VA 0x{va:x} is outside the image"
-    const auto array = pe_data_at(info.sections, file, *array_rva);
+    const auto array = file_data_at(info.sections, file, *array_rva);
     if (!array) return err(Errc::Malformed);      // "TLS callback array outside of sections"
     std::vector<u64> cbs;
     const usize slots = std::min<usize>(array->size() / 8, kMaxTlsCallbacks);
@@ -781,6 +805,15 @@ Result<ImageInfo> ImageInfo::parse(std::span<const u8> file, Arena& arena) noexc
     if (end > info.size_of_image) return err(Errc::Malformed);  // "section {} RVA range ... exceeds SizeOfImage"
   }
   info.sections = to_arena(arena, secs);
+
+  // Header values are untrusted: a nonzero entry RVA must lie inside the
+  // image, in an executable section. Zero means no entry point.
+  if (info.entry_rva != 0) {
+    if (info.entry_rva >= info.size_of_image) return err(Errc::Malformed);  // "entry RVA {rva:#x} is outside the image"
+    const Section* const entry = info.section_of(info.entry_rva);
+    if (entry == nullptr || (entry->characteristics & kScnMemExecute) == 0)
+      return err(Errc::Malformed);  // "entry RVA {rva:#x} is not in an executable section"
+  }
 
   // 5. Imports, delay imports, exports, TLS, CodeView: in the Rust order.
   std::vector<ImportModule> mods;

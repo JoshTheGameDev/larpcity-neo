@@ -301,7 +301,7 @@
 300 ok Ps dxil 2476 721430c04e906f1a ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.1.263.0,6.0.272.0,7.1.264.0] smp [] ss [] cbv [] srv [] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv [] | qm ok Ps dxil 2816 9cfcf601ccc52149 ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.0.271.0,6.0.272.0,7.1.263.0,8.1.264.0] smp [] ss [] cbv [] srv [] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv []
 301 err GFX10 code at 0x5c: SCC on entry is not supported
 302 err malformed shader: XBCH stream does not inflate to its stated size
-303 err GFX10 code at 0x114: a join of mismatched values is not supported
+303 err GFX10 code at 0xd4: v_frexp_mant_f64 is not supported
 304 ok Cs dxil 1460 50bc3c496e7254fc ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.1.263.0,6.1.264.0] smp [] ss [] cbv [] srv [] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv [] | qm ok Cs dxil 1460 50bc3c496e7254fc ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.1.263.0,6.1.264.0] smp [] ss [] cbv [] srv [] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv []
 305 ok Cs dxil 2696 42ab3f3b4e9fc6e8 ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,4.1.2.0] smp [] ss [] cbv [] srv [252,253] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv [1.0]
 306 ok Ps dxil 2644 08dc99d396d1b27f ud [0.0.0.0,2.0.0.2,3.0.0.3,5.1.263.0,6.0.272.0,7.1.264.0] smp [] ss [] cbv [] srv [] uav [] riv [] hv [] ha 0 lds 0.0 cr [] sv []

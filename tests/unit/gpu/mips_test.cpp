@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "check.h"
@@ -413,6 +414,25 @@ TEST(gpu_mips_a_loaded_handle_is_complete_at_once) {
   CK(!mp::is_loaded(handle) && md::sizes().handles == 0);
   // An object at a mip handle, or at none: success with no object.
   CK(mp::object_asked(handle, desc, 0).kind == rs::AtHandle::Mip && md::wrong(md::kStale) == 1);
+  without_host();
+}
+
+TEST(gpu_mips_a_reads_destination_is_made_before_the_handles_lock) {
+  without_host();
+  bool free = false;
+  md::set_read_memory_hook([&] {
+    std::thread t([&] { free = md::lock_free(); });
+    t.join();
+  });
+  // A read of a handle not known still makes its zeroed buffer, now with the
+  // handles' lock not yet taken.
+  u8* const at = mp::read_into(mp::kHandle | 0x40, 0, 32);
+  REQUIRE(at != nullptr);
+  CK(free);
+  for (u32 i = 0; i < 32; ++i) CK(at[i] == 0);
+  mp::Destination d = mp::destination(reinterpret_cast<usize>(at), 32);
+  mp::landed(std::move(d), true);
+  CK(md::sizes().buffers == 0 && md::wrong(md::kUnknown) == 1);
   without_host();
 }
 

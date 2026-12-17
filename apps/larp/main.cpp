@@ -13,8 +13,6 @@
 #include <utility>
 #include <vector>
 
-#include <windows.h>
-
 #ifdef LARP_GPU_LAYER
 #include "agility.h"
 #endif
@@ -25,6 +23,7 @@
 #include "inspect.h"
 #include "larp/core/config.h"
 #include "larp/core/log.h"
+#include "main.h"
 #include "mods.h"
 #include "neo_switches.h"
 #include "nvprofile.h"
@@ -35,13 +34,6 @@
 namespace {
 
 using namespace larp;
-
-std::string utf8(const wchar_t* wide) {
-  const int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-  std::string out(n > 0 ? static_cast<usize>(n) - 1 : 0, '\0');
-  if (n > 1) WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), n, nullptr, nullptr);
-  return out;
-}
 
 std::string utf8(const Path& p) {
   const std::u8string s = p.u8string();
@@ -55,9 +47,8 @@ std::string utf8(const Path& p) {
 void init_logging() {
   LogOptions options;
   options.cap = Level::Info;
-  char value[256] = {};
-  const DWORD n = GetEnvironmentVariableA("LARP_LOG", value, sizeof value);
-  if (n > 0 && n < sizeof value) options.cap = app::parse_log_level({value, n});
+  if (const std::optional<std::string> value = app::platform::log_variable())
+    options.cap = app::parse_log_level(*value);
   log_init(options);
 }
 
@@ -89,9 +80,9 @@ int show_config() {
 
 }  // namespace
 
-int wmain(int argc, wchar_t** argv) {
-  // The switch file beside the program, before anything reads a LARP_ variable (neo_switches.h).
-  app::neo::read_switch_file();
+// The commands, whatever the platform (main.h); the platform's entry (main_win.cpp's wmain) has set up the
+// standard streams, read the switch file and the console's code page first.
+int larp_main(std::vector<std::string> args) {
   // The graphics mode (graphics_mode.h): `default`, which is unset too, does nothing.
   app::gfxmode::apply_at_start();
 #ifdef LARP_GPU_LAYER
@@ -99,8 +90,6 @@ int wmain(int argc, wchar_t** argv) {
   app::choose_agility();
 #endif
   init_logging();
-  std::vector<std::string> args;
-  for (int i = 1; i < argc; ++i) args.push_back(utf8(argv[i]));
   const std::expected<app::Cli, std::string> cli = app::parse(args);
   if (!cli) {
     std::fprintf(stderr, "%s\n", cli.error().c_str());

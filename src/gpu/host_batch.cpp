@@ -7,6 +7,7 @@
 #include <mutex>
 #include <thread>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_list.h"
 #include "larp/gpu/host_memory.h"
 #include "larp/gpu/host_report.h"
@@ -169,6 +170,7 @@ void Batch::update(Gathered gathered) {
 void Batch::title_written() { flush(); }
 
 void Batch::flush() {
+  LARP_ZONE("list: flush copies");
   auto& preparing = report_counters().preparing;
   index_.clear();
   last_at_ = 0;
@@ -255,6 +257,7 @@ void HostList::copy_on_card(const std::shared_ptr<shadow::Shadow>& source, const
 }
 
 bool HostList::run_deferred(Batch& batch) const {
+  LARP_ZONE("list: run deferred steps");
   const auto& c = host::batch_calls();
   auto& preparing = host::report_counters().preparing;
   auto& card_order = host::batch_counters().card_order;

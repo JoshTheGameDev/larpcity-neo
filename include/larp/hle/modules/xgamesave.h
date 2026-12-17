@@ -126,6 +126,8 @@ struct Update {
 // replaces, does not fit: past the per-user quota (`used` bytes kept), or
 // past the host disk's `free` bytes.
 [[nodiscard]] std::optional<Hresult> no_room(u64 written, u64 replaced, u64 used, u64 free) noexcept;
+// Quota totals must not wrap and turn a large existing save into a small one.
+[[nodiscard]] u64 saturating_add(u64 a, u64 b) noexcept;
 // Blobs laid out as the title reads them: the blob array (name, size, data:
 // 24 bytes each), then each name (NUL-terminated) and its data, with
 // pointers `base` plus offset.

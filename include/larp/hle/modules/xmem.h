@@ -152,6 +152,11 @@ struct Region {
 // Reservations are recorded and their releases watched only when the title
 // is told its own memory; tests turn it on.
 void set_tracking_for_tests(bool on) noexcept;
+// The next `count` host map, commit or unmap calls fail (tests).
+void fail_host_maps_for_tests(usize count) noexcept;
+void fail_host_commits_for_tests(usize count) noexcept;
+void fail_host_unmaps_for_tests(usize count) noexcept;
+void fail_host_unmaps_after_for_tests(usize calls, usize count) noexcept;
 void record_reservation(usize base, usize size);
 [[nodiscard]] std::optional<Reservation> reservation_at(usize base);
 void forget_reservation_for_tests(usize base);

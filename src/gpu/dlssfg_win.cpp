@@ -316,7 +316,11 @@ void add_pacer_calls(DlssfgCalls& c) {
   c.start_pacer = [] {
     try {
       std::thread t(pacer_thread);
+#if defined(__MINGW32__)
+      SetThreadDescription(pthread_gethandle(t.native_handle()), L"larp-frame-pacer");
+#else
       SetThreadDescription(t.native_handle(), L"larp-frame-pacer");
+#endif
       t.detach();
     } catch (const std::system_error&) {
       // As the Rust's spawn: a thread that could not start is let be.

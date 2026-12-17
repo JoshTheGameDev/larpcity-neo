@@ -25,12 +25,25 @@
 namespace larp::gpu::mips {
 
 namespace detail {
+// Tests: run once, on this thread, when a read's destination memory is made.
+thread_local std::move_only_function<void()> t_read_memory_hook;
+
+void run_read_memory_hook() {
+  if (!t_read_memory_hook) return;
+  auto hook = std::move(t_read_memory_hook);
+  t_read_memory_hook = nullptr;
+  hook();
+}
+
 // A transient buffer's bytes, freed with the last reference to them: the
 // map's, and one per storage request that names memory in them.
 struct Memory {
   u8* at = nullptr;
   usize len = 0;
-  explicit Memory(usize n) : at(new u8[n]()), len(n) {}
+  explicit Memory(usize n) : len(n) {
+    run_read_memory_hook();
+    at = new u8[n]();
+  }
   Memory(const Memory&) = delete;
   Memory& operator=(const Memory&) = delete;
   ~Memory() { delete[] at; }
@@ -440,6 +453,7 @@ Mips& mips_locked() {
   static Mips* const m = new Mips;
   return *m;
 }
+
 // Buffers registered and not landed: with none, a request's destination is
 // title memory, with no look at the map.
 std::atomic<u64> g_buffers{0};
@@ -1157,7 +1171,16 @@ void reset() {
   g_given_up.store(0, std::memory_order_relaxed);
   t_notes.clear();
   t_arena_notes.clear();
+  t_read_memory_hook = nullptr;
 }
+
+bool lock_free() {
+  if (!g_mu.try_lock()) return false;
+  g_mu.unlock();
+  return true;
+}
+
+void set_read_memory_hook(std::move_only_function<void()> hook) { t_read_memory_hook = std::move(hook); }
 
 }  // namespace detail
 
@@ -1206,6 +1229,9 @@ bool wants_reads(u64 handle) {
 
 u8* read_into(u64 handle, u64 offset, u64 len) {
   if (len == 0) return reinterpret_cast<u8*>(usize{1});
+  // The destination is made before the handles' lock is taken: a full-size
+  // zeroed buffer takes time, and unrelated handles need not wait for it.
+  std::shared_ptr<Memory> memory = std::make_shared<Memory>(static_cast<usize>(len));
   const std::lock_guard lock(g_mu);
   Mips& m = mips_locked();
   std::optional<u64> change;
@@ -1237,7 +1263,7 @@ u8* read_into(u64 handle, u64 offset, u64 len) {
   b.handle = handle;
   b.change = change;
   b.offset = offset;
-  b.memory = std::make_shared<Memory>(static_cast<usize>(len));
+  b.memory = std::move(memory);
   u8* const at = b.memory->at;
   m.buffers[reinterpret_cast<usize>(at)] = std::move(b);
   g_buffers.fetch_add(1, std::memory_order_relaxed);

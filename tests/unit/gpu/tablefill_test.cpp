@@ -34,8 +34,11 @@ struct Calls {
     c.log = [](int, const std::string&) { g_lines += 1; };
     tf::set_tablefill_calls(c);
     tf::detail::forget_persistent();
+    // Every layout through the cache, the small ones of the reproductions too.
+    tf::detail::cache_layouts(true, 0);
   }
   ~Calls() {
+    tf::detail::cache_layouts(true, tf::detail::cache_min_words());
     tf::detail::forget_persistent();
     tf::persistent_tables(0, 0, 0, 0, 0);
     tf::set_tablefill_calls(before);
@@ -82,6 +85,98 @@ TEST(tablefill_entries_of_a_layout) {
   const u64 odd = tf::detail::totals()[static_cast<usize>(tf::N::OddLayouts)];
   tf::filled(0x10, l.at());
   CK(tf::detail::totals()[static_cast<usize>(tf::N::OddLayouts)] == odd + 1);
+}
+
+TEST(tablefill_entries_cache_reuses_and_invalidates_on_header_change) {
+  Calls calls;
+  Layout l(4, {0, 2, 0, 1, 0, 0}, {0, 2, 3});
+  std::vector<u32> out;
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  const std::vector<u32> expected1 = {0, 2, 3 | tf::kUav << tf::kClassShift};
+  CK(out == expected1);
+  // Second call hits the thread-local layout cache and produces identical entries.
+  out.clear();
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out == expected1);
+  // Mutating the header in place invalidates the cached entry cleanly.
+  l.bytes[11] = 1;  // 1 SRV, 1 UAV
+  out.clear();
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out == (std::vector<u32>{0, 2 | tf::kUav << tf::kClassShift}));
+}
+
+// Address reuse: a layout's memory changed past the header and first word.
+TEST(tablefill_entries_cache_misses_when_a_later_word_changes) {
+  Calls calls;
+  Layout l(4, {0, 2, 0, 1, 0, 0}, {0, 2, 3});
+  std::vector<u32> out;
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out == (std::vector<u32>{0, 2, 3 | tf::kUav << tf::kClassShift}));
+  const u32 word = 1u << 16 | 0x1234;
+  std::memcpy(&l.bytes[28], &word, 4);  // the second word now names entry 1
+  out.clear();
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out == (std::vector<u32>{0, 1, 3 | tf::kUav << tf::kClassShift}));
+}
+
+// An empty result still guards the words it read: a word left out (past the size) that becomes valid.
+TEST(tablefill_entries_cache_misses_when_a_left_out_word_becomes_valid) {
+  Calls calls;
+  Layout l(4, {0, 1, 0, 0, 0, 0}, {5});
+  std::vector<u32> out;
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out.empty());
+  const u32 word = 1u << 16 | 0x1234;
+  std::memcpy(&l.bytes[24], &word, 4);
+  CK(tf::entries({tf::Described::Kind::Transient, l.at()}, out) == std::optional<u32>(4));
+  CK(out == std::vector<u32>{1});
+}
+
+// The cached answer is the uncached parser's, over random layouts changed in place at random between asks.
+TEST(tablefill_entries_cache_matches_the_uncached_parser) {
+  Calls calls;
+  u64 state = 0x445;
+  const auto next = [&state](u32 below) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return static_cast<u32>((state >> 33) % below);
+  };
+  std::array<Layout, 4> layouts{Layout(4, {0, 2, 0, 1, 0, 0}, {0, 2, 3}), Layout(4, {0, 1, 0, 0, 0, 0}, {5}),
+                                Layout(8, {0, 3, 0, 3, 0, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 1}),
+                                Layout(2, {0, 0, 0, 0, 0, 1}, {1})};
+  usize hits_possible = 0, compared = 0;
+  // Every layout cached, then only those of at least the production cutoff's words.
+  for (const u32 min_words : {0u, tf::detail::cache_min_words()})
+  for (int round = 0; round < 20'000; ++round) {
+    Layout& l = layouts[next(4)];
+    switch (next(4)) {
+      case 0: {  // a word: index 0..9 (8 and 9 past the largest size), other bits random
+        const u32 word = next(10) << 16 | next(0x10000) | next(4) << 26;
+        std::memcpy(&l.bytes[24 + 4 * next(16)], &word, 4);
+        break;
+      }
+      case 1: {  // the size
+        const u16 count = static_cast<u16>(1 + next(8));
+        std::memcpy(&l.bytes[8], &count, 2);
+        break;
+      }
+      case 2:  // a run length the transient parse reads (at most 5 each, 15 words in all), or one it does not
+        l.bytes[10 + next(6)] = static_cast<u8>(next(6));
+        break;
+      default:  // unchanged: the ask can hit
+        ++hits_possible;
+        break;
+    }
+    const tf::Described d{tf::Described::Kind::Transient, l.at()};
+    std::vector<u32> cached{0xFEEDu}, plain{0xFEEDu};  // appended to what is there
+    tf::detail::cache_layouts(true, min_words);
+    const std::optional<u32> got = tf::entries(d, cached);
+    tf::detail::cache_layouts(false, min_words);
+    const std::optional<u32> want = tf::entries(d, plain);
+    CK(got == want);
+    CK(cached == plain);
+    ++compared;
+  }
+  CK(compared == 40'000 && hits_possible > 8'000);
 }
 
 TEST(tablefill_persistent_tables_read_once_made) {

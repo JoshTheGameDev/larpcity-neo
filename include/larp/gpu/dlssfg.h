@@ -590,7 +590,10 @@ struct Made {
   Generator generator = Generator::Dlss;
   // The pictures' width, height and format.
   PictureKey picture;
+  // The part of the depth copy in use, and of the motion-vector copy (the same unless the title's vectors are
+  // at its output size).
   std::array<u32, 2> render{};
+  std::array<u32, 2> vectors_size{};
   // FSR's creation flags (fsrfg.rs's flags); 0 for DLSS.
   u32 flags = 0;
   friend bool operator==(const Made&, const Made&) = default;

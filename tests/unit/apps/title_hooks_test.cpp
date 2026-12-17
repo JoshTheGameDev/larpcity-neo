@@ -1,9 +1,14 @@
 // apps/larp subrender and mips: the recording threads' sums and stubs on the
-// build's table, the plain layout object and image lay-out, and two of mip
+// build's table, the added threads' state record cells and shadow views,
+// the plain layout object and image lay-out, and two of mip
 // streaming's replacements (the swap-in and the release of a whole range) on
 // structures of the test's own, with title functions and a layer that record
 // what they are called with.
+#include <atomic>
+#include <bit>
 #include <cstring>
+#include <set>
+#include <thread>
 #include <vector>
 
 #include "../../../apps/larp/mips.h"
@@ -15,6 +20,12 @@ namespace sr = larp::app::subrender::detail;
 namespace mp = larp::app::mips;
 using PairZ = std::pair<usize, usize>;
 using PairQ = std::pair<u64, u64>;
+
+extern "C" {
+// apps/larp/subrender.cpp, called by its thunks.
+std::atomic<larp::u64>* larp_subrender_track_cell_c(larp::uptr entry, larp::uptr slot, larp::uptr kind);
+larp::uptr larp_subrender_shadow_view_c(larp::uptr row, larp::uptr scaled, larp::uptr index);
+}
 
 TEST(subrender_elements_and_room) {
   using game::subrender::By;
@@ -77,6 +88,96 @@ TEST(subrender_table_sums_and_stubs) {
   const usize told = s.tag_index.old.size();
   REQUIRE(tag.size() == told + 6 + 4 + 1);
   CHECK(tag[told + 3] == s.added[0] && tag[told + 9] == s.added[0] - 5 && tag.back() == 0xC3);
+}
+
+// Upstream #2697 `track_cell_tls_returns_stable_pointers_and_observes_in_place_reset`.
+TEST(subrender_track_cells_stay_put_and_are_cleared_in_place) {
+  const uptr entry = 0x1000'2040;
+  std::atomic<u64>* const p1 = larp_subrender_track_cell_c(entry, sr::kBuilt, 0);
+  std::atomic<u64>* const p2 = larp_subrender_track_cell_c(entry, sr::kBuilt, 0);
+  CHECK(p1 == p2);
+  // The record's other cells lie beside it: the last is slot 7's second.
+  CHECK(larp_subrender_track_cell_c(entry, sr::kBuilt + 2, 1) == p1 + 5);
+  p1->store(0xDEAD'BEEF);
+  sr::track_cleared(entry);
+  CHECK(p2->load() == 0);
+  // Another thread finds the same cells.
+  uptr other = 0;
+  std::thread([&] { other = reinterpret_cast<uptr>(larp_subrender_track_cell_c(entry, sr::kBuilt, 0)); }).join();
+  CHECK(other == reinterpret_cast<uptr>(p1));
+}
+
+// Two records whose addresses fall on one slot of a thread's table: each
+// look finds the record's own cells.
+TEST(subrender_track_cells_of_records_on_one_slot) {
+  const uptr a = 0x2000'0000;
+  uptr b = a + 16;
+  while ((sr::spread(b) & (sr::kTrackSlots - 1)) != (sr::spread(a) & (sr::kTrackSlots - 1))) b += 16;
+  std::atomic<u64>* const pa = larp_subrender_track_cell_c(a, sr::kBuilt, 0);
+  std::atomic<u64>* const pb = larp_subrender_track_cell_c(b, sr::kBuilt, 0);
+  CHECK(pa != pb);
+  for (int i = 0; i < 4; ++i) {
+    CHECK(larp_subrender_track_cell_c(a, sr::kBuilt, 0) == pa);
+    CHECK(larp_subrender_track_cell_c(b, sr::kBuilt, 0) == pb);
+  }
+}
+
+// Eight threads look up the same records in orders of their own, some at
+// once: each record has one set of cells, the same for every thread.
+TEST(subrender_track_cells_agree_across_threads) {
+  constexpr usize kEntries = 4096;
+  constexpr usize kThreads = 8;
+  std::vector<std::vector<uptr>> got(kThreads, std::vector<uptr>(kEntries));
+  std::vector<std::thread> threads;
+  for (usize t = 0; t < kThreads; ++t)
+    threads.emplace_back([&got, t] {
+      for (usize pass = 0; pass < 3; ++pass)
+        for (usize i = 0; i < kEntries; ++i) {
+          const usize e = (i * 7 + t * 131) % kEntries;
+          got[t][e] = reinterpret_cast<uptr>(larp_subrender_track_cell_c(0x3000'0000 + e * 0x400, sr::kBuilt, 0));
+        }
+    });
+  for (std::thread& t : threads) t.join();
+  CHECK(std::set<uptr>(got[0].begin(), got[0].end()).size() == kEntries);
+  for (usize t = 1; t < kThreads; ++t) CHECK(got[t] == got[0]);
+}
+
+// Upstream #2697 `shadow_view_tls_copies_first_view_and_reuses_slot`.
+TEST(subrender_shadow_view_copies_the_first_threads_view_and_keeps_its_own) {
+  u8 first[32];
+  for (usize i = 0; i < 32; ++i) first[i] = static_cast<u8>(i * 3);
+  const uptr table[1] = {reinterpret_cast<uptr>(first)};
+  const uptr table_at = reinterpret_cast<uptr>(table);
+  const uptr row = reinterpret_cast<uptr>(&table_at);
+  const uptr v1 = larp_subrender_shadow_view_c(row, 5 << 4, 0);
+  const uptr v2 = larp_subrender_shadow_view_c(row, 5 << 4, 0);
+  CHECK(v1 == v2);
+  CHECK(std::memcmp(reinterpret_cast<const void*>(v1), first, 32) == 0);
+  // Taken again at every use: a change of the first thread's view is followed.
+  first[0] = 0xAA;
+  CHECK(larp_subrender_shadow_view_c(row, 5 << 4, 0) == v1);
+  CHECK(reinterpret_cast<const u8*>(v1)[0] == 0xAA);
+  // Another added thread has a view of its own; another thread of ours
+  // finds the same one for the same key.
+  CHECK(larp_subrender_shadow_view_c(row, 6 << 4, 0) != v1);
+  uptr other = 0;
+  std::thread([&] { other = larp_subrender_shadow_view_c(row, 5 << 4, 0); }).join();
+  CHECK(other == v1);
+}
+
+// Upstream #2697 `hash_usize_spreads_power_of_two_spaced_addresses_across_shards_and_tls`.
+TEST(subrender_spread_scatters_addresses_a_page_apart) {
+  static_assert(std::has_single_bit(sr::kShards) && std::has_single_bit(sr::kTrackSlots) &&
+                std::has_single_bit(sr::kShadowSlots));
+  std::set<usize> shards;
+  std::set<usize> slots;
+  for (usize i = 0; i < 64; ++i) {
+    const usize h = sr::spread(0x1'0000'0000 + i * 4096);
+    shards.insert(h & (sr::kShards - 1));
+    slots.insert(h & (sr::kTrackSlots - 1));
+  }
+  CHECK(shards.size() >= 32);
+  CHECK(slots.size() >= 56);
 }
 
 TEST(mips_formats_and_small) {

@@ -655,6 +655,10 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
   };
   const auto ok_result = [](i32 code) { return code == abi::kResultOk || code == abi::kResultWarnOutOfVram; };
   const bool was_on = state.on;
+  // finish_on runs only on the FG-on path, so `!was_on` matches upstream's `on && !was_on` unlock shape.
+  // The gate and provider hooks are called in the same order as the reference so their random-number
+  // consumption never changes; the step-down only overrides what is done with the answer. A step-down stays:
+  // the refresh guard above already keeps its limit, and this provider-load unlock now keeps it too.
   const auto finish_on = [&](u32 gen_count, const OptionsMeta& applied_meta) {
     if (!was_on) try_unlock();
     state.on = true;
@@ -663,7 +667,7 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     if (!gate_patched()) {
       try_unlock();
       const u32 unlocked = std::clamp(effective_max(std::max(state.native_most, 1u)), 1u, 5u);
-      if (unlocked > state.most) {
+      if (!state.stepped_down && unlocked > state.most) {
         state.most = unlocked;
         info(std::format("Streamline: DLSS Frame Generation: Ada MFG gate unlocked after provider load most={}",
                          state.most));

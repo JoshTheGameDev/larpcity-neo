@@ -94,8 +94,8 @@ DeviceMemory real_device_memory() {
     SIZE_T private_ws = ~SIZE_T{0};
     ULONG64 shared_commit = ~ULONG64{0};
   } counters;
-  // psapi.h guards EX2 at a different target level in each Windows SDK.
-#if defined(NTDDI_WIN10_VB) && defined(WDK_NTDDI_VERSION) && NTDDI_VERSION >= WDK_NTDDI_VERSION
+  // psapi.h guards EX2 at a different target level in each Windows SDK; MinGW-w64's has no EX2.
+#if defined(NTDDI_WIN10_VB) && defined(WDK_NTDDI_VERSION) && NTDDI_VERSION >= WDK_NTDDI_VERSION && !defined(__MINGW32__)
   static_assert(sizeof(Counters) == sizeof(PROCESS_MEMORY_COUNTERS_EX2));
   static_assert(offsetof(Counters, private_ws) == offsetof(PROCESS_MEMORY_COUNTERS_EX2, PrivateWorkingSetSize));
   static_assert(offsetof(Counters, shared_commit) == offsetof(PROCESS_MEMORY_COUNTERS_EX2, SharedCommitUsage));

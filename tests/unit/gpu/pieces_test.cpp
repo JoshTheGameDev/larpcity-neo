@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "check.h"
+#include "larp/gpu/copy_same.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/pieces.h"
 
 using namespace larp;
@@ -155,6 +157,115 @@ TEST(pieces_whole_geometry_retries_with_tiles) {
   gp::detail::reset_for_tests();
   gp::set_pieces_calls(before);
   calls.clear();
+}
+
+TEST(pieces_failed_unwatched_read_uploads_zeros) {
+  namespace pf = larp::gpu::perf_flags;
+  const auto before = gp::pieces_calls();
+  gp::PiecesCalls c;
+  c.host_present = [] { return true; };
+  c.uav_buffer = [](u64) -> gp::HostRef { return std::make_shared<int>(1); };
+  c.upload_buffer = [](u64 size) -> std::optional<std::pair<gp::HostRef, u8*>> {
+    auto mem = std::make_shared<std::vector<u8>>(size, 0xcc);
+    return std::pair{gp::HostRef(mem, mem->data()), mem->data()};
+  };
+  c.in_arena = [](usize, usize) { return true; };
+  c.read_title = [](const u8*, std::span<u8> bytes) {
+    std::fill_n(bytes.data(), bytes.size() / 2, u8{0xab});
+    return false;
+  };
+  gp::set_pieces_calls(c);
+  gp::detail::reset_for_tests();
+  pf::detail::force(pf::Flag::CopySame, false);
+  gp::open(0x40'0000'0000ull, gp::kLarge);
+  CK(gp::make(1, 0, 0x1000, 64, 0));
+  const auto copies = gp::take();
+  CK(copies.size() == 1 && copies[0].len == 64);
+  const auto* bytes = static_cast<const u8*>(copies[0].from.get()) + copies[0].offset;
+  CK(std::all_of(bytes, bytes + 64, [](u8 b) { return b == 0; }));
+  pf::detail::force(pf::Flag::CopySame, std::nullopt);
+  gp::detail::reset_for_tests();
+  gp::set_pieces_calls(before);
+}
+
+TEST(pieces_copy_same_does_not_upload_stale_scratch_on_failed_read) {
+  namespace pf = larp::gpu::perf_flags;
+  namespace cs = larp::gpu::copy_same;
+  const auto before = gp::pieces_calls();
+  gp::PiecesCalls c;
+  c.host_present = [] { return true; };
+  c.uav_buffer = [](u64) -> gp::HostRef { return std::make_shared<int>(1); };
+  c.upload_buffer = [](u64 size) -> std::optional<std::pair<gp::HostRef, u8*>> {
+    auto mem = std::make_shared<std::vector<u8>>(size, 0xcc);
+    return std::pair{gp::HostRef(mem, mem->data()), mem->data()};
+  };
+  c.in_arena = [](usize, usize) { return true; };
+  c.read_title = [](const u8* src, std::span<u8> bytes) {
+    if (reinterpret_cast<usize>(src) != 0x1000) return false;
+    std::fill(bytes.begin(), bytes.end(), u8{0xab});
+    return true;
+  };
+  gp::set_pieces_calls(c);
+  gp::detail::reset_for_tests();
+  cs::reset_for_tests();
+  cs::set_every_for_tests(1);
+  pf::detail::force(pf::Flag::CopySame, true);
+  gp::open(0x40'0000'0000ull, gp::kLarge);
+  CK(gp::make(1, 0, 0x1000, 64, 0));
+  CK(gp::make(2, 0, 0x2000, 64, 0));
+  const auto copies = gp::take();
+  CK(copies.size() == 2);
+  for (usize i = 0; i < copies.size(); ++i) {
+    const auto* bytes = static_cast<const u8*>(copies[i].from.get()) + copies[i].offset;
+    CK(copies[i].len == 64 && std::all_of(bytes, bytes + 64, [i](u8 b) { return b == (i == 0 ? 0xab : 0); }));
+  }
+  CK(cs::advance(1).copies[gp::kCopyClassPieces] == 2);
+  pf::detail::force(pf::Flag::CopySame, std::nullopt);
+  cs::reset_for_tests();
+  gp::detail::reset_for_tests();
+  gp::set_pieces_calls(before);
+}
+
+// take() removes only the reservation of the copies it drains: another piece still being read keeps its upload
+// bytes counted, so its room is not handed to a later making.
+TEST(pieces_take_keeps_in_flight_upload_room) {
+  const gp::PiecesCalls before = gp::pieces_calls();
+  gp::PiecesCalls c;
+  c.submissions = [] { return g_sub; };
+  c.host_present = [] { return true; };
+  c.uav_buffer = [](u64) -> gp::HostRef { return std::make_shared<int>(1); };
+  c.upload_buffer = [](u64 size) -> std::optional<std::pair<gp::HostRef, u8*>> {
+    static std::vector<u8> mem;
+    mem.assign(static_cast<usize>(size), 0);
+    return std::pair{gp::HostRef(std::make_shared<int>(2)), mem.data()};
+  };
+  c.in_arena = [](usize at, usize) { return at >= 0x1000'0000; };
+  c.log = [](bool, const std::string&) {};
+  static int reads;
+  static u64 taken;
+  static u64 after_drain;
+  reads = 0;
+  taken = 0;
+  after_drain = 0;
+  c.read_title = [](const u8*, std::span<u8>) {
+    if (++reads == 2) {
+      taken = gp::take().size();
+      after_drain = gp::detail::reserved_for_tests();
+    }
+    return true;
+  };
+  gp::set_pieces_calls(c);
+  gp::detail::reset_for_tests();
+  g_sub = {0, 0};
+  constexpr u64 kBase = 0x40'0000'0000ull;
+  gp::open(static_cast<usize>(kBase), static_cast<usize>(gp::kLarge));
+  CK(gp::make(1, 0, 0x1000'0000, 1000, 0));
+  CK(gp::make(2, 0, 0x1000'2000, 300, 0));
+  CK(taken == 1 && after_drain == 300);
+  CK(gp::detail::reserved_for_tests() == 300);
+  CK(gp::take().size() == 1 && gp::detail::reserved_for_tests() == 0);
+  gp::detail::reset_for_tests();
+  gp::set_pieces_calls(before);
 }
 
 TEST(pieces_made_read_written_released) {

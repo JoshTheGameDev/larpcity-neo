@@ -423,7 +423,7 @@ void say(std::string_view at) {
            log_arg("queue_now", load(c.queue)), log_arg("queue_peak", load(c.queue_peak)));
   LARP_LOG(Debug, "gpu", "pipeline blobs since the start: the times of writes, GetCachedBlob and reads",
            log_arg("writes", c.write.text()), log_arg("get_cached_blob", c.get_blob.text()),
-           log_arg("reads", c.read.text()));
+           log_arg("reads", c.read.text()), log_arg("hot_list_waits", make::hot_waits()));
   LARP_LOG(Debug, "gpu",
            "pipeline blobs since the start: creation with a blob and without by kind, the MB of the blobs created with",
            log_arg("create_with_blob", by_kind(c.with_blob)), log_arg("create_without", by_kind(c.without)),
@@ -793,6 +793,9 @@ std::optional<Path> dir() {
   return s.dir;
 }
 
+// Everything this name depends on must come from a file in LARP_PIPELINE_DESC_SOURCES (CMakeLists.txt): the warm
+// manifest's identity hashes those files, and one missing from the list only leaves a stale manifest (pipelines
+// compiled in play again, never a wrong one).
 std::string name(std::string_view kind, std::span<const u8> root, std::span<const std::span<const u8>> code,
                  std::string_view state_text) {
   Blake3 h;
@@ -910,7 +913,11 @@ Hresult detail::pipeline_in(const Store* run, std::string_view entry, std::strin
       } else {
         // Route followers through the normal load path, including the crash
         // scope, driver refusal handling and per-frame timing counters.
-        const Blob shared_blob = pso_pack::SingleFlight::wait(sf_ticket.slot);
+        Blob shared_blob;
+        {
+          LARP_ZONE("pipeline: wait for shared creation");
+          shared_blob = pso_pack::SingleFlight::wait(sf_ticket.slot);
+        }
         if (shared_blob != nullptr && !shared_blob->empty()) on_file = {Found::Memory, shared_blob};
       }
     }

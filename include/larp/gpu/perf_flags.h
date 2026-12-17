@@ -34,6 +34,10 @@ namespace larp::gpu::perf_flags {
 [[nodiscard]] bool record_priority_ab(std::optional<std::string_view> value) noexcept;
 // LARP_OPT_COPY_FEEDER: the fed heap's copies sent between submissions by a thread of their own.
 [[nodiscard]] bool opt_copy_feeder();
+// LARP_COPY_SAME (opt-in): hash copy-queue uploads and report repeated payload at identical range (same bytes as the
+// last piece to the same destination range); the count is diagnostic, not removable traffic.
+// LARP_COPY_SAME_EVERY (default 8; 1 = every copy, invalid or 0 -> 8): watch 1 in N destinations; same counts are sampled.
+[[nodiscard]] bool copy_same();
 // Opt-in (1 or on): signal the last copy list before CPU cleanup, and
 // amortize moving the backlog when the feeder takes a prefix.
 [[nodiscard]] bool opt_early_copy_signal();
@@ -69,6 +73,7 @@ enum class Flag : u8 {
   OptCopyFeeder,
   OptEarlyCopySignal,
   OptFeedCursor,
+  CopySame,
   OptRtTlasFastBuild,
   OptAsyncCopyBatch,
   OptAsyncTexCopyBatch,

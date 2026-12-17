@@ -238,6 +238,7 @@ bool present(void* swap_chain, const resource::HostTexture& shown, std::span<con
   want.generator = generator;
   want.picture = picture;
   want.render = inputs.render;
+  want.vectors_size = inputs.vectors_size;
   want.flags = (generator == Generator::Fsr || generator == Generator::Ditto)
                    ? fsrfg::flags(inputs.depth_inverted, inputs.vectors_jittered, inputs.vectors_at_output, format)
                    : 0;
@@ -367,7 +368,7 @@ bool present(void* swap_chain, const resource::HostTexture& shown, std::span<con
         frame.outputs = pictures->generated;
         frame.size = size;
         frame.format = format;
-        frame.render = inputs.vectors_size;
+        frame.render = inputs.render;
         frame.vectors_scale = inputs.vectors_scale;
         frame.planes = inputs.planes;
         frame.depth_inverted = inputs.depth_inverted;

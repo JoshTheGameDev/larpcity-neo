@@ -41,6 +41,22 @@ ByteDesc by_bytes(const BufferView& view, u64 element) noexcept {
   return d;
 }
 
+std::optional<ByteDesc> try_by_bytes(const BufferView& view, u64 element) noexcept {
+  if (element != 0 && (view.first_element > ~u64{0} / element || u64{view.num_elements} > ~u64{0} / element)) {
+    return std::nullopt;
+  }
+  ByteDesc d;
+  d.format = view.format;
+  d.dimension = kByteOffset;
+  d.mapping = view.mapping;
+  d.offset = view.first_element * element;
+  d.size = u64{view.num_elements} * element;
+  if (d.size > ~u64{0} - d.offset) return std::nullopt;
+  d.stride = view.stride;
+  d.flags = view.flags;
+  return d;
+}
+
 bool off_by(std::optional<std::string_view> value) noexcept {
   if (!value) return false;
   const std::string_view v = detail::trim(*value);

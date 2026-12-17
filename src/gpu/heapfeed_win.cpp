@@ -13,6 +13,8 @@
 #include <string_view>
 
 #include "larp/core/log.h"
+#include "larp/gpu/copy_same.h"
+#include "larp/gpu/host_lists.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/perf_flags.h"
 #include "larp/gpu/queue.h"
@@ -80,7 +82,8 @@ struct Feed {
   std::vector<Range> cards_own;
 
   void push_queued(Kept buffer, u64 offset, std::optional<usize> arena, u64 at, u64 len);
-  std::expected<void, Want> queue(usize start, usize from, usize to, std::optional<Made>& made);
+  std::expected<void, Want> queue(usize start, usize from, usize to, std::optional<Made>& made,
+                                  ID3D12Resource* dst);
 };
 
 // Never destroyed, as the release's statics: nothing of the host's is let go
@@ -158,11 +161,29 @@ void Feed::push_queued(Kept buffer, u64 offset, std::optional<usize> arena, u64 
 // used stays there for the caller to drop with the lock let go. The error:
 // the range needs upload memory not yet made, and nothing was taken or
 // queued.
-std::expected<void, Want> Feed::queue(usize start, usize from, usize to, std::optional<Made>& made) {
+std::expected<void, Want> Feed::queue(usize start, usize from, usize to, std::optional<Made>& made,
+                                      ID3D12Resource* dst) {
   const u64 len = to - from;
   auto piece = staging.cut_from(len, made);
   if (!piece) return std::unexpected(piece.error());
-  take(from, piece->data, to - from);
+  if (!perf_flags::copy_same()) {
+    take(from, piece->data, to - from);
+  } else {
+    const usize destination = reinterpret_cast<usize>(dst);
+    const u64 at = static_cast<u64>(from - start);
+    const usize cls = static_cast<usize>(host::CopyClass::Heap);
+    copy_same::count(cls, len);
+    if (copy_same::watched(destination, at)) {
+      // Read and hash in cached memory, then copy into the upload piece (see copy_same::scratch).
+      const std::span<u8> bytes = copy_same::scratch(static_cast<usize>(len));
+      take(from, bytes.data(), bytes.size());
+      const u64 hash = copy_same::hash_bytes(bytes);
+      std::memcpy(piece->data, bytes.data(), bytes.size());
+      copy_same::record(destination, at, len, cls, hash);
+    } else {
+      take(from, piece->data, to - from);
+    }
+  }
   push_queued(std::move(piece->buffer), piece->offset, piece->arena, from - start, len);
   return {};
 }
@@ -506,7 +527,7 @@ bool fill(const Shadow& shadow, u64 start64, u64 len, ID3D12Resource* buffer) {
       upload.reset();
       return false;
     }
-    if (const auto queued_all = feed.queue(start, start, end, upload); !queued_all) {
+    if (const auto queued_all = feed.queue(start, start, end, upload, buffer); !queued_all) {
       guard.unlock();
       upload.reset();
       upload = queued_all.error().make();
@@ -609,7 +630,7 @@ void written(usize address, usize len, Event event) {
       usize kept = 0;
       for (usize i = 0; i < pieces.size(); ++i) {
         const auto [a, b] = pieces[i];
-        if (const auto queued_one = feed.queue(start, a, b, upload)) {
+        if (const auto queued_one = feed.queue(start, a, b, upload, feed.heap->buffer.get())) {
           kept += b - a;
           count(2 * e, 1);
           count(2 * e + 1, b - a);

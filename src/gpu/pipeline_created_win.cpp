@@ -69,6 +69,34 @@ struct File {
   }
 };
 
+// Serializes the hot-list read/merge/replace across game processes sharing the
+// same pipeline directory. The handle releases the lock if its process exits.
+struct ExclusiveFile {
+  static constexpr ULONGLONG kLockRetryDeadlineMs = 100;
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  explicit ExclusiveFile(const Path& path) {
+    const ULONGLONG started = GetTickCount64();
+    for (;;) {
+      handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_HIDDEN, nullptr);
+      if (handle != INVALID_HANDLE_VALUE) return;
+      const DWORD why = GetLastError();
+      if (why != ERROR_SHARING_VIOLATION && why != ERROR_LOCK_VIOLATION) return;
+      if (GetTickCount64() - started >= kLockRetryDeadlineMs) {
+        SetLastError(why);
+        return;
+      }
+      Sleep(1);
+    }
+  }
+  ExclusiveFile(const ExclusiveFile&) = delete;
+  ExclusiveFile& operator=(const ExclusiveFile&) = delete;
+  ~ExclusiveFile() {
+    if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+  }
+  [[nodiscard]] bool ok() const { return handle != INVALID_HANDLE_VALUE; }
+};
+
 bool not_found(DWORD why) { return why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND; }
 
 // The file's bytes; none for a missing file, any other error returned.
@@ -351,6 +379,183 @@ std::expected<void, std::string> append_quads(const Path& path, std::span<const 
   return {};
 }
 
+constexpr u64 sat_add(u64 a, u64 b) noexcept { return a > ~u64{0} - b ? ~u64{0} : a + b; }
+
+// Pipeline keys are 32 hex digits; normalize to lower-case so hand-edited or
+// shared hot-list files match make::Pending::key().
+std::optional<std::string> normalize_hex32(std::string_view raw) {
+  if (raw.size() != 32) return std::nullopt;
+  std::string out(32, '\0');
+  for (usize i = 0; i < 32; ++i) {
+    const char c = raw[i];
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+      out[i] = c;
+    } else if (c >= 'A' && c <= 'F') {
+      out[i] = static_cast<char>(c + ('a' - 'A'));
+    } else {
+      return std::nullopt;
+    }
+  }
+  return out;
+}
+
+std::optional<u64> parse_u64_token(std::string_view text) noexcept {
+  if (text.empty()) return std::nullopt;
+  u64 v = 0;
+  for (const char c : text) {
+    if (c < '0' || c > '9') return std::nullopt;
+    const u64 digit = static_cast<u64>(c - '0');
+    if (v > (~u64{0} - digit) / 10) return std::nullopt;
+    v = v * 10 + digit;
+  }
+  return v;
+}
+
+bool hot_before(const HotEntry& a, const HotEntry& b) noexcept {
+  if (a.total_wait_ms != b.total_wait_ms) return a.total_wait_ms > b.total_wait_ms;
+  if (a.count != b.count) return a.count > b.count;
+  return a.key < b.key;
+}
+
+void trim_hot(std::vector<HotEntry>& entries, usize max_entries) {
+  std::ranges::sort(entries, hot_before);
+  if (entries.size() > max_entries) entries.resize(max_entries);
+}
+
+void accumulate_hot(std::vector<HotEntry>& entries, std::string_view key, u64 wait_ms, u64 count) {
+  const auto at = std::ranges::find_if(entries, [&](const HotEntry& e) { return e.key == key; });
+  if (at != entries.end()) {
+    at->total_wait_ms = sat_add(at->total_wait_ms, wait_ms);
+    at->count = sat_add(at->count, count);
+  } else {
+    entries.push_back(HotEntry{std::string(key), wait_ms, count});
+  }
+}
+
+bool record_hot_into(std::vector<HotEntry>& entries, std::string_view key, u64 wait_ms, u64 count, usize max_entries) {
+  const auto normalized = normalize_hex32(key);
+  if (!normalized) return false;
+  if (max_entries == 0) {
+    entries.clear();
+    return true;
+  }
+  accumulate_hot(entries, *normalized, wait_ms, count);
+  trim_hot(entries, max_entries);
+  return true;
+}
+
+bool note_hot_into(std::vector<HotEntry>& entries, std::string_view key, u64 wait_ms, u64 count) {
+  const auto normalized = normalize_hex32(key);
+  if (!normalized) return false;
+  accumulate_hot(entries, *normalized, wait_ms, count);
+  return true;
+}
+
+// Plain text, one pipeline per line: "<32-hex-key> <total_wait_ms> <count>"
+// or bare "<32-hex-key>" (count=1, wait=0). Blank, `#` comment, and malformed
+// lines are skipped individually so one bad line never drops valid entries.
+std::vector<HotEntry> parse_hot_text(std::string_view text, usize max_entries) {
+  if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
+  std::unordered_map<std::string, std::pair<u64, u64>> merged;
+  for (usize at = 0; at < text.size();) {
+    const usize end = std::min(text.find('\n', at), text.size());
+    std::string_view line = text.substr(at, end - at);
+    at = end + 1;
+    if (const usize hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
+    line = trim(line);
+    if (line.empty()) continue;
+    std::array<std::string_view, 4> tokens{};
+    usize ntok = 0;
+    std::string_view rest = line;
+    while (!rest.empty() && ntok < tokens.size()) {
+      while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+      if (rest.empty()) break;
+      usize tok_end = 0;
+      while (tok_end < rest.size() && rest[tok_end] != ' ' && rest[tok_end] != '\t') ++tok_end;
+      tokens[ntok++] = rest.substr(0, tok_end);
+      rest.remove_prefix(tok_end);
+    }
+    if (ntok != 1 && ntok != 3) continue;
+    const auto key = normalize_hex32(tokens[0]);
+    if (!key) continue;
+    u64 wait_ms = 0;
+    u64 count = 1;
+    if (ntok == 3) {
+      const auto w = parse_u64_token(tokens[1]);
+      const auto c = parse_u64_token(tokens[2]);
+      if (!w || !c) continue;
+      wait_ms = *w;
+      count = *c;
+    }
+    auto& slot = merged[*key];
+    slot.first = sat_add(slot.first, wait_ms);
+    slot.second = sat_add(slot.second, count);
+  }
+  std::vector<HotEntry> out;
+  out.reserve(merged.size());
+  for (auto& [key, stats] : merged) out.push_back(HotEntry{key, stats.first, stats.second});
+  trim_hot(out, max_entries);
+  return out;
+}
+
+std::string format_hot_entries(std::span<const HotEntry> entries) {
+  std::string out;
+  out.reserve(entries.size() * 48);
+  for (const HotEntry& e : entries) {
+    out += e.key;
+    out += ' ';
+    out += std::to_string(e.total_wait_ms);
+    out += ' ';
+    out += std::to_string(e.count);
+    out += '\n';
+  }
+  return out;
+}
+
+// Merges pending hot-wait deltas with the existing hot-pipelines.txt on disk,
+// bounds to kHotMaxEntries by total wait, and rewrites the file atomically.
+// With `age` (the run's first hot save) the stored totals are halved first, so
+// a hot list ages once a run however many times the run saves it.
+std::expected<void, std::string> save_hot(const Path& dir, std::span<const HotEntry> delta, bool age) {
+  const ExclusiveFile lock(dir / L"hot-pipelines.txt.lock");
+  if (!lock.ok()) return std::unexpected(os_error(GetLastError()));
+  const Path path = dir / kHotFile;
+  const auto existing = read_or_empty(path);
+  if (!existing) return std::unexpected(existing.error());
+  std::vector<HotEntry> merged =
+      parse_hot_text({reinterpret_cast<const char*>(existing->data()), existing->size()}, kHotMaxEntries);
+  if (age) {
+    for (HotEntry& e : merged) {
+      e.total_wait_ms /= 2;
+      e.count /= 2;
+    }
+  }
+  std::erase_if(merged, [](const HotEntry& e) { return e.total_wait_ms == 0 && e.count == 0; });
+  std::unordered_map<std::string, std::pair<u64, u64>> combined;
+  combined.reserve(merged.size() + delta.size());
+  for (const HotEntry& e : merged) {
+    auto& slot = combined[e.key];
+    slot.first = sat_add(slot.first, e.total_wait_ms);
+    slot.second = sat_add(slot.second, e.count);
+  }
+  for (const HotEntry& e : delta) {
+    auto& slot = combined[e.key];
+    slot.first = sat_add(slot.first, e.total_wait_ms);
+    slot.second = sat_add(slot.second, e.count);
+  }
+  merged.clear();
+  merged.reserve(combined.size());
+  for (auto& [key, stats] : combined) merged.push_back(HotEntry{key, stats.first, stats.second});
+  trim_hot(merged, kHotMaxEntries);
+  const std::string text = format_hot_entries(merged);
+  const auto wrote = write_file_atomic(path, {reinterpret_cast<const u8*>(text.data()), text.size()});
+  if (!wrote) {
+    if (wrote.error().hr != 0) return std::unexpected(os_error(static_cast<DWORD>(wrote.error().hr)));
+    return std::unexpected(std::string(errc_text(wrote.error().code)));
+  }
+  return {};
+}
+
 // Content fingerprints of the list and shader store as the listed thread read them.
 struct SeedFingerprints {
   FileFingerprint list, shaders;
@@ -387,6 +592,8 @@ struct Noted {
   std::vector<std::string> fresh_quads;
   Keys drawn;
   std::vector<std::string> fresh_drawn;
+  // Pending wait-time/count deltas since the last save.
+  std::vector<HotEntry> fresh_hot;
 };
 
 // The files as the saves of this run know them: the keys of the list's
@@ -502,6 +709,8 @@ struct Catalog {
   // Held over the writes: one save at a time.
   std::mutex disk_mu;
   std::optional<Disk> disk;
+  // Under disk_mu: whether this run's saves have aged the hot list yet.
+  bool hot_aged = false;
 };
 }  // namespace detail
 
@@ -522,6 +731,7 @@ std::optional<std::expected<Saved, std::string>> save_to(const Path& dir, detail
   Fresh fresh;
   Shaders fresh_shaders;
   std::vector<std::string> fresh_quads, fresh_drawn;
+  std::vector<HotEntry> fresh_hot;
   {
     std::lock_guard lock(s.noted_mu);
     if (!s.noted) return std::nullopt;
@@ -529,16 +739,20 @@ std::optional<std::expected<Saved, std::string>> save_to(const Path& dir, detail
     fresh_shaders = std::exchange(s.noted->fresh_shaders, {});
     fresh_quads = std::exchange(s.noted->fresh_quads, {});
     fresh_drawn = std::exchange(s.noted->fresh_drawn, {});
+    fresh_hot = std::exchange(s.noted->fresh_hot, {});
   }
-  if (fresh.empty() && fresh_shaders.empty() && fresh_quads.empty() && fresh_drawn.empty()) return std::nullopt;
+  if (fresh.empty() && fresh_shaders.empty() && fresh_quads.empty() && fresh_drawn.empty() && fresh_hot.empty())
+    return std::nullopt;
   const auto put_back = [&](Shaders shaders, Fresh records, std::vector<std::string> quad_keys,
-                            std::vector<std::string> drawn_keys) {
+                            std::vector<std::string> drawn_keys, std::vector<HotEntry> hot_entries) {
     std::lock_guard lock(s.noted_mu);
     if (!s.noted) return;
     std::ranges::move(shaders, std::back_inserter(s.noted->fresh_shaders));
     std::ranges::move(records, std::back_inserter(s.noted->fresh));
     std::ranges::move(quad_keys, std::back_inserter(s.noted->fresh_quads));
     std::ranges::move(drawn_keys, std::back_inserter(s.noted->fresh_drawn));
+    for (const HotEntry& entry : hot_entries)
+      (void)note_hot_into(s.noted->fresh_hot, entry.key, entry.total_wait_ms, entry.count);
   };
   // A seed's boundaries and hashes are the files' at the start: the files are
   // read instead if they changed since, rather than cut what another instance
@@ -546,7 +760,8 @@ std::optional<std::expected<Saved, std::string>> save_to(const Path& dir, detail
   if (s.disk && !s.disk->still_seeded(dir)) s.disk.reset();
   if (s.disk) s.disk->seed.reset();
   const auto retry = [&](std::string why) {
-    put_back(std::move(fresh_shaders), std::move(fresh), std::move(fresh_quads), std::move(fresh_drawn));
+    put_back(std::move(fresh_shaders), std::move(fresh), std::move(fresh_quads), std::move(fresh_drawn),
+             std::move(fresh_hot));
     return std::unexpected(std::move(why));
   };
   if (!s.disk) {
@@ -592,7 +807,7 @@ std::optional<std::expected<Saved, std::string>> save_to(const Path& dir, detail
     for (const auto& [_, body] : fresh) bodies.emplace_back(body);
     auto whole = append(*list_writer, disk.whole, kTag, bodies);
     if (!whole) {
-      put_back({}, std::move(fresh), std::move(fresh_quads), std::move(fresh_drawn));
+      put_back({}, std::move(fresh), std::move(fresh_quads), std::move(fresh_drawn), std::move(fresh_hot));
       return std::unexpected(std::move(whole.error()));
     }
     disk.whole = *whole;
@@ -601,17 +816,24 @@ std::optional<std::expected<Saved, std::string>> save_to(const Path& dir, detail
   for (auto& [key, _] : fresh) disk.keys.insert(std::move(key));
   if (!fresh_quads.empty()) {
     if (auto written = append_quads(dir / kQuadsFile, fresh_quads); !written) {
-      put_back({}, {}, std::move(fresh_quads), std::move(fresh_drawn));
+      put_back({}, {}, std::move(fresh_quads), std::move(fresh_drawn), std::move(fresh_hot));
       return std::unexpected(std::move(written.error()));
     }
     for (auto& key : fresh_quads) disk.quads.insert(std::move(key));
   }
   if (std::ranges::any_of(fresh_drawn, [&](const auto& key) { return !disk.drawn.contains(key); })) {
     if (auto written = disk.append_drawn(dir / kDrawnFile, fresh_drawn); !written) {
-      put_back({}, {}, {}, std::move(fresh_drawn));
+      put_back({}, {}, {}, std::move(fresh_drawn), std::move(fresh_hot));
       return std::unexpected(std::move(written.error()));
     }
     for (auto& key : fresh_drawn) disk.drawn.insert(std::move(key));
+  }
+  if (!fresh_hot.empty()) {
+    if (auto written = save_hot(dir, fresh_hot, !s.hot_aged); !written) {
+      put_back({}, {}, {}, {}, std::move(fresh_hot));
+      return std::unexpected(std::move(written.error()));
+    }
+    s.hot_aged = true;
   }
   return Saved{count, disk.keys.size()};
 }
@@ -768,6 +990,24 @@ void detail::note_drawn_in(Catalog& s, std::string_view key, bool again) {
   Noted& noted = noted_of(s);
   if (noted.drawn.emplace(key).second || again) noted.fresh_drawn.emplace_back(key);
 }
+void detail::note_hot_in(Catalog& s, std::string_view key, u64 wait_ms, u64 count) {
+  std::lock_guard lock(s.noted_mu);
+  Noted& noted = noted_of(s);
+  (void)note_hot_into(noted.fresh_hot, key, wait_ms, count);
+}
+bool detail::record_hot(std::vector<HotEntry>& entries, std::string_view key, u64 wait_ms, u64 count,
+                        usize max_entries) {
+  return record_hot_into(entries, key, wait_ms, count, max_entries);
+}
+std::vector<HotEntry> detail::parse_hot(std::string_view text, usize max_entries) {
+  return parse_hot_text(text, max_entries);
+}
+std::string detail::format_hot(std::span<const HotEntry> entries) { return format_hot_entries(entries); }
+std::vector<HotEntry> detail::read_hot(const Path& dir, usize max_entries) {
+  const auto bytes = pipeline::detail::read_file(dir / kHotFile);
+  if (!bytes) return {};
+  return parse_hot_text({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, max_entries);
+}
 
 void note(std::string_view key, const Record& record, std::span<const std::shared_ptr<Shader>> shaders) {
   if (!blobs::dir()) return;
@@ -784,11 +1024,16 @@ void note_drawn(std::string_view key) {
   detail::note_drawn_in(state(), key);
 }
 
+void note_hot(std::string_view key, u64 wait_ms) {
+  if (!blobs::dir()) return;
+  detail::note_hot_in(state(), key, wait_ms);
+}
+
 bool waiting() {
   detail::Catalog& s = state();
   std::lock_guard lock(s.noted_mu);
   return s.noted && (!s.noted->fresh.empty() || !s.noted->fresh_shaders.empty() || !s.noted->fresh_quads.empty() ||
-                     !s.noted->fresh_drawn.empty());
+                     !s.noted->fresh_drawn.empty() || !s.noted->fresh_hot.empty());
 }
 
 std::optional<std::expected<Saved, std::string>> save() {
@@ -839,6 +1084,12 @@ Keys drawn() {
   const auto bytes = pipeline::detail::read_file(*dir / kDrawnFile);
   if (!bytes) return {};
   return detail::drawn_index(*bytes).first;
+}
+
+std::vector<HotEntry> hot() {
+  const auto dir = blobs::dir();
+  if (!dir) return {};
+  return detail::read_hot(*dir);
 }
 
 // make::key_of gives 32 hex digits. Only a short hex tail is a torn key; whole

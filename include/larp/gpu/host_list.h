@@ -482,6 +482,33 @@ inline void draw_note_program(const HostList* h, std::string (*what)(const void*
 
 namespace larp::gpu::host {
 
+// A short list kept on the stack up to `N` entries, then on the heap: a barrier batch (the list's own textures back
+// at rest, the relay's send-up) stays off the heap for one or a few transitions.
+template <class T, usize N>
+class SmallBatch {
+ public:
+  void push_back(const T& value) {
+    if (heap_.empty()) {
+      if (inline_count_ < N) {
+        inline_[inline_count_++] = value;
+        return;
+      }
+      heap_.reserve(2u * N);
+      heap_.assign(inline_.begin(), inline_.end());
+    }
+    heap_.push_back(value);
+  }
+  [[nodiscard]] bool empty() const noexcept { return heap_.empty() && inline_count_ == 0; }
+  [[nodiscard]] usize size() const noexcept { return heap_.empty() ? inline_count_ : heap_.size(); }
+  [[nodiscard]] const T* data() const noexcept { return heap_.empty() ? inline_.data() : heap_.data(); }
+  [[nodiscard]] std::span<const T> view() const noexcept { return {data(), size()}; }
+
+ private:
+  std::array<T, N> inline_{};
+  usize inline_count_ = 0;
+  std::vector<T> heap_;
+};
+
 // A legacy transition barrier of all of `resource`'s subresources, from legacy state `before` to `after` (the
 // pointer borrowed): what transition() makes a D3D12_RESOURCE_BARRIER of.
 struct Transition {

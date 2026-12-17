@@ -1,3 +1,6 @@
 [submodule "third_party/larp"]
 	path = third_party/larp
 	url = https://git.larpcity.xyz/larpcity/larp.git
+[submodule "third_party/tracy"]
+	path = third_party/tracy
+	url = https://github.com/wolfpld/tracy.git

@@ -131,6 +131,38 @@ TEST(dstorage_indexed_pager_queries_match_scanning_a_mixed_storage_batch) {
 
 // dstorage.rs
 
+// A null output is E_INVALIDARG before the factory opens a file, allocates a
+// status array or registers a lane.
+TEST(dstorage_null_outputs_are_rejected_before_resources_are_taken) {
+  void* f = factory();
+  using Open = Hresult (*)(void*, const wchar_t*, const ds::Guid*, void**);
+  using Array = Hresult (*)(void*, u32, const char*, const ds::Guid*, void**);
+  using Queue = Hresult (*)(void*, const ds::QueueDesc*, const ds::Guid*, void**);
+  const auto missing = check::work_dir() / "larp-dstorage-null-out-missing.bin";
+  std::error_code ec;
+  std::filesystem::remove(missing, ec);
+  CHECK(slot<Open>(f, 4)(f, missing.c_str(), nullptr, nullptr) == kInvalidArg);
+  const auto path = check::work_dir() / "larp-dstorage-null-out.bin";
+  {
+    FILE* out = nullptr;
+    REQUIRE(_wfopen_s(&out, path.c_str(), L"wb") == 0);
+    const u8 byte = 1;
+    CHECK(std::fwrite(&byte, 1, 1, out) == 1);
+    std::fclose(out);
+  }
+  CHECK(slot<Open>(f, 4)(f, path.c_str(), nullptr, nullptr) == kInvalidArg);
+  ec.clear();
+  CHECK(std::filesystem::remove(path, ec));
+  CHECK(!ec);
+  CHECK(slot<Array>(f, 5)(f, 2, "test", nullptr, nullptr) == kInvalidArg);
+  const usize lanes = dd::lanes_for_tests();
+  ds::QueueDesc d{};
+  d.capacity = 8;
+  d.unknown = 1;
+  CHECK(slot<Queue>(f, 10)(f, &d, nullptr, nullptr) == kInvalidArg);
+  CHECK(dd::lanes_for_tests() == lanes);
+}
+
 // The queue's table has spare slots past the 2020 ones, each its own logging
 // stub, so a newer method never jumps past the table.
 TEST(dstorage_the_queue_table_has_room_after_its_last_method) {

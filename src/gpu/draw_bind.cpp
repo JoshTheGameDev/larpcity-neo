@@ -145,6 +145,9 @@ struct BindReal {
   }
   static std::optional<u64> heap_buffers(State& st, const HostList* list) { return draw::heap_buffers(st, list); }
   static std::optional<u64> view_shifts(State& st, const HostList* list) { return draw::view_shifts(st, list); }
+  static bool root_cbv_at(State& st, const HostList* list, std::optional<u64> gpu, u32 param, bool compute) {
+    return draw::root_cbv_at(st.sent, list, gpu, param, compute);
+  }
   static bool root_srv_at(State& st, const HostList* list, std::optional<u64> gpu, u32 param, bool compute) {
     return draw::root_srv_at(st.sent, list, gpu, param, compute);
   }

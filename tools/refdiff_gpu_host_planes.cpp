@@ -6,6 +6,7 @@
 // stand-in that says it; at the end the copy and pass counters. The pass is new each case (the Rust's OnceLock
 // holds for one case). Never two draws of the Mix in one expression.
 #include "larp/gpu/host_planes.h"
+#include "larp/gpu/aggregate_return.h"
 
 #include <array>
 #include <cstdio>
@@ -113,7 +114,8 @@ class Fake final : public ID3D12Resource {
   }
   HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void**) override { return E_NOTIMPL; }
   void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
-  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override {
+  LARP_AGGREGATE_FORWARD(D3D12_RESOURCE_DESC)
+  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() LARP_AGGREGATE_OVERRIDE {
     const Desc& c = id_ < g_case.descs.size() ? g_case.descs[id_] : g_case.descs[0];
     D3D12_RESOURCE_DESC d{};
     d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;

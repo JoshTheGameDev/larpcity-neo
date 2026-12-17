@@ -123,13 +123,80 @@ void State::set_table(bool cs, u32 slot, u64 handle) {
   SlotTable& at = slots[s];
   const auto& h = draw_hooks();
   const std::optional<u64> layout = h.tablefill_noted != nullptr ? h.tablefill_noted(handle) : std::nullopt;
+  // Production has a host list id hook; the refdiff/unit mocks keep the single list form.
+  const bool cache_layouts = h.host_list_id != nullptr;
+  const auto recycle = [&](std::unique_ptr<Built> old) {
+    if (!old) return;
+    old->reuse();
+    if (built_pool.size() < kBuiltPoolMost) built_pool.push_back(std::move(old));
+  };
+  const auto take_pooled = [&]() -> std::unique_ptr<Built> {
+    if (!built_pool.empty()) {
+      std::unique_ptr<Built> b = std::move(built_pool.back());
+      built_pool.pop_back();
+      return b;
+    }
+    return std::make_unique<Built>();
+  };
+  const auto stash = [&](u64 old_layout, std::unique_ptr<Built> active, std::unique_ptr<Built>& reuse_into) {
+    SlotTable::CachedLayout* cached = nullptr;
+    for (SlotTable::CachedLayout& c : at.layout_cache) {
+      if (c.layout == 0) {
+        if (cached == nullptr || (!reuse_into && !cached->built && c.built)) cached = &c;
+        if (reuse_into || cached->built) break;
+      }
+    }
+    if (cached == nullptr) {
+      cached = &at.layout_cache[at.layout_cache_next % SlotTable::kLayoutCache];
+      ++at.layout_cache_next;
+    }
+    // A slot emptied by reset_built() or evicted holds a Built we can reuse or pool.
+    if (cached->built) {
+      if (!reuse_into) {
+        cached->built->reuse();
+        reuse_into = std::move(cached->built);
+      } else {
+        recycle(std::move(cached->built));
+      }
+    }
+    cached->layout = old_layout;
+    cached->built = std::move(active);
+  };
   if (layout) {
-    // (Whether the list of the fill before stands: a build from it.)
+    const u64 next_layout = *layout;
+    if (cache_layouts && at.active_layout != next_layout) {
+      // Keep the Built list of the layout being left, so alternating layouts at this root
+      // slot can each carry from their own last fill.
+      std::unique_ptr<Built> next = at.take_layout(next_layout);
+      if (at.active_layout != 0 && at.built->made) {
+        stash(at.active_layout, std::move(at.built), next);
+        at.built = next ? std::move(next) : take_pooled();
+      } else if (next) {
+        recycle(std::move(at.built));
+        at.built = std::move(next);
+      } else {
+        at.built->reuse();
+      }
+      at.active_layout = next_layout;
+    }
+    // (Whether the list of the fill before stands: a build from it.) With the
+    // layout cache, a Built restored by take_layout can be from a fill several
+    // binds ago, not the one just before: stand_by trusts none of it, carrying
+    // only when layout, part, list, live, heap and counts.moved all match, and
+    // then entry by entry only where the record is the same.
     at.built->prior = at.built->made;
     at.table = handle;
-    at.described = Described{Described::Kind::Transient, *layout};
+    at.described = Described{Described::Kind::Transient, next_layout};
     at.built->made = false;
   } else if (at.table != handle || at.described.kind == Described::Kind::None) {
+    if (cache_layouts && at.active_layout != 0) {
+      if (at.built->made) {
+        std::unique_ptr<Built> spare;
+        stash(at.active_layout, std::move(at.built), spare);
+        at.built = spare ? std::move(spare) : take_pooled();
+      }
+      at.active_layout = 0;
+    }
     at.table = handle;
     at.described = h.tablefill_unfilled != nullptr ? h.tablefill_unfilled(handle) : Described{};
     at.built->made = false;

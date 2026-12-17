@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "larp/core/containers/flat_map.h"
 #include "larp/core/hash.h"
 #include "larp/gpu/copyback.h"
 #include "larp/gpu/shadow_copy.h"
@@ -309,7 +310,9 @@ std::vector<Copy> copies(std::span<const list::HostList* const> runs, u64 number
     std::shared_ptr<shadow::Shadow> shadow;
     std::vector<std::pair<usize, usize>> ranges;
   };
+  constexpr usize kLinearReadbacks = 128;
   std::vector<Written> writes;
+  FlatMap<const Readback*, usize> by_readback;
   for (const list::HostList* run : runs) {
     std::vector<Writes> declared;
     if (c.readback_writes != nullptr) declared = c.readback_writes(run);
@@ -324,11 +327,23 @@ std::vector<Copy> copies(std::span<const list::HostList* const> runs, u64 number
       }
       w.ranges.resize(kept);
       if (w.ranges.empty()) continue;
-      const auto same = std::find_if(writes.begin(), writes.end(), [&](const Written& x) { return x.rb == rb; });
-      if (same != writes.end()) {
-        same->ranges.insert(same->ranges.end(), w.ranges.begin(), w.ranges.end());
+      std::optional<usize> same;
+      if (writes.size() > kLinearReadbacks) {
+        if (const usize* index = by_readback.find(rb.get())) same = *index;
+      } else {
+        const auto found = std::find_if(writes.begin(), writes.end(), [&](const Written& x) { return x.rb == rb; });
+        if (found != writes.end()) same = static_cast<usize>(found - writes.begin());
+      }
+      if (same) {
+        writes[*same].ranges.insert(writes[*same].ranges.end(), w.ranges.begin(), w.ranges.end());
       } else {
         writes.push_back(Written{std::move(rb), std::move(w.shadow), std::move(w.ranges)});
+        if (writes.size() > kLinearReadbacks && !by_readback.empty()) {
+          by_readback.try_emplace(writes.back().rb.get(), writes.size() - 1);
+        } else if (writes.size() == kLinearReadbacks + 1) {
+          by_readback.reserve(2 * kLinearReadbacks);
+          for (usize i = 0; i < writes.size(); ++i) by_readback.try_emplace(writes[i].rb.get(), i);
+        }
       }
     }
   }

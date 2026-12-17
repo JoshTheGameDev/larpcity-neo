@@ -200,12 +200,27 @@ int end_with(DWORD code) {
   TerminateProcess(GetCurrentProcess(), code);
   return EXCEPTION_EXECUTE_HANDLER;
 }
+#if defined(_MSC_VER)
 __declspec(noinline) void breakpoint_taken_by_a_handler() {
   __try {
     DebugBreak();
   } __except (end_with(GetExceptionCode())) {
   }
 }
+#else
+}  // namespace
+// GCC has no __try: the same frame-based handler (asked after the vectored
+// ones, as the title's is) through MinGW-w64's __try1/__except1 (excpt.h),
+// whose filter must have an unmangled name.
+extern "C" LONG larp_test_end_with_filter(EXCEPTION_POINTERS* info, void*) {
+  return end_with(info->ExceptionRecord->ExceptionCode);
+}
+namespace {
+__attribute__((noinline)) void breakpoint_taken_by_a_handler() {
+  __try1(larp_test_end_with_filter) DebugBreak();
+  __except1;
+}
+#endif
 
 __declspec(noinline) void write_to_nothing() { *reinterpret_cast<volatile int*>(uptr{0x10}) = 1; }
 

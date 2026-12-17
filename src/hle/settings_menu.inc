@@ -9,9 +9,9 @@
 // next start, as `Opt`'s `when` says.
 //
 // Differences from the Rust, each said in the panel:
-// - The Controls tab shows `controls.ini`'s options as they are read and
-//   changes nothing (gameinput/controls.h: writing that file is not ported,
-//   nor the key rebinding).
+// - The Controls tab shows `controls.ini`'s options as they are read. Mouse
+//   sensitivity can be changed live; writing that file and key rebinding are
+//   not ported.
 // - The menu style, export and import rows are there and answer with a
 //   note (settings/look.rs and settings/share.rs are not ported). The
 //   menu's own file (`menu_style.ini`) is not written; a `style = new` in
@@ -274,7 +274,7 @@ ControlInfo control_row_info(ControlRow which) {
               "Enable PC mouse & keyboard input (controllers still work; LARP_CONTROLS=pad locks off)."};
     case ControlRow::Sensitivity:
       return {"Mouse sensitivity", std::format("{:.2f}", mouse::look_sensitivity()),
-              "Mouse look speed multiplier (works for both stick and direct camera; [ and ] adjust live)."};
+              "Confirm, then use Left/Right to adjust live. [ and ] also adjust while playing."};
     case ControlRow::InvertY:
       return {"Invert mouse Y", on_off(mouse::look_invert_y()), "Invert vertical mouse camera look."};
     case ControlRow::WheelInvert:
@@ -563,6 +563,21 @@ void act_on_controls(State& s, u32 act, Instant now) {
   const usize count = std::size(kControlRows);
   const usize at = std::min(s.menu.cursor[TAB_CONTROLS], count - 1);
   s.menu.note.reset();
+  if (s.menu.edit) {
+    if (act & (LEFT | RIGHT)) {
+      const float factor = (act & RIGHT) != 0 ? 1.15f : 1.0f / 1.15f;
+      const float sensitivity = gameinput::mouse::adjust_sensitivity(factor);
+      s.menu.note = std::format("Mouse sensitivity set to {:.2f}.", sensitivity);
+    } else if (act & TOGGLE) {
+      s.menu.edit.reset();
+      close(s, now);
+      return;
+    } else if (act & (CONFIRM | BACK)) {
+      s.menu.edit.reset();
+      s.menu.note = "Mouse sensitivity adjustment finished.";
+    }
+    return;
+  }
   if (act & UP) {
     s.menu.cursor[TAB_CONTROLS] = (at + count - 1) % count;
   } else if (act & DOWN) {
@@ -572,7 +587,12 @@ void act_on_controls(State& s, u32 act, Instant now) {
   } else if (act & (RIGHT | NEXT_PAGE)) {
     s.menu.page = (TAB_CONTROLS + 1) % PAGE_COUNT;
   } else if (act & CONFIRM) {
-    s.menu.note = std::string(kControlsReadOnly);
+    if (kControlRows[at] == ControlRow::Sensitivity) {
+      s.menu.edit = at;
+      s.menu.note = "Use Left/Right to adjust mouse sensitivity; confirm or back to finish.";
+    } else {
+      s.menu.note = std::string(kControlsReadOnly);
+    }
   } else if (act & BACK) {
     close(s, now);
     return;

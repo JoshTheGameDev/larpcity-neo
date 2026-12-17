@@ -20,8 +20,10 @@ namespace larp::shader::gfx10 {
 struct Operand {
   enum Kind : u8 {
     // Scalar registers by operand code: 0-105 s0-s105, 106/107 vcc_lo/hi,
-    // 108-123 ttmp0-15, 124 m0, 125 null, 126/127 exec_lo/hi. Codes from 128
-    // up name scalars parked in VGPR lanes (the IR's PARKED).
+    // 108-123 ttmp0-15, 124 m0, 125 null, 126/127 exec_lo/hi. The decoder
+    // gives a code above 127 only from an 8-bit VALU scalar destination,
+    // where it names no register; codes from 128 up name scalars parked in
+    // VGPR lanes (the IR's PARKED).
     Scalar,
     Vector,
     // Inline constant or read-only special source, by operand code.

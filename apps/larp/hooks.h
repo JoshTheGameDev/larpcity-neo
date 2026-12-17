@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 
 #include "larp/core/base.h"
 #include "larp/game/hooks.h"
+#include "larp/loader/detour.h"
 #include "layer.h"
 
 namespace larp::app::title_hooks {
@@ -82,6 +84,30 @@ namespace detail {
 [[nodiscard]] constexpr bool audio_change_reported(bool was, bool no_output, bool ending) noexcept {
   return was != no_output && !ending;
 }
+
+// Which of the upscaler's two detours was not placed.
+enum class UpscalerHook : u8 { RenderSize, Pick };
+struct UpscalerFailed {
+  UpscalerHook which;
+  detour::Error error;
+};
+using UpscalerDetour = detour::Res<> (*)(uptr base, const game::hooks::Function& f, uptr hook,
+                                         std::atomic<uptr>& original) noexcept;
+// Places the render size and pick detours; `override_on` is set only when both
+// are placed, so a failed pick leaves the title's own size in effect.
+[[nodiscard]] std::optional<UpscalerFailed> place_upscaler_mode(
+    uptr base, const game::hooks::UpscalerMode& mode, uptr render_size_hook, uptr pick_hook,
+    std::atomic<uptr>& render_size_original, std::atomic<uptr>& pick_original, std::atomic<bool>& override_on,
+    UpscalerDetour place) noexcept;
+// The size hook's answer: the title's own result and sizes, or the settings'
+// part of the output size while `override_on`.
+struct RenderSizeAnswer {
+  i32 width;
+  i32 height;
+  i32 result;
+};
+[[nodiscard]] RenderSizeAnswer fsr_render_size_answer(i32 title_result, i32 title_width, i32 title_height,
+                                                       i32 out_width, i32 out_height, bool override_on);
 }  // namespace detail
 
 // ---- pieces.cpp, copyback.cpp

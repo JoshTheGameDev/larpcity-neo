@@ -41,8 +41,19 @@ struct MissingImport {
   friend bool operator==(const MissingImport&, const MissingImport&) = default;
 };
 
+// The imports bound from one DLL (as the image names it, in the case it wrote it).
+struct DllBinding {
+  std::string dll;
+  usize hle = 0;
+  usize host = 0;
+  usize title = 0;
+};
+
 // Outcome of LoadedImage::bind_imports.
 struct BindReport {
+  // Per imported DLL, in the order the image lists them; a DLL with only
+  // missing imports is there with zeros.
+  std::vector<DllBinding> by_dll;
   usize hle = 0;
   usize host = 0;
   usize title = 0;

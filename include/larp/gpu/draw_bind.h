@@ -7,8 +7,8 @@
 // user-data dwords sent as root constants, its root views bound (the host's
 // own: the directory of title memory, the top levels of its structure views,
 // the table lists' view, the heap's strides and shifts; the title's: a
-// constant view in a block the list handed out or in a host copy, a root SRV
-// at a host address or zeros), its root UAVs bound (the host's own: the
+// constant view in a block the list handed out or in a host copy, a root CBV
+// or SRV at a host address or zeros), its root UAVs bound (the host's own: the
 // positions' pool or a top level's instance array, the comparison counters,
 // the fault notes; the title's: root_uav). False: the draw is dropped.
 //
@@ -94,7 +94,7 @@ struct TableRoot {
 // pipeline_state, used_pipeline, walks_bound, heap_structures, walks_unbuilt,
 // set_stores, table_lists, sampler_tables, once_lists, once_memory,
 // view_bias, rt_structure, heap_buffers, once_strides, view_shifts,
-// once_shifts, once_unset_read, root_srv_at, root_srv, root_view, rt_pool,
+// once_shifts, once_unset_read, root_cbv_at, root_srv_at, root_srv, root_view, rt_pool,
 // once_positions, rt_counters, once_unset_write, root_uav. `st`: heaps,
 // host_heaps, host_roots, host_pipeline, targets_key, scratch, sent,
 // set_again, targets_name, bind_root_if_changed, memory_ready, host_word,
@@ -301,7 +301,11 @@ template <class A, class St, class P>
         if (view == nullptr) {
           a.once_unset_read(slot);
           // A root view left unset is undefined: zeros.
-          if (srv && !a.root_srv_at(st, list, std::nullopt, param, compute)) return false;
+          if (srv) {
+            if (!a.root_srv_at(st, list, std::nullopt, param, compute)) return false;
+          } else if constexpr (requires { a.root_cbv_at(st, list, std::nullopt, param, compute); }) {
+            if (!a.root_cbv_at(st, list, std::nullopt, param, compute)) return false;
+          }
           continue;
         }
         const u64 address = view->address;
@@ -326,8 +330,13 @@ template <class A, class St, class P>
           }
         }
         if (!gpu) gpu = a.root_view(st, list, address, size);
-        if (!gpu) continue;
-        st.sent.set(list, compute, param, Arg::Cbv, *gpu);
+        // An unresolved CBV reads zeros, or the draw drops without them;
+        // stand-ins without root_cbv_at keep the release's skip.
+        if constexpr (requires { a.root_cbv_at(st, list, gpu, param, compute); }) {
+          if (!a.root_cbv_at(st, list, gpu, param, compute)) return false;
+        } else if (gpu) {
+          st.sent.set(list, compute, param, Arg::Cbv, *gpu);
+        }
       }
     }
     for (const auto& [slot, param] : stage.root_uavs) {

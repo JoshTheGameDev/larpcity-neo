@@ -1,5 +1,5 @@
-// Persistent local storage (port of larp-hle modules/storage.rs); see the
-// header.
+// Persistent local storage on Windows: disk-space queries and the virtual-drive path;
+// the platform-neutral code lives in storage.cpp.
 #include "larp/hle/modules/storage.h"
 
 #include <algorithm>
@@ -7,33 +7,21 @@
 #include <system_error>
 
 #include "larp/hle/modules/files.h"
-#include "larp/hle/modules/xasync.h"
 #include "larp/hle/runtime.h"
 
 #include <windows.h>
 
 namespace larp::hle::storage {
 
-namespace {
-
-using xasync::AsyncBlock;
-using xgameruntime::Object;
 namespace fs = std::filesystem;
 
-Hresult path_size(const Object*, usize* out) {
-  const std::optional<std::string> path = detail::folder();
-  if (!path) return xgameruntime::kNotSupported;
-  return xgameruntime::put(out, path->size() + 1);
+u64 disk_free(const Path& dir) {
+  ULARGE_INTEGER free_bytes{};
+  if (::GetDiskFreeSpaceExW(dir.c_str(), &free_bytes, nullptr, nullptr) != 0) return free_bytes.QuadPart;
+  return ~u64{0};
 }
 
-// A buffer too small for the path fails with `E_FAIL`, the documented Xbox
-// result (a PC gets `ERROR_INSUFFICIENT_BUFFER`).
-Hresult path_text(const Object*, usize size, u8* buffer, usize* used) {
-  const std::optional<std::string> path = detail::folder();
-  if (!path) return xgameruntime::kNotSupported;
-  if (size <= path->size()) return kFail;
-  return xgameruntime::put_string(*path, size, buffer, used);
-}
+namespace detail {
 
 u64 used_bytes(const Path& dir) {
   std::error_code ec;
@@ -57,52 +45,6 @@ u64 used_bytes(const Path& dir) {
   }
   return total;
 }
-
-Hresult space_info(const Object*, SpaceInfo* out) { return xgameruntime::put(out, detail::space()); }
-
-// Tells our prompts apart from other calls on the same block.
-const char kPrompt[] = "larp.storage.prompt";
-
-// There is nobody to ask: granted when the quota has room, else declined.
-Hresult prompt_for_space(const Object*, u64 bytes, AsyncBlock* block) {
-  const Hresult hr = bytes <= detail::space().total_free ? xgameruntime::kOk : xasync::kAbort;
-  return xasync::finished(block, kPrompt, hr);
-}
-
-Hresult prompt_result(const Object*, AsyncBlock* block) {
-  return xasync::XAsyncGetResult(block, kPrompt, 0, nullptr, nullptr);
-}
-
-const xgameruntime::Methods<8> kVtable{{
-    LARP_HLE_MISSING(0),
-    LARP_HLE_SLOT(xgameruntime::add_ref),
-    LARP_HLE_SLOT(xgameruntime::add_ref),
-    LARP_HLE_SLOT(path_size),         // 0x18
-    LARP_HLE_SLOT(path_text),         // 0x20
-    LARP_HLE_SLOT(space_info),        // 0x28
-    LARP_HLE_SLOT(prompt_for_space),  // 0x30
-    LARP_HLE_SLOT(prompt_result),     // 0x38
-}};
-
-}  // namespace
-
-const xgameruntime::Object object{kVtable.slots, "persistent local storage"};
-
-std::span<const xgameruntime::Interface> interfaces() noexcept {
-  static const xgameruntime::Interface kInterfaces[] = {
-      {kProvider, kIid, &object},
-      {kProvider, kIid2026, &object},
-  };
-  return kInterfaces;
-}
-
-u64 disk_free(const Path& dir) {
-  ULARGE_INTEGER free_bytes{};
-  if (::GetDiskFreeSpaceExW(dir.c_str(), &free_bytes, nullptr, nullptr) != 0) return free_bytes.QuadPart;
-  return ~u64{0};
-}
-
-namespace detail {
 
 // On the console storage is a drive of its own, and titles rely on it:
 // Minecraft keeps only what precedes the path's last `:\` and mounts that as

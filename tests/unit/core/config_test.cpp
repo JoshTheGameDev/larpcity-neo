@@ -58,6 +58,23 @@ TEST(resolve_path_normalises_tail) {
   CHECK(r->parent_path().filename() == "a");
 }
 
+TEST(resolve_path_skips_a_trailing_separator) {
+  const Path d = scratch();
+  Path trailing = d / "outside" / "new" / "cache";
+  trailing += Path::preferred_separator;
+  auto plain = resolve_path(d / "outside" / "new" / "cache");
+  auto with_sep = resolve_path(trailing);
+  REQUIRE(plain.has_value());
+  REQUIRE(with_sep.has_value());
+  CHECK(*with_sep == *plain);
+  CHECK(with_sep->filename() == "cache");
+  // The repository check still sees through the separator.
+  Path inside = d / "tree" / "src" / "new-cache";
+  inside += Path::preferred_separator;
+  auto refused = ensure_outside_repo(inside);
+  CHECK(!refused && refused.error().code == Errc::Policy);
+}
+
 TEST(config_env_and_subdirs) {
   const SavedPath cache(L"LARP_CACHE_DIR"), data(L"LARP_DATA_DIR"), game(L"LARP_GAME_DIR");
   const SavedPath local(L"LOCALAPPDATA");
@@ -166,6 +183,12 @@ TEST(config_cache_dir_at) {
   REQUIRE(made.has_value());
   CHECK(made->is_absolute());
   CHECK(fs::is_directory(*made));
+  // A new folder named with a trailing separator is made too.
+  Path trailing = root / "a" / "cache-with-sep";
+  trailing += Path::preferred_separator;
+  auto made_trailing = cache_dir_at(trailing);
+  REQUIRE(made_trailing.has_value());
+  CHECK(fs::is_directory(*made_trailing));
   // One that cannot be made is refused.
   std::ofstream(root / "a-file") << "";
   CHECK(!cache_dir_at(root / "a-file" / "pipelines").has_value());

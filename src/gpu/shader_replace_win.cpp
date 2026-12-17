@@ -1,17 +1,10 @@
-// shader_replace.rs's real calls (gpu-mods-d-1): std::fs::read_to_string as CreateFileW/ReadFile, its error as the
-// Rust's io::Error Display ("<system message> (os error N)", or the UTF-8 refusal). gpu-mods-d-2: read_dir
-// (FindFirstFileExW on `<dir>\*`, an empty folder an empty list), is_dir/is_file (the link's target, as metadata()),
-// read, current_exe/current_dir, the environment (WTF-8 as OsString's) and the log.
-#include "larp/gpu/shader_replace.h"
+// Windows file, directory and environment calls for shader replacement.
+// Paths use WTF-8. Text files must contain valid UTF-8.
+#include "shader_replace_calls.h"
 
 #include <string>
 #include <system_error>
 
-#include "larp/core/log.h"
-#include "larp/shader/emit/emit.h"
-#include "larp/gpu/host.h"
-
-#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,7 +12,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#endif
 
 namespace larp::gpu::shader_replace {
 
@@ -31,45 +23,6 @@ std::string os_error(u32 code) {
   return text + " (os error " + std::to_string(code) + ")";
 }
 
-// Whether `s` is valid UTF-8 (as Rust's str).
-bool valid_utf8(std::string_view s) noexcept {
-  usize i = 0;
-  while (i < s.size()) {
-    const auto c = static_cast<u8>(s[i]);
-    usize n = 0;
-    u32 cp = 0;
-    if (c < 0x80) {
-      ++i;
-      continue;
-    }
-    if (c >= 0xC2 && c <= 0xDF) {
-      n = 1;
-      cp = c & 0x1Fu;
-    } else if (c >= 0xE0 && c <= 0xEF) {
-      n = 2;
-      cp = c & 0x0Fu;
-    } else if (c >= 0xF0 && c <= 0xF4) {
-      n = 3;
-      cp = c & 0x07u;
-    } else {
-      return false;
-    }
-    if (i + n >= s.size()) return false;
-    for (usize k = 1; k <= n; ++k) {
-      const auto d = static_cast<u8>(s[i + k]);
-      if ((d & 0xC0) != 0x80) return false;
-      cp = (cp << 6) | (d & 0x3Fu);
-    }
-    if ((n == 2 && cp < 0x800) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) {
-      return false;
-    }
-    i += n + 1;
-  }
-  return true;
-}
-
-#ifdef _WIN32
-// WTF-8 to UTF-16, a lone surrogate's three bytes kept as it (OsStr's encoding).
 std::wstring wide_of(std::string_view s) {
   std::wstring out;
   usize i = 0;
@@ -258,23 +211,7 @@ std::optional<std::string> env(std::string_view name) {
   return wtf8_of(std::wstring_view(buf.data(), got));
 }
 
-void log_line(bool warn, std::string_view text) {
-  log_text(warn ? Level::Warn : Level::Info, "larp_gpu::shader_replace", text);
-}
-
-void log_debug_line(std::string_view text) { log_text(Level::Debug, "larp_gpu::shader_replace", text); }
-
-std::pair<std::optional<u32>, bool> nvidia_shadow_info() {
-  host::Host* h = host::host_if_initialized();
-  if (h == nullptr) return {std::nullopt, false};
-  const std::optional<u32> version = h->nvidia_driver_version();
-  const bool blackwell = h->is_nvidia_blackwell();
-  return {version, blackwell};
-}
-#endif
-
 std::expected<std::string, std::string> read_text(std::string_view path) {
-#ifdef _WIN32
   const std::wstring wide = wide_of(path);
   HANDLE f = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -292,21 +229,15 @@ std::expected<std::string, std::string> read_text(std::string_view path) {
     text.append(buf, got);
   }
   CloseHandle(f);
-  if (!valid_utf8(text)) return std::unexpected(std::string("stream did not contain valid UTF-8"));
+  if (!detail::valid_utf8(text)) return std::unexpected(std::string("stream did not contain valid UTF-8"));
   return text;
-#else
-  (void)path;
-  return std::unexpected(std::string("unsupported"));
-#endif
 }
 
 }  // namespace
 
-ReplaceCalls real_replace_calls() noexcept {
+ReplaceCalls detail::platform_calls() noexcept {
   ReplaceCalls c;
   c.read_text = &read_text;
-  c.nvidia_shadow_info = [] { return std::pair<std::optional<u32>, bool>{std::nullopt, false}; };
-#ifdef _WIN32
   c.read_dir = &read_dir;
   c.is_dir = &is_dir;
   c.is_file = &is_file;
@@ -314,11 +245,6 @@ ReplaceCalls real_replace_calls() noexcept {
   c.current_exe = &current_exe;
   c.current_dir = &current_dir;
   c.env = &env;
-  c.log = &log_line;
-  c.log_debug = &log_debug_line;
-  c.nvidia_shadow_info = &nvidia_shadow_info;
-  c.committed_guard = &shader::emit::committed_guard;
-#endif
   return c;
 }
 

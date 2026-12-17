@@ -692,6 +692,9 @@ bool camera(layer::Camera* out) {
 
 // The FidelityFX object's render size as it was.
 std::atomic<uptr> g_fsr_render_size{0};
+// Whether the size hook's override is in effect: only once both of the
+// upscaler's path hooks are placed.
+std::atomic<bool> g_fsr_render_size_override{false};
 // The frame reset's callback that sets the sizes, as it was.
 std::atomic<uptr> g_reset_sizes{0};
 
@@ -705,18 +708,22 @@ void reset_sizes() {
 }
 
 // In place of `frame_upscaler_fsr_render_size`: the function itself, then a
-// render size of ours over its results. On a device that is not a Series S
-// the function gives the output size, which no state of the title renders
-// at and whose render targets the title's write-combined heap has no room
-// for. The render size on the path DLSS or FSR answers is the part of the
-// output size the settings ask for, on the title's grid.
+// render size of ours over its results while both of the upscaler's hooks are
+// in. On a device that is not a Series S the function gives the output size,
+// which no state of the title renders at and whose render targets the
+// title's write-combined heap has no room for. The render size on the path
+// DLSS or FSR answers is the part of the output size the settings ask for, on
+// the title's grid.
 i32 fsr_render_size(uptr fsr, i32* width, i32* height, i32 out_width, i32 out_height) {
-  fn<i32 (*)(uptr, i32*, i32*, i32, i32)>(g_fsr_render_size.load(std::memory_order_acquire))(fsr, width, height,
-                                                                                            out_width, out_height);
-  const auto [w, h] = layer::dlss_render_size(out_width, out_height);
-  *width = w;
-  *height = h;
-  return h;
+  const i32 result =
+      fn<i32 (*)(uptr, i32*, i32*, i32, i32)>(g_fsr_render_size.load(std::memory_order_acquire))(
+          fsr, width, height, out_width, out_height);
+  const detail::RenderSizeAnswer answer = detail::fsr_render_size_answer(
+      result, *width, *height, out_width, out_height,
+      g_fsr_render_size_override.load(std::memory_order_acquire));
+  *width = answer.width;
+  *height = answer.height;
+  return answer.result;
 }
 
 // `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
@@ -944,6 +951,29 @@ u32 map_upscaler_mode(u32 picked, u8 caps, bool pc_upscaler_answers) noexcept {
   if (pc_upscaler_answers) return picked == 6 && (caps & 0x40) != 0 ? 7 : picked;
   return picked == 7 ? 6 : picked;
 }
+
+namespace detail {
+std::optional<UpscalerFailed> place_upscaler_mode(uptr base, const game::hooks::UpscalerMode& mode,
+                                                  uptr render_size_hook, uptr pick_hook,
+                                                  std::atomic<uptr>& render_size_original,
+                                                  std::atomic<uptr>& pick_original,
+                                                  std::atomic<bool>& override_on, UpscalerDetour place) noexcept {
+  override_on.store(false, std::memory_order_release);
+  if (const auto r = place(base, mode.render_size, render_size_hook, render_size_original); !r)
+    return UpscalerFailed{UpscalerHook::RenderSize, r.error()};
+  if (const auto r = place(base, mode.pick, pick_hook, pick_original); !r)
+    return UpscalerFailed{UpscalerHook::Pick, r.error()};
+  override_on.store(true, std::memory_order_release);
+  return std::nullopt;
+}
+
+RenderSizeAnswer fsr_render_size_answer(i32 title_result, i32 title_width, i32 title_height, i32 out_width,
+                                        i32 out_height, bool override_on) {
+  if (!override_on) return RenderSizeAnswer{title_width, title_height, title_result};
+  const auto [w, h] = layer::dlss_render_size(out_width, out_height);
+  return RenderSizeAnswer{w, h, h};
+}
+}  // namespace detail
 
 // ---- the first-person view (larp-hle firstperson.rs)
 namespace {
@@ -1733,19 +1763,22 @@ bool upscaler_mode(uptr base, const game::hooks::UpscalerMode& mode) {
     std::fflush(stdout);
     layer::dlss_not_used("a hook of the title's upscaler was not placed");
   };
-  // The render size first: the path is not taken without it.
-  if (const auto r = detour_at(base, mode.render_size, address_of(&fsr_render_size), g_fsr_render_size); r) {
-    say(Level::Debug,
-        "hook: frame_upscaler_fsr_render_size at title+{:#x} (LARP_UPSCALER): the settings' part of the output size",
-        mode.render_size.rva);
-  } else {
-    not_used("frame_upscaler_fsr_render_size", mode.render_size.rva, r.error());
+  // Both path hooks before the override: the render size first because the
+  // path is not taken without it, then the pick; the override is enabled only
+  // when both are placed.
+  if (const std::optional<detail::UpscalerFailed> failed = detail::place_upscaler_mode(
+          base, mode, address_of(&fsr_render_size), address_of(&upscaler_mode_picked), g_fsr_render_size,
+          g_pick_mode, g_fsr_render_size_override, detour_at);
+      failed) {
+    if (failed->which == detail::UpscalerHook::RenderSize)
+      not_used("frame_upscaler_fsr_render_size", mode.render_size.rva, failed->error);
+    else
+      not_used("frame_upscaler_pick_mode", mode.pick.rva, failed->error);
     return false;
   }
-  if (const auto r = detour_at(base, mode.pick, address_of(&upscaler_mode_picked), g_pick_mode); !r) {
-    not_used("frame_upscaler_pick_mode", mode.pick.rva, r.error());
-    return false;
-  }
+  say(Level::Debug,
+      "hook: frame_upscaler_fsr_render_size at title+{:#x} (LARP_UPSCALER): the settings' part of the output size",
+      mode.render_size.rva);
   say(Level::Debug,
       "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
       mode.pick.rva);

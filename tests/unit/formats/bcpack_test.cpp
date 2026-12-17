@@ -1,5 +1,6 @@
 // BCPack against the Rust decoder: the first 300 cases of the refdiff
 // generator, results recorded from crates/larp-formats (see design/PROGRESS.md).
+#include <algorithm>
 #include <memory>
 #include <span>
 #include <vector>
@@ -95,6 +96,52 @@ TEST(bcpack_wide_lanes_equal_plain_lanes) {
   }
   CHECK(decoded > 100);
   CHECK(failed > 100);
+}
+
+// The records buffer is not cleared before the lanes fill it: a decode that
+// fails in the lanes leaves it untouched, and a decode that succeeds
+// overwrites every byte (poisoning it between two runs leaves the output
+// byte-identical).
+TEST(bcpack_decode_does_not_clear_records) {
+  auto t = bcpack::builtin();
+  REQUIRE(t.has_value());
+  const std::vector<u8> empty;
+  std::vector<u8> dst(8, 0);
+  CHECK(!bcpack::decode(1, empty, dst, **t).has_value());
+  {
+    const std::span<u8> records = bcpack::detail::records_for_tests();
+    REQUIRE(records.size() >= 12);
+    std::fill(records.begin(), records.end(), u8{0x5A});
+  }
+  CHECK(!bcpack::decode(1, empty, dst, **t).has_value());
+  CHECK(bcpack::detail::records_for_tests()[0] == 0x5A);
+
+  const u8 formats[] = {1, 3, 4, 5, 6, 7};
+  u64 s = 0x1181;
+  auto next = [&] { s += 0x9e3779b97f4a7c15ULL; return mix64(s); };
+  bool decoded = false;
+  for (const Golden& g : kGolden) {
+    const u8 bc = formats[next() % 6];
+    const usize block = (bc == 1 || bc == 4) ? 8 : 16;
+    const usize blocks = 1 + static_cast<usize>(next() % 96);
+    const usize len = static_cast<usize>(next() % 6000);
+    const bool small = next() % 4 == 0;
+    std::vector<u8> src(len);
+    for (auto& b : src) { const u8 v = static_cast<u8>(next()); b = small ? static_cast<u8>(v & 0x0F) : v; }
+    std::vector<u8> first(blocks * block, 0);
+    const auto r = bcpack::decode(bc, src, first, **t);
+    CHECK(r.has_value() == g.ok);
+    if (!r) continue;
+    const std::span<u8> records = bcpack::detail::records_for_tests();
+    REQUIRE(!records.empty());
+    std::fill(records.begin(), records.end(), u8{0xA5});
+    std::vector<u8> second(blocks * block, 0);
+    CHECK(bcpack::decode(bc, src, second, **t).has_value());
+    CHECK(second == first);
+    decoded = true;
+    break;
+  }
+  CHECK(decoded);
 }
 
 TEST(bcpack_rejects_bad_tables_and_format) {

@@ -3,6 +3,12 @@
 #include "larp/hle/modules/dsp.h"
 
 #include <atomic>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -289,6 +295,64 @@ std::optional<ConvolutionState> ConvolutionState::from_desc(const StreamDesc& de
   return c;
 }
 
+namespace {
+
+#if defined(__x86_64__) || defined(_M_X64)
+#define LARP_DSP_FMA 1
+// Whether the processor runs AVX2 and FMA (read once).
+bool fma_here() noexcept {
+  static const bool yes = [] {
+#if defined(_MSC_VER)
+    int r[4] = {};
+    __cpuid(r, 0);
+    if (r[0] < 7) return false;
+    __cpuid(r, 1);
+    const bool fma = (r[2] & (1 << 12)) != 0, osxsave = (r[2] & (1 << 27)) != 0, avx = (r[2] & (1 << 28)) != 0;
+    if (!fma || !osxsave || !avx || (_xgetbv(0) & 6) != 6) return false;
+    __cpuidex(r, 7, 0);
+    return (r[1] & (1 << 5)) != 0;
+#else
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#endif
+  }();
+  return yes;
+}
+
+// buf = x0 * h0 + sum over k of x_k * h_k, eight bins at a time (kHalfBins is a multiple of 8).
+#if !defined(_MSC_VER)
+__attribute__((target("avx2,fma")))
+#endif
+void spectra_fma(fft::Spectrum& buf, const std::vector<fft::Spectrum>& ring, const std::vector<fft::Spectrum>& ir,
+                 usize head, usize n) {
+  static_assert(kHalfBins % 8 == 0);
+  for (usize b = 0; b < kHalfBins; b += 8) {
+    const fft::Spectrum& x0 = ring[head];
+    const fft::Spectrum& h0 = ir[0];
+    __m256 xr = _mm256_loadu_ps(&x0.re[b]), xi = _mm256_loadu_ps(&x0.im[b]);
+    __m256 hr = _mm256_loadu_ps(&h0.re[b]), hi = _mm256_loadu_ps(&h0.im[b]);
+    __m256 re = _mm256_fmsub_ps(xr, hr, _mm256_mul_ps(xi, hi));
+    __m256 im = _mm256_fmadd_ps(xr, hi, _mm256_mul_ps(xi, hr));
+    for (usize k = 1; k < n; ++k) {
+      const fft::Spectrum& x = ring[ring_slot(head, n, k)];
+      const fft::Spectrum& h = ir[k];
+      xr = _mm256_loadu_ps(&x.re[b]);
+      xi = _mm256_loadu_ps(&x.im[b]);
+      hr = _mm256_loadu_ps(&h.re[b]);
+      hi = _mm256_loadu_ps(&h.im[b]);
+      re = _mm256_fmadd_ps(xr, hr, re);
+      re = _mm256_fnmadd_ps(xi, hi, re);
+      im = _mm256_fmadd_ps(xr, hi, im);
+      im = _mm256_fmadd_ps(xi, hr, im);
+    }
+    _mm256_storeu_ps(&buf.re[b], re);
+    _mm256_storeu_ps(&buf.im[b], im);
+  }
+}
+#endif
+
+}  // namespace
+
 void ConvolutionState::process(std::span<const float> input, std::span<float> output, std::array<float, 2> gains) {
   LARP_ASSERT(input.size() >= kBlockSize && output.size() >= kBlockSize);
   const fft::FftPlan& plan = fft::fft_plan();
@@ -299,6 +363,16 @@ void ConvolutionState::process(std::span<const float> input, std::span<float> ou
 
   const usize n = num_partitions_;
   const usize head = ring_head_;
+#if defined(LARP_DSP_FMA)
+  const bool fma = perfsw::dsp_fma.on() && fma_here();
+#else
+  constexpr bool fma = false;
+#endif
+  if (fma) {
+#if defined(LARP_DSP_FMA)
+    spectra_fma(buf, ring_, ir_partitions_, head, n);
+#endif
+  } else {
   {
     const Spectrum& x0 = ring_[head];
     const Spectrum& h0 = ir_partitions_[0];
@@ -314,6 +388,7 @@ void ConvolutionState::process(std::span<const float> input, std::span<float> ou
       buf.re[b] += x_part.re[b] * ir_part.re[b] - x_part.im[b] * ir_part.im[b];
       buf.im[b] += x_part.re[b] * ir_part.im[b] + x_part.im[b] * ir_part.re[b];
     }
+  }
   }
   ring_head_ = ring_next(head, n);
 
@@ -859,6 +934,7 @@ HleModule module() {
   };
   // Read, and said in the log, where the start registers the modules.
   (void)perfsw::audio_decode_thread.on();
+  (void)perfsw::dsp_fma.on();
   return m;
 }
 

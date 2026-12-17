@@ -9,6 +9,8 @@
 // stub-exit.txt beside itself (0 without the file). With stub-crash.txt beside it, it first writes a crash
 // file as larp.exe names them into logs\ of the working folder. tests/launcher/fixtures/launch-*.ps1 write
 // the same record from the package script's own lines.
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -63,6 +65,9 @@ int wmain(int argc, wchar_t** argv) {
   for (const std::string& var : vars) record += "env=" + var + "\n";
   if (!write_all(above + L"\\stub-record.txt", record)) return 99;
 
+  // Lines end in \n alone, as larp.exe writes them (its stdout and stderr are in binary mode).
+  _setmode(_fileno(stdout), _O_BINARY);
+  _setmode(_fileno(stderr), _O_BINARY);
   std::fputs("stub: a line on stdout\n", stdout);
   std::fflush(stdout);
   std::fputs("stub: a line on stderr\n", stderr);

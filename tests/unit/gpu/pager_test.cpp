@@ -24,6 +24,12 @@ namespace {
 constexpr u64 kMib = u64{1} << 20;
 constexpr u64 kPage = pg::kPage;
 
+TEST(gpu_pager_null_map_calls_are_safe) {
+  // These checks must run before Locked, which requires the pager to be installed.
+  CHECK(!pg::alloc_map(nullptr));
+  pg::free_map(nullptr);
+}
+
 // What the title keeps for its pager.
 struct FakeTitle {
   int lock = 0;

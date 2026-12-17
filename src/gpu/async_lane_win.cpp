@@ -9,6 +9,8 @@
 #include <mutex>
 #include <utility>
 
+#include "larp/core/prof.h"
+
 namespace larp::gpu::async_lane {
 using Microsoft::WRL::ComPtr;
 
@@ -52,6 +54,7 @@ long execute(Lane& lane, std::span<ID3D12CommandList* const> batch) {
   if (!direct && kind != D3D12_COMMAND_LIST_TYPE_COMPUTE) return E_INVALIDARG;
   auto* next = direct ? lane.direct.Get() : lane.compute.Get();
   if (direct != lane.on_direct) {
+    LARP_ZONE("async lane queue wait");
     auto* fence = lane.bridge.Get();
     HRESULT hr = active(lane)->Signal(fence, ++lane.sequence);
     if (FAILED(hr)) return hr;
@@ -59,6 +62,7 @@ long execute(Lane& lane, std::span<ID3D12CommandList* const> batch) {
     if (FAILED(hr)) return hr;
     lane.on_direct = direct;
   }
+  LARP_ZONE("async lane ExecuteCommandLists");
   next->ExecuteCommandLists(static_cast<UINT>(batch.size()), batch.data());
   if (direct) ++lane.stats.fallback;
   else ++lane.stats.native;

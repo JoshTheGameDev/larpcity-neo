@@ -38,8 +38,9 @@ namespace larp::shader::ir {
 
 // One register dword, by index: scalar codes 0-255 (0-105 SGPRs, 106/107
 // VCC, 108-123 trap temporaries, 124 M0, 126/127 EXEC; from kParked up,
-// scalars the compiler parked in VGPR lanes), then SCC, then VGPRs 0-255.
-// Ordered as the Rust's Reg (S < Scc < V).
+// scalars the compiler parked in VGPR lanes), then SCC, then VGPRs 0-255, then
+// bit 9 of HW_REG_MODE, which scalar instructions set for the entire wave.
+// Ordered as the Rust's Reg (S < Scc < V < ModeIeee).
 struct Reg {
   u16 i = 0;
   static constexpr Reg s(u32 code) noexcept { return {static_cast<u16>(code)}; }
@@ -47,17 +48,21 @@ struct Reg {
   static constexpr Reg v(u32 r) noexcept { return {static_cast<u16>(257 + r)}; }
   [[nodiscard]] constexpr bool is_s() const noexcept { return i < 256; }
   [[nodiscard]] constexpr bool is_scc() const noexcept { return i == 256; }
-  [[nodiscard]] constexpr bool is_v() const noexcept { return i > 256; }
+  static constexpr Reg mode_ieee() noexcept { return {513}; }
+  [[nodiscard]] constexpr bool is_v() const noexcept { return i > 256 && i < 513; }
+  [[nodiscard]] constexpr bool is_mode_ieee() const noexcept { return i == 513; }
   // The scalar code or VGPR number.
   [[nodiscard]] constexpr u8 n() const noexcept { return static_cast<u8>(is_v() ? i - 257 : i); }
   friend constexpr auto operator<=>(const Reg&, const Reg&) = default;
 };
-inline constexpr usize kRegs = 256 + 1 + 256;
+inline constexpr usize kRegs = 256 + 1 + 256 + 1;
 
 inline constexpr u8 kVcc = 106;
 inline constexpr u8 kM0 = 124;
 inline constexpr u8 kExec = 126;
-// The first scalar code past the machine's (0-127).
+// The first scalar code past the machine's (0-127). Only scalar ALU
+// instructions (gf::Sop, where build writes parked codes into moves) may
+// carry it and the codes above it; elsewhere the IR refuses them.
 inline constexpr u8 kParked = 128;
 
 // An SSA value: the content of one register dword (SCC: one bit).

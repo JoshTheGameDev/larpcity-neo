@@ -58,7 +58,14 @@
   V f16_bits(V f, bool rtz);  // 5056
   V bfe(V a, V off, V width, bool signed_);  // 5132
   V is_nan_f32(V f);  // 5165
+  V median_with_pair_min(V a, V b, V third, V lo);
   V med3(V a, V b, V third);  // 5177
+  std::array<V, 3> med3_ieee_words(const ir::Inst& inst);  // throws WhyErr
+  V med3_ieee(std::array<V, 3> words);
+  V ieee_mode_value(const ir::Inst& inst);  // throws WhyErr
+  V med3_runtime_ieee(const ir::Inst& inst, u8 omod);  // throws WhyErr
+  V float_scale(V f, u8 omod);
+  V src_bits(const ir::Inst& inst, usize k, const gfx10::Operand& op);  // throws WhyErr
   V fract(V a, f32 threshold, f32 below_one);  // 5198
   V trig_turns(V x, bool cosine);  // 5216
   V mul_hi(V a, V b, bool signed_);  // 5234

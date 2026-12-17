@@ -332,7 +332,14 @@ bool log_pass(LogSite& s) noexcept {
     s.refill_ns.store(thread::now_ns(), std::memory_order_relaxed);
     t = s.tokens.load(std::memory_order_relaxed);
   }
-  while (t <= 0) {
+  for (;;) {
+    if (t > 0) {
+      // Take a token only from a positive count: decrementing below zero
+      // would show -1, the "not yet initialised" sentinel, to another
+      // producer and let it refill an exhausted bucket.
+      if (s.tokens.compare_exchange_weak(t, t - 1, std::memory_order_relaxed)) return true;
+      continue;  // t holds the current count after a failed exchange
+    }
     if (s.per_second == kNoRefill) {
       s.suppressed.fetch_add(1, std::memory_order_relaxed);
       return false;
@@ -353,12 +360,6 @@ bool log_pass(LogSite& s) noexcept {
     }
     t = s.tokens.load(std::memory_order_relaxed);
   }
-  if (s.tokens.fetch_sub(1, std::memory_order_relaxed) <= 0) {
-    s.tokens.fetch_add(1, std::memory_order_relaxed);
-    s.suppressed.fetch_add(1, std::memory_order_relaxed);
-    return false;
-  }
-  return true;
 }
 
 namespace {

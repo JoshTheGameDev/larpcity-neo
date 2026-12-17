@@ -45,6 +45,7 @@ void fixed_text(u8 (&out)[64], std::string_view s) noexcept {
 // A struct this large comes back through the caller's buffer, whose address
 // is also the return value.
 AnalyticsInfo* analytics_info(const Object*, AnalyticsInfo* out) {
+  if (out == nullptr) return nullptr;
   AnalyticsInfo info{};
   info.os = kOs;
   info.hosting_os = kOs;

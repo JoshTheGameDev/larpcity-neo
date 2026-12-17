@@ -28,7 +28,9 @@ constexpr u64 mb(u64 n) { return n << 20; }
 std::map<std::string, std::string, std::less<>> g_env;
 std::vector<std::string> g_lines;
 std::optional<card::VideoMemoryInfo> g_info;
+bool g_set_ok = true;
 std::vector<u64> g_set;
+u64 g_now = 0;
 
 // Stand-ins for the environment, the log and the adapter, for one test.
 struct Fakes {
@@ -38,7 +40,9 @@ struct Fakes {
     g_env.clear();
     g_lines.clear();
     g_info.reset();
+    g_set_ok = true;
     g_set.clear();
+    g_now = 0;
     neo::set_neo_calls(neo::NeoCalls{
         [](std::string_view name) -> std::optional<std::string> {
           const auto it = g_env.find(name);
@@ -53,7 +57,7 @@ struct Fakes {
     };
     c.set_reservation = [](u64 bytes) {
       g_set.push_back(bytes);
-      return true;
+      return g_set_ok;
     };
     card::set_card_calls(c);
     card::detail::reset();
@@ -179,6 +183,56 @@ TEST(gpu_neo_card_reservation_set_once_and_again) {
   g_info.reset();
   card::looked(mb(6000), mb(5600));
   CK(g_set.size() == 2);
+}
+
+TEST(gpu_neo_card_a_failed_reservation_does_not_move_the_set_budget) {
+  const Fakes f;
+  g_env["LARP_NEO_CARD_RESERVE"] = "1";
+  g_info = card::VideoMemoryInfo{mb(7249), mb(5000), mb(3600), 0};
+  card::looked(mb(7249), mb(6796));
+  REQUIRE(g_set.size() == 1);
+  // The set fails; the successful budget stays 7249 MB.
+  g_set_ok = false;
+  card::looked(mb(6900), mb(6400));
+  REQUIRE(g_set.size() == 2);
+  // 7300 MB moved 400 MB from the failed try but only 51 MB from the last
+  // successful one, so it is not set again.
+  g_set_ok = true;
+  card::looked(mb(7300), mb(6800));
+  CK(g_set.size() == 2);
+}
+
+TEST(gpu_neo_card_a_failed_reservation_is_tried_again) {
+  const Fakes f;
+  g_env["LARP_NEO_CARD_RESERVE"] = "1";
+  g_now = 1000;
+  card::detail::set_now_ms([] { return g_now; });
+  g_info = card::VideoMemoryInfo{mb(7249), mb(5000), mb(3600), 0};
+  card::looked(mb(7249), mb(6796));
+  REQUIRE(g_set.size() == 1);
+  // A failed query records nothing, and the same budget is not tried again
+  // within a second.
+  g_info.reset();
+  card::looked(mb(6900), mb(6400));
+  CK(g_set.size() == 1);
+  g_info = card::VideoMemoryInfo{mb(6900), mb(5000), mb(3600), 0};
+  g_now += 500;
+  card::looked(mb(6900), mb(6400));
+  CK(g_set.size() == 1);
+  // After a second it is tried again, and its budget is recorded only once
+  // the set succeeds.
+  g_set_ok = false;
+  g_now += 1000;
+  card::looked(mb(6900), mb(6400));
+  REQUIRE(g_set.size() == 2);
+  g_set_ok = true;
+  g_now += 500;
+  card::looked(mb(6900), mb(6400));
+  CK(g_set.size() == 2);
+  g_now += 500;
+  card::looked(mb(6900), mb(6400));
+  REQUIRE(g_set.size() == 3);
+  CK(g_set[2] == mb(3600));
 }
 
 TEST(gpu_neo_card_reservation_off_by_default) {

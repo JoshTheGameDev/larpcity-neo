@@ -896,6 +896,22 @@ TEST(hle1_placement_create_thread_retry_policy) {
   }
 }
 
+TEST(hle1_placement_audio_affinity_respects_hybrid_and_smt_masks) {
+  namespace placement = hle::placement;
+  using placement::AudioCores;
+  const std::array<std::pair<larp::u8, larp::u64>, 3> hybrid = {
+      std::pair<larp::u8, larp::u64>{10, 0x3}, {10, 0xC}, {5, 0x30}};
+  CHECK(placement::audio_affinity_mask(hybrid, 0x3F, AudioCores::Fast) == 0xF);
+  CHECK(placement::audio_affinity_mask(hybrid, 0x3F, AudioCores::Primary) == 0x5);
+  CHECK(!placement::audio_affinity_mask(hybrid, 0x3F, AudioCores::All));
+  // A process mask may expose only SMT siblings. Since it already equals the
+  // selected mask, there is no need to set a per-thread affinity mask.
+  CHECK(!placement::audio_affinity_mask(hybrid, 0xA, AudioCores::Fast));
+  CHECK(!placement::audio_affinity_mask(hybrid, 0xA, AudioCores::Primary));
+  CHECK(!placement::audio_affinity_mask(hybrid, 0x30, AudioCores::Fast));
+  CHECK(!placement::audio_affinity_mask({}, 0xFFFF, AudioCores::Primary));
+}
+
 // larp/hle/perf_switch.h: the words a switch takes, and that a switch says
 // its default until it is set or forced.
 TEST(hle1_perf_switch_values) {

@@ -43,6 +43,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 2 0 135
 GetWindowLongPtrW 0x6060 -16 -> 0xcf38301
 GetWindowLongPtrW 0x6060 -20 -> 0xffffffffffff1301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc308301 -> 0x2
 SetWindowLongPtrW 0x6060 -20 0xfffffffffffd1000 -> 0xa00
 env LARP_NO_TEARING -> none
@@ -197,6 +198,7 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 -2771 -5143 fal
   hwnd 0x50010
 -> 0x50010
 op switch_borderless 0x6060
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 SetWindowLongPtrW 0x6060 -16 0xcf38301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xffffffffffff1301 -> 0x0
 SetWindowPlacement 0x6060 44 2103 1920 1159,-1 -1,3224 2736 3155 -1353 0 -> ok
@@ -370,7 +372,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1080 -996 6 3
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf0b301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x52
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x52
 SetWindowLongPtrW 0x5050 -20 0xcf0b000 -> 0xb
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -445,8 +448,9 @@ op message 1 0x5050 0x106 0xd 0x40000000
 end 0x6060 true 0x5050 0xcf00301 0xcf0b301 [44 2233 1972 4,-1 -1,-1936 4 2 74 0] false
 case 48
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0xccf
-SetWindowLongPtrW 0x5050 -20 0xcf0b301 -> 0x1
+GetWindowLongPtrW 0x5050 -16 -> 0xcfcf301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x1
+SetWindowLongPtrW 0x5050 -20 0xcf0b301 -> 0xb
 SetWindowPlacement 0x5050 44 2233 1972 4,-1 -1,-1936 4 2 74 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -454,20 +458,13 @@ op message 1 0x5050 0x6 0x10000 0x20000000
 -> false
 op switch_borderless 0x5050
 GetWindowPlacement 0x5050 44 -> ok
-  placement 44 11 0 1080,-1 -1,2384 -1074 9 0 0
+  placement 44 0 1080 2384,-1 -1,-1074 9 0 2 0
 MonitorFromWindow 0x5050 2
-GetMonitorInfoW 0x6050 40 -> true 0 0 0 0
-GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
-GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
-env LARP_BORDERLESS_EXACT -> [TRUE]
-on_wine -> false
-SetWindowPos 0x5050 0 0 0 0 0 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=0 top=0 width=0 height=0
+GetMonitorInfoW 0x6050 40 -> false 0 0 0 0
+WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
 op pump
 GetMessageW false 0 0 -> 0 0x0
-end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x6060 true none
 case 49
 op window 0 1576x1551
 GetModuleHandleW false -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
@@ -481,19 +478,19 @@ op message 2 0x5050 0x200 0x0 0x40000000
 handler 0x5050 0x200 0x0 0x40000000 -> false
 -> false
 op shown_in 0x6060
-end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x6060 true none
 case 50
 op message 2 0x5050 0x104 0x79 0x40000000
 handler 0x5050 0x104 0x79 0x40000000 -> false
 -> false
 op last_notes 3 -> [; list 0 of 3, of its 2: n0.0; list 0 of 3, of its 2: n0.1; list 1 of 3, of its 7: n1.1; list 1 of 3, of its 7: n1.2; list 1 of 3, of its 7: n1.3; list 1 of 3, of its 7: n1.4; list 1 of 3, of its 7: n1.5; list 1 of 3, of its 7: n1.6; list 2 of 3, of its 5: n2.0; list 2 of 3, of its 5: n2.1; list 2 of 3, of its 5: n2.2; list 2 of 3, of its 5: n2.3; list 2 of 3, of its 5: n2.4]
-end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x6060 true none
 case 51
 op shown_in 0x6060
 op set_borderless false
 PostMessageW 0x6060 0x804d 0 0 -> ok
 -> true
-end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x6060 true none
 case 52
 op message 1 0x5050 0x106 0xd 0x40000000
 -> false
@@ -508,7 +505,7 @@ LoadCursorW false 32512 -> ok
 RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 3840
 AdjustWindowRect 0 0 2831 1915 0xcf0000 false -> err 0x80070057 The parameter is incorrect. (0x80070057)
 -> err 0x80070057 The parameter is incorrect. (0x80070057)
-end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x6060 true none
 case 53
 op report_key_switch 0
 op set_borderless false
@@ -517,7 +514,7 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 -> false
 op shown_in 0x0
 op last_notes 2 -> [; list 0 of 2, of its 8: n0.2; list 0 of 2, of its 8: n0.3; list 0 of 2, of its 8: n0.4; list 0 of 2, of its 8: n0.5; list 0 of 2, of its 8: n0.6; list 0 of 2, of its 8: n0.7; list 1 of 2, of its 3: n1.0; list 1 of 2, of its 3: n1.1; list 1 of 2, of its 3: n1.2]
-end 0x0 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x0 true none
 case 54
 op message 0 0x6060 0x104 0x79 0x40000000
 handler 0x6060 0x104 0x79 0x40000000 -> false
@@ -525,29 +522,37 @@ DefWindowProcW 0x6060 0x104 0x79 0x40000000 -> 160
 -> 160
 op set_borderless true
 -> false
-end 0x0 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x0 true none
 case 55
 op last_notes 0 -> []
-end 0x0 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x0 true none
 case 56
 op set_borderless true
 -> false
-end 0x0 true 0x5050 0xcf00301 0xcf00301 [44 11 0 1080,-1 -1,2384 -1074 9 0 0] false
+end 0x0 true none
 case 57
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
-SetWindowPlacement 0x5050 44 11 0 1080,-1 -1,2384 -1074 9 0 0 -> ok
-SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
-DEBUG Alt+Enter: the window is back as it was
+GetWindowPlacement 0x5050 44 -> ok
+  placement 44 0 0 0,-1 -1,-1332 1002 3840 0 0
+MonitorFromWindow 0x5050 2
+GetMonitorInfoW 0x6050 40 -> true 8 0 2160 4
+GetWindowLongPtrW 0x5050 -16 -> 0xcf05301
+GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffffeb301
+on_wine -> false
+SetWindowLongPtrW 0x5050 -16 0xc305301 -> 0x11
+SetWindowLongPtrW 0x5050 -20 0xfffffffffffcb000 -> 0xf00
+env LARP_BORDERLESS_EXACT -> none
+on_wine -> false
+SetWindowPos 0x5050 -1 8 0 2152 3 0x220 -> ok
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=8 top=0 width=2152 height=4
 op report_key_switch 1
-other switched false
+other switched true
 op oversized false
 op stays_short false false true -> false
-end 0x0 false none
+end 0x0 false 0x5050 0xcf05301 0xfffffffffffeb301 [44 0 0 0,-1 -1,-1332 1002 3840 0 0] true
 case 58
 op stays_short false true true -> false
-end 0x0 false none
+end 0x0 false 0x5050 0xcf05301 0xfffffffffffeb301 [44 0 0 0,-1 -1,-1332 1002 3840 0 0] true
 case 59
 op window 0 1556x693
 GetModuleHandleW false -> ok
@@ -565,7 +570,7 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 op message 2 0x6060 0x104 0x12 0x20000000
 -> false
-end 0x0 false none
+end 0x0 false 0x5050 0xcf05301 0xfffffffffffeb301 [44 0 0 0,-1 -1,-1332 1002 3840 0 0] true
 case 60
 op stays_short false true true -> false
 op message 1 0x5050 0x104 0x79 0x40000000
@@ -744,7 +749,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 10 0 7 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf80301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x780
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0x780
 SetWindowLongPtrW 0x6060 -20 0xcf80000 -> 0x5a0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [0]
@@ -790,6 +796,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 0 1920
 GetWindowLongPtrW 0x6060 -16 -> 0xcf07301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffffbe301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc307301 -> 0x870
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff9e000 -> 0x8c6
 env LARP_NO_TEARING -> []
@@ -802,8 +809,9 @@ op oversized true
 end 0x0 true 0x6060 0xcf07301 0xfffffffffffbe301 [44 3020 2452 1440,-1 -1,3895 0 1 1980 0] false
 case 86
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf07301 -> 0xfffffffffffff93b
-SetWindowLongPtrW 0x6060 -20 0xfffffffffffbe301 -> 0x32
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff3b301
+SetWindowLongPtrW 0x6060 -16 0x1cf07301 -> 0x32
+SetWindowLongPtrW 0x6060 -20 0xfffffffffffbe301 -> 0x0
 SetWindowPlacement 0x6060 44 3020 2452 1440,-1 -1,3895 0 1 1980 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -940,7 +948,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 2560 3055 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [yes]
@@ -1028,7 +1037,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1617 0 2160 3787
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x45
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x45
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -1121,6 +1131,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 1080 4 56
 GetWindowLongPtrW 0x6060 -16 -> 0xcf34301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf0c301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc304301 -> 0xc73
 SetWindowLongPtrW 0x6060 -20 0xcf0c000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -1149,6 +1160,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 78 3840 11 -1328
 GetWindowLongPtrW 0x5050 -16 -> 0xcf0b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfe7301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0xb11
 SetWindowLongPtrW 0x5050 -20 0xcfc7000 -> 0xfffffffffffffb25
 env LARP_NO_TEARING -> none
@@ -1158,8 +1170,9 @@ on_wine -> false
 SetWindowPos 0x5050 0 78 3840 -67 -5168 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=78 top=3840 width=-67 height=-5168
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf0b301 -> 0x8
-SetWindowLongPtrW 0x5050 -20 0xcfe7301 -> 0x49
+GetWindowLongPtrW 0x5050 -16 -> 0xcf08301
+SetWindowLongPtrW 0x5050 -16 0xcf0b301 -> 0x49
+SetWindowLongPtrW 0x5050 -20 0xcfe7301 -> 0x0
 SetWindowPlacement 0x5050 44 0 3735 1949,-1 -1,0 62 2160 41 0 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
@@ -1217,6 +1230,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 3594 -2894
 GetWindowLongPtrW 0x6060 -16 -> 0xcfbc301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc30c301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -1264,6 +1278,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1920 -1451 960 1
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> [yes]
@@ -1424,6 +1439,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3840 1100 606 1264
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfa0301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x4
 SetWindowLongPtrW 0x5050 -20 0xcf80000 -> 0x4b6
 env LARP_NO_TEARING -> none
@@ -1460,8 +1476,9 @@ op handler false -> was false
 end 0x5050 true 0x5050 0xcf00301 0xcfa0301 [44 4294964424 1440 3840,-1 -1,2 24 -2330 134 0] false
 case 149
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0x5a0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x5a0
+SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0xfffffffffffffe5d
 SetWindowPlacement 0x5050 44 4294964424 1440 3840,-1 -1,2 24 -2330 134 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -1507,6 +1524,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 31 -1468 3227
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff61301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf05301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff301301 -> 0xa00
 SetWindowLongPtrW 0x5050 -20 0xcf05000 -> 0xffffffffffffff90
 env LARP_BORDERLESS_EXACT -> [yes]
@@ -1838,6 +1856,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 2837 0 -1952
 GetWindowLongPtrW 0x6060 -16 -> 0xcf24301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf03301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc304301 -> 0xfffffffffffffabb
 SetWindowLongPtrW 0x6060 -20 0xcf03000 -> 0x55
 env LARP_BORDERLESS_EXACT -> []
@@ -1883,8 +1902,9 @@ case 189
 op report_key_switch 0
 op stays_short true true false -> false
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf24301 -> 0xde4
-SetWindowLongPtrW 0x6060 -20 0xcf03301 -> 0x1d
+GetWindowLongPtrW 0x6060 -16 -> 0xcfe4301
+SetWindowLongPtrW 0x6060 -16 0xcf24301 -> 0x1d
+SetWindowLongPtrW 0x6060 -20 0xcf03301 -> 0xab0
 SetWindowPlacement 0x6060 44 4294966081 4294966444 83,-1 -1,48 4 2566 3840 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -1901,6 +1921,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 68 19 3631 933
 GetWindowLongPtrW 0x6060 -16 -> 0xcf66301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffff50301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc306301 -> 0x870
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff50000 -> 0x8a5
 env LARP_BORDERLESS_EXACT -> none
@@ -1977,7 +1998,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 29 6 2828 83
 GetWindowLongPtrW 0x5050 -16 -> 0xcf11301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf38301
-SetWindowLongPtrW 0x5050 -16 0xc301301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c301301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf18000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -2003,6 +2025,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2160 1 -439 6
 GetWindowLongPtrW 0x6060 -16 -> 0xcfa0301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf09301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xfffffffffffff7a8
 SetWindowLongPtrW 0x6060 -20 0xcf09000 -> 0xf00
 env LARP_BORDERLESS_EXACT -> none
@@ -2060,6 +2083,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 488 1080 43 6
 GetWindowLongPtrW 0x5050 -16 -> 0xffffffffffffe301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff30e301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -2079,8 +2103,9 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 op handler true -> was false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xffffffffffffe301 -> 0x4ac
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xf00
+GetWindowLongPtrW 0x5050 -16 -> 0xcfac301
+SetWindowLongPtrW 0x5050 -16 0xffffffffefffe301 -> 0xf00
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xa00
 SetWindowPlacement 0x5050 44 1080 2748 0,-1 -1,0 2535 0 1843 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -2223,6 +2248,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 2 47 2672
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf70301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x5
 SetWindowLongPtrW 0x5050 -20 0xcf50000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [ On ]
@@ -2231,26 +2257,20 @@ SetWindowPos 0x5050 0 0 2 47 2670 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=0 top=2 width=47 height=2670
 -> true
 op message 0 0x5050 0x804d 0x0 0x7
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x95b
-SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0x438
+GetWindowLongPtrW 0x5050 -16 -> 0xcf5b301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x438
+SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0xfffffffffffff7fe
 SetWindowPlacement 0x5050 44 1080 4294967191 0,-1 -1,2560 16 3957 958 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 -> 0
 op switch_borderless 0x5050
 GetWindowPlacement 0x5050 44 -> ok
-  placement 44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0
+  placement 44 2306 2865 -2028,-1 -1,2160 1 3 9 0
 MonitorFromWindow 0x5050 2
-GetMonitorInfoW 0x6050 40 -> true 10 33 1117 0
-GetWindowLongPtrW 0x5050 -16 -> 0xcf04301
-GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc304301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
-env LARP_BORDERLESS_EXACT -> [ On ]
-on_wine -> false
-SetWindowPos 0x5050 0 10 33 1107 -33 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=10 top=33 width=1107 height=-33
-end 0x0 true 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+GetMonitorInfoW 0x6050 40 -> false 0 0 0 0
+WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
+end 0x0 true none
 case 223
 op message 1 0x6060 0x200 0x33 0x7
 -> false
@@ -2260,7 +2280,7 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 op last_notes 2 -> [; list 0 of 2, of its 3: n0.0; list 0 of 2, of its 3: n0.1; list 0 of 2, of its 3: n0.2; list 1 of 2, of its 8: n1.2; list 1 of 2, of its 8: n1.3; list 1 of 2, of its 8: n1.4; list 1 of 2, of its 8: n1.5; list 1 of 2, of its 8: n1.6; list 1 of 2, of its 8: n1.7]
-end 0x0 true 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+end 0x0 true none
 case 224
 op shown_in 0x5050
 op set_borderless true
@@ -2268,12 +2288,12 @@ PostMessageW 0x5050 0x804c 0 0 -> ok
 -> true
 op last_notes 3 -> [; list 1 of 3, of its 3: n1.0; list 1 of 3, of its 3: n1.1; list 1 of 3, of its 3: n1.2; list 2 of 3, of its 7: n2.1; list 2 of 3, of its 7: n2.2; list 2 of 3, of its 7: n2.3; list 2 of 3, of its 7: n2.4; list 2 of 3, of its 7: n2.5; list 2 of 3, of its 7: n2.6]
 op report_key_switch 1
-other switched true
-end 0x5050 true 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+other switched false
+end 0x5050 true none
 case 225
 op message 2 0x6060 0x200 0x11 0x40000000
 -> false
-end 0x5050 true 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+end 0x5050 true none
 case 226
 op message 2 0x6060 0x112 0xf103 0x40000000
 -> false
@@ -2290,7 +2310,7 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1505 1609 false
 op set_borderless true
 PostMessageW 0x5050 0x804c 0 0 -> ok
 -> true
-end 0x5050 true 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+end 0x5050 true none
 case 227
 op last_notes 3 -> [; list 0 of 3, of its 5: n0.0; list 0 of 3, of its 5: n0.1; list 0 of 3, of its 5: n0.2; list 0 of 3, of its 5: n0.3; list 0 of 3, of its 5: n0.4; list 1 of 3, of its 6: n1.0; list 1 of 3, of its 6: n1.1; list 1 of 3, of its 6: n1.2; list 1 of 3, of its 6: n1.3; list 1 of 3, of its 6: n1.4; list 1 of 3, of its 6: n1.5; list 2 of 3, of its 2: n2.0; list 2 of 3, of its 2: n2.1]
 op oversized false
@@ -2310,22 +2330,19 @@ AdjustWindowRect 0 0 1852 618 0xcf0000 false -> ok
 CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1852 641 false false 0x400000 false -> ok
   hwnd 0x50020
 -> 0x50020
-end 0x5050 false 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+end 0x5050 false none
 case 228
 op window 0 698x732
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 op last_notes 1 -> []
-end 0x5050 false 0x5050 0xcf04301 0xcf00301 [44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0] false
+end 0x5050 false none
 case 229
 op last_notes 3 -> [; list 1 of 3, of its 3: n1.0; list 1 of 3, of its 3: n1.1; list 1 of 3, of its 3: n1.2; list 2 of 3, of its 8: n2.2; list 2 of 3, of its 8: n2.3; list 2 of 3, of its 8: n2.4; list 2 of 3, of its 8: n2.5; list 2 of 3, of its 8: n2.6; list 2 of 3, of its 8: n2.7]
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf04301 -> 0x33
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x985
-SetWindowPlacement 0x5050 44 4294965246 2306 2865,-1 -1,-2028 2160 1 3 0 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
-SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
-DEBUG Alt+Enter: the window is back as it was
+GetWindowPlacement 0x5050 44 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
+WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
 end 0x5050 false none
 case 230
 op report_key_switch 0
@@ -2434,6 +2451,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -1395 0 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -2500,6 +2518,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2160 -1416 8 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf26301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf44301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc306301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf44000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -2529,8 +2548,9 @@ GetMessageW false 0 0 -> 0 0x0
 end 0x5050 false 0x6060 0xcf26301 0xcf44301 [44 4294965757 1920 0,-1 -1,0 1440 5 3 0] false
 case 247
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf26301 -> 0x13
-SetWindowLongPtrW 0x6060 -20 0xcf44301 -> 0x0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf13301
+SetWindowLongPtrW 0x6060 -16 0xcf26301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xcf44301 -> 0x6d1
 SetWindowPlacement 0x6060 44 4294965757 1920 0,-1 -1,0 1440 5 3 0 -> err 0x80004005 Unspecified error (0x80004005)
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -2605,6 +2625,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -981 275 1920 87
 GetWindowLongPtrW 0x6060 -16 -> 0xcf48301
 GetWindowLongPtrW 0x6060 -20 -> 0xcfa0301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc308301 -> 0x54
 SetWindowLongPtrW 0x6060 -20 0xcf80000 -> 0x780
 env LARP_NO_TEARING -> none
@@ -2632,8 +2653,9 @@ op message 1 0x5050 0x804c 0x11 0x20000000
 end 0x0 false 0x6060 0xcf48301 0xcfa0301 [44 4294965418 4294965802 2032,-1 -1,2160 -2007 2623 79 0] false
 case 256
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf48301 -> 0x438
-SetWindowLongPtrW 0x6060 -20 0xcfa0301 -> 0x0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf38301
+SetWindowLongPtrW 0x6060 -16 0xcf48301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xcfa0301 -> 0x491
 SetWindowPlacement 0x6060 44 4294965418 4294965802 2032,-1 -1,2160 -2007 2623 79 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -2683,6 +2705,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 3840 8 1440
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -2761,7 +2784,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 709 1080 67 17
 GetWindowLongPtrW 0x5050 -16 -> 0xcf27301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc307301 -> 0xb
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c307301 -> 0xb
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x5b3
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -2778,7 +2802,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 21 0 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf4c301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
-SetWindowLongPtrW 0x6060 -16 0xc30c301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c30c301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -2804,8 +2829,9 @@ GetModuleHandleW false -> err 0x80070057 The parameter is incorrect. (0x80070057
 end 0x5050 false 0x6060 0xcf4c301 0xcf00301 [44 0 8 1920,-1 -1,1440 -2324 7 -842 0] false
 case 275
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf4c301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x870
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf4c301 -> 0x870
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0xfffffffffffff92f
 SetWindowPlacement 0x6060 44 0 8 1920,-1 -1,1440 -2324 7 -842 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -2951,6 +2977,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 30 0 42
 GetWindowLongPtrW 0x5050 -16 -> 0xcf17301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf4f301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc307301 -> 0xd48
 SetWindowLongPtrW 0x5050 -20 0xcf4f000 -> 0x5a0
 env LARP_BORDERLESS_EXACT -> none
@@ -2990,6 +3017,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 3840 1442 1047
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff85301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff305301 -> 0xfffffffffffff726
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x438
 env LARP_NO_TEARING -> none
@@ -3025,8 +3053,9 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1481 1861 false
   hwnd 0x50010
 -> 0x50010
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff85301 -> 0x7
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0xe14
+GetWindowLongPtrW 0x6060 -16 -> 0xcf07301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeff85301 -> 0xe14
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x0
 SetWindowPlacement 0x6060 44 0 1080 2966,-1 -1,2502 13 1920 1080 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -3132,6 +3161,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -507 2366 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff77301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf08301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff307301 -> 0xfffffffffffffd7e
 SetWindowLongPtrW 0x5050 -20 0xcf08000 -> 0x30
 env LARP_NO_TEARING -> none
@@ -3156,8 +3186,9 @@ DispatchMessageW 0x5050 257 1 -1
 GetMessageW false 0 0 -> 0 0x101
 op handler true -> was false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffff77301 -> 0x8
-SetWindowLongPtrW 0x5050 -20 0xcf08301 -> 0xb
+GetWindowLongPtrW 0x5050 -16 -> 0xcf08301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeff77301 -> 0xb
+SetWindowLongPtrW 0x5050 -20 0xcf08301 -> 0x5
 SetWindowPlacement 0x5050 44 76 0 4,-1 -1,5 1080 -558 0 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -3238,6 +3269,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -86 3 48 -400
 GetWindowLongPtrW 0x5050 -16 -> 0xcf38301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf38301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc308301 -> 0x870
 SetWindowLongPtrW 0x5050 -20 0xcf18000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -3299,14 +3331,15 @@ op set_borderless true
 PostMessageW 0x6060 0x804c 0 0 -> ok
 -> true
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf38301 -> 0x780
-SetWindowLongPtrW 0x5050 -20 0xcf38301 -> 0xd9a
+GetWindowLongPtrW 0x5050 -16 -> 0xcf80301
+SetWindowLongPtrW 0x5050 -16 0xcf38301 -> 0xd9a
+SetWindowLongPtrW 0x5050 -20 0xcf38301 -> 0x9
 SetWindowPlacement 0x5050 44 1080 3 0,-1 -1,53 -1994 1516 0 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op message 0 0x6060 0x104 0xd 0x7
-DefWindowProcW 0x6060 0x104 0xd 0x7 -> 9
--> 9
+DefWindowProcW 0x6060 0x104 0xd 0x7 -> 1080
+-> 1080
 end 0x6060 true none
 case 322
 op message 2 0x5050 0x104 0x79 0x0
@@ -3465,7 +3498,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 41 2560 8 33
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf0b301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf0b000 -> 0x471
 env LARP_BORDERLESS_EXACT -> [1]
 on_wine -> true
@@ -3474,8 +3508,9 @@ DEBUG Alt+Enter: the window covers its monitor, without a frame left=41 top=2560
 end 0x5050 true 0x5050 0xcf00301 0xcf0b301 [44 5 1977 0,-1 -1,-2828 0 -350 7 0] false
 case 338
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf0b301 -> 0x9eb
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x9eb
+SetWindowLongPtrW 0x5050 -20 0xcf0b301 -> 0x4
 SetWindowPlacement 0x5050 44 5 1977 0,-1 -1,-2828 0 -350 7 0 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -3551,6 +3586,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 0 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff45301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x4
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff45000 -> 0xc2a
 env LARP_NO_TEARING -> none
@@ -3689,6 +3725,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 -89 4 -935
 GetWindowLongPtrW 0x6060 -16 -> 0xcf20301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf0f301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xf00
 SetWindowLongPtrW 0x6060 -20 0xcf0f000 -> 0xdb1
 env LARP_NO_TEARING -> [0]
@@ -3747,8 +3784,9 @@ DefWindowProcW 0x5050 0x200 0x11 0x0 -> 745
 -> 745
 op oversized false
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf20301 -> 0xfffffffffffff815
-SetWindowLongPtrW 0x6060 -20 0xcf0f301 -> 0xa00
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff15301
+SetWindowLongPtrW 0x6060 -16 0x1cf20301 -> 0xa00
+SetWindowLongPtrW 0x6060 -20 0xcf0f301 -> 0x56
 SetWindowPlacement 0x6060 44 4 0 874,-1 -1,0 11 911 3840 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -3774,6 +3812,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -1012 0 13 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf37301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xd
 SetWindowLongPtrW 0x6060 -20 0xcf17000 -> 0x9
 env LARP_NO_TEARING -> none
@@ -4063,6 +4102,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 21 1775 -1950 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf5c301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffffcf301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc30c301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xfffffffffffcf000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -4091,8 +4131,9 @@ op set_borderless true
 PostMessageW 0x6060 0x804c 0 0 -> ok
 -> true
 op message 1 0x5050 0x804d 0x0 0x7
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 SetWindowLongPtrW 0x5050 -16 0xcf5c301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xfffffffffffcf301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xfffffffffffcf301 -> 0x19
 SetWindowPlacement 0x5050 44 0 4294966918 1222,-1 -1,9 9 73 0 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -4129,7 +4170,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3840 0 97 72
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffffbb301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff9b000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -4171,14 +4213,15 @@ PostMessageW 0x6060 0x804c 0 0 -> err 0x80004005 Unspecified error (0x80004005)
 end 0x6060 true 0x5050 0xcf00301 0xfffffffffffbb301 [44 4294965652 14 1920,-1 -1,0 0 15 3797 0] false
 case 407
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xfffffffffffbb301 -> 0x28
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x28
+SetWindowLongPtrW 0x5050 -20 0xfffffffffffbb301 -> 0x1c
 SetWindowPlacement 0x5050 44 4294965652 14 1920,-1 -1,0 0 15 3797 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op message 0 0x5050 0x200 0x22 0x7
-DefWindowProcW 0x5050 0x200 0x22 0x7 -> 28
--> 28
+DefWindowProcW 0x5050 0x200 0x22 0x7 -> 3374
+-> 3374
 end 0x6060 true none
 case 408
 op window 1 2245x1723
@@ -4730,6 +4773,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 2160 -1836 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -4796,7 +4840,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -303 5 -1381 -1704
 GetWindowLongPtrW 0x5050 -16 -> 0xcf32301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfa0301
-SetWindowLongPtrW 0x5050 -16 0xc302301 -> 0xfffffffffffffd05
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c302301 -> 0xfffffffffffffd05
 SetWindowLongPtrW 0x5050 -20 0xcf80000 -> 0xfffffffffffff7e0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -4832,8 +4877,9 @@ op handler true -> was false
 end 0x5050 false 0x5050 0xcf32301 0xcfa0301 [44 1080 53 -1310,-1 -1,1080 0 2160 11 0] false
 case 475
 op message 1 0x5050 0x804d 0x11 0x20000000
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 SetWindowLongPtrW 0x5050 -16 0xcf32301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0x38
 SetWindowPlacement 0x5050 44 1080 53 -1310,-1 -1,1080 0 2160 11 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -4945,6 +4991,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2 87 4 -923
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf42301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfb
 SetWindowLongPtrW 0x5050 -20 0xcf42000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -5014,8 +5061,9 @@ end 0x6060 true 0x5050 0xcf00301 0xcf42301 [44 66 0 -42,-1 -1,76 8 3297 -358 0] 
 case 492
 op last_notes 1 -> [; list 0 of 1, of its 6: n0.0; list 0 of 1, of its 6: n0.1; list 0 of 1, of its 6: n0.2; list 0 of 1, of its 6: n0.3; list 0 of 1, of its 6: n0.4; list 0 of 1, of its 6: n0.5]
 op message 1 0x5050 0x804d 0x11 0x40000000
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf42301 -> 0x36
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x36
+SetWindowLongPtrW 0x5050 -20 0xcf42301 -> 0x399
 SetWindowPlacement 0x5050 44 66 0 -42,-1 -1,76 8 3297 -358 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -5139,6 +5187,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2581 80 92 0
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffed301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30d301 -> 0x2a7
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x5
 env LARP_NO_TEARING -> none
@@ -5182,6 +5231,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3840 1 1671 26
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -5272,26 +5322,35 @@ op last_notes 0 -> []
 end 0x6060 true 0x5050 0xcf00301 0xcf00301 [44 7 63 -1099,-1 -1,6 -1502 2228 -67 0] false
 case 518
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x92f
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x5
+GetWindowLongPtrW 0x5050 -16 -> 0xcf2f301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x5
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
 SetWindowPlacement 0x5050 44 7 63 -1099,-1 -1,6 -1502 2228 -67 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op message 0 0x6060 0x804c 0x33 0x0
 GetWindowPlacement 0x6060 44 -> ok
-  placement 44 0 209 6,-1 -1,-111 4 11 3840 0
+  placement 44 209 6 -111,-1 -1,4 11 3840 0 0
 MonitorFromWindow 0x6060 2
-GetMonitorInfoW 0x7060 40 -> false 0 0 0 0
-WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
+GetMonitorInfoW 0x7060 40 -> true 9 8 5 0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
+env LARP_BORDERLESS_EXACT -> none
+on_wine -> true
+SetWindowPos 0x6060 0 9 8 -4 -8 0x220 -> ok
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=9 top=8 width=-4 height=-8
 -> 0
-end 0x6060 true none
+end 0x6060 true 0x6060 0xcf00301 0xcf00301 [44 209 6 -111,-1 -1,4 11 3840 0 0] false
 case 519
 op stays_short true false true -> false
 op shown_in 0x6060
 op oversized false
 op report_key_switch 2
-other switched false
-end 0x6060 false none
+other switched true
+end 0x6060 false 0x6060 0xcf00301 0xcf00301 [44 209 6 -111,-1 -1,4 11 3840 0 0] false
 case 520
 op report_key_switch 0
 op window 0 2811x1844
@@ -5303,27 +5362,34 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 8687 7743 false
   hwnd 0x50010
 -> 0x50010
 op switch_borderless 0x6060
-GetWindowPlacement 0x6060 44 -> ok
-  placement 44 4294964515 4294965904 0,-1 -1,3482 2160 -928 8 0
-MonitorFromWindow 0x6060 2
-GetMonitorInfoW 0x7060 40 -> true 3840 0 0 0
-GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
-GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
-env LARP_NO_TEARING -> none
-env LARP_BORDERLESS_COMPOSED -> none
-env LARP_BORDERLESS_EXACT -> []
-on_wine -> true
-SetWindowPos 0x6060 0 3840 0 -3840 0 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=3840 top=0 width=-3840 height=0
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff23301
+SetWindowLongPtrW 0x6060 -16 0x1cf00301 -> 0xfffffffffffffa90
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x0
+SetWindowPlacement 0x6060 44 209 6 -111,-1 -1,4 11 3840 0 0 -> ok
+SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
+DEBUG Alt+Enter: the window is back as it was
 op report_key_switch 1
-other switched true
-end 0x6060 false 0x6060 0xcf00301 0xcf00301 [44 4294964515 4294965904 0,-1 -1,3482 2160 -928 8 0] false
+other switched false
+end 0x6060 false none
 case 521
 op message 0 0x6060 0x804c 0x22 0x0
+GetWindowPlacement 0x6060 44 -> ok
+  placement 44 45 0 62,-1 -1,27 -1832 4 37 0
+MonitorFromWindow 0x6060 2
+GetMonitorInfoW 0x7060 40 -> true 3 22 40 3267
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffad301
+GetWindowLongPtrW 0x6060 -20 -> 0xcf17301
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0xfffffffffe30d301 -> 0x8
+SetWindowLongPtrW 0x6060 -20 0xcf17000 -> 0x23
+env LARP_NO_TEARING -> []
+env LARP_BORDERLESS_COMPOSED -> none
+env LARP_BORDERLESS_EXACT -> none
+on_wine -> true
+SetWindowPos 0x6060 0 3 22 37 3245 0x220 -> ok
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=3 top=22 width=37 height=3245
 -> 0
-end 0x6060 false 0x6060 0xcf00301 0xcf00301 [44 4294964515 4294965904 0,-1 -1,3482 2160 -928 8 0] false
+end 0x6060 false 0x6060 0xfffffffffffad301 0xcf17301 [44 45 0 62,-1 -1,27 -1832 4 37 0] false
 case 522
 op stays_short false false false -> false
 op handler false -> was true
@@ -5331,7 +5397,7 @@ op message 2 0x6060 0x804d 0x0 0x60000000
 -> false
 op message 1 0x6060 0x804c 0x11 0x60000000
 -> true
-end 0x6060 false 0x6060 0xcf00301 0xcf00301 [44 4294964515 4294965904 0,-1 -1,3482 2160 -928 8 0] false
+end 0x6060 false 0x6060 0xfffffffffffad301 0xcf17301 [44 45 0 62,-1 -1,27 -1832 4 37 0] false
 case 523
 op shown_in 0x5050
 op shown_in 0x6060
@@ -5339,7 +5405,7 @@ op set_borderless false
 PostMessageW 0x6060 0x804d 0 0 -> ok
 -> true
 op oversized true
-end 0x6060 true 0x6060 0xcf00301 0xcf00301 [44 4294964515 4294965904 0,-1 -1,3482 2160 -928 8 0] false
+end 0x6060 true 0x6060 0xfffffffffffad301 0xcf17301 [44 45 0 62,-1 -1,27 -1832 4 37 0] false
 case 524
 op report_key_switch 2
 other switched true
@@ -5350,6 +5416,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 1939 72 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf33301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x780
 SetWindowLongPtrW 0x5050 -20 0xcf13000 -> 0x5a0
 env LARP_BORDERLESS_EXACT -> none
@@ -5579,6 +5646,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 25 5 693 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf09301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc309301 -> 0xfffffffffffff6f9
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x41
 env LARP_BORDERLESS_EXACT -> none
@@ -5781,6 +5849,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 7 -486 28 1440
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf08301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xf00
 SetWindowLongPtrW 0x5050 -20 0xcf08000 -> 0x6fa
 env LARP_BORDERLESS_EXACT -> none
@@ -5938,6 +6007,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 7 4 -2931 2160
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffffd9301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x7
 SetWindowLongPtrW 0x6060 -20 0xfffffffffffd9000 -> 0x977
 env LARP_NO_TEARING -> none
@@ -5965,8 +6035,9 @@ case 578
 op message 1 0x5050 0x201 0x11 0x20000000
 -> false
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xc
-SetWindowLongPtrW 0x6060 -20 0xfffffffffffd9301 -> 0x4
+GetWindowLongPtrW 0x6060 -16 -> 0xcf0c301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x4
+SetWindowLongPtrW 0x6060 -20 0xfffffffffffd9301 -> 0xa00
 SetWindowPlacement 0x6060 44 131 3321 -2837,-1 -1,16 8 0 58 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -5975,9 +6046,9 @@ op message 2 0x5050 0x106 0xd 0x20000000
 op window 0 1641x192
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 2560
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 0
 AdjustWindowRect 0 0 1641 192 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1641 215 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1657 231 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 end 0x6060 false none
@@ -6563,6 +6634,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 64 2616 0 40
 GetWindowLongPtrW 0x5050 -16 -> 0xcf09301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf38301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0x5a0
 SetWindowLongPtrW 0x5050 -20 0xcf18000 -> 0x1
 env LARP_BORDERLESS_EXACT -> none
@@ -6691,6 +6763,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1440 0 10 199
 GetWindowLongPtrW 0x5050 -16 -> 0xcf42301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc302301 -> 0x6
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -6712,15 +6785,16 @@ end 0x6060 true 0x5050 0xcf42301 0xcf00301 [44 4294965698 4294964512 0,-1 -1,384
 case 651
 op oversized true
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf42301 -> 0xfffffffffffff9ed
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x3
+GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffffed301
+SetWindowLongPtrW 0x5050 -16 0x1cf42301 -> 0x3
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xfffffffffffff7a4
 SetWindowPlacement 0x5050 44 4294965698 4294964512 0,-1 -1,3840 2560 1714 51 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> err 0x80004005 Unspecified error (0x80004005)
 DEBUG Alt+Enter: the window is back as it was
 op window 1 3809x1989
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 63396
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 0
 AdjustWindowRect 0 0 3809 1989 0xcf0000 false -> err 0x80070057 The parameter is incorrect. (0x80070057)
 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 end 0x6060 true none
@@ -6800,6 +6874,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 14 1197 0 48
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff44301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf3f301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff304301 -> 0xdf3
 SetWindowLongPtrW 0x6060 -20 0xcf1f000 -> 0x943
 env LARP_NO_TEARING -> [ On ]
@@ -6811,8 +6886,9 @@ DEBUG Alt+Enter: the window covers its monitor, without a frame left=14 top=1197
 end 0x6060 false 0x6060 0xfffffffffff44301 0xcf3f301 [44 0 73 -2357,-1 -1,2560 3457 -2444 1440 0] true
 case 661
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff44301 -> 0xfffffffffffffe51
-SetWindowLongPtrW 0x6060 -20 0xcf3f301 -> 0x0
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff51301
+SetWindowLongPtrW 0x6060 -16 0xfffffffffff44301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xcf3f301 -> 0x780
 SetWindowPlacement 0x6060 44 0 73 -2357,-1 -1,2560 3457 -2444 1440 0 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
@@ -6859,7 +6935,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2 1440 10 -507
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf38301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xfffffffffffffdd7
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0xfffffffffffffdd7
 SetWindowLongPtrW 0x6060 -20 0xcf18000 -> 0x61
 env LARP_BORDERLESS_EXACT -> []
 on_wine -> true
@@ -6961,7 +7038,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 19 0 -793 5
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff39301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xf00
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0xf00
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff19000 -> 0x780
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -7622,6 +7700,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3 76 3840 69
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffab301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30b301 -> 0x4a4
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x6
 env LARP_NO_TEARING -> none
@@ -7730,7 +7809,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -2707 3260 1200 78
 GetWindowLongPtrW 0x5050 -16 -> 0xcf3a301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf07301
-SetWindowLongPtrW 0x5050 -16 0xc30a301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c30a301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf07000 -> 0x3
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -7802,7 +7882,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1604 0 78 2765
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffffcd301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xfffffffffffff7d2
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0xfffffffffffff7d2
 SetWindowLongPtrW 0x6060 -20 0xfffffffffffcd000 -> 0x870
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -7825,8 +7906,9 @@ handler 0x5050 0x200 0x0 0x0 -> false
 DefWindowProcW 0x5050 0x200 0x0 0x0 -> 18
 -> 18
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x6
-SetWindowLongPtrW 0x6060 -20 0xfffffffffffcd301 -> 0xfffffffffffff79c
+GetWindowLongPtrW 0x6060 -16 -> 0xcf06301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xfffffffffffff79c
+SetWindowLongPtrW 0x6060 -20 0xfffffffffffcd301 -> 0xe
 SetWindowPlacement 0x6060 44 1 4294965932 1440,-1 -1,0 1920 0 -748 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 DEBUG Alt+Enter: the window is back as it was
@@ -7898,6 +7980,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3840 0 2309 7
 GetWindowLongPtrW 0x6060 -16 -> 0xcfd3301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc303301 -> 0x47
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x4
 env LARP_NO_TEARING -> [TRUE]
@@ -8058,6 +8141,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 43 0 65
 GetWindowLongPtrW 0x5050 -16 -> 0xcf29301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0x2c
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x50
 env LARP_BORDERLESS_EXACT -> [1]
@@ -8145,8 +8229,9 @@ op message 2 0x5050 0x112 0xf102 0x20000000
 handler 0x5050 0x112 0xf102 0x20000000 -> false
 -> false
 op message 0 0x5050 0x804d 0x11 0x40000000
-SetWindowLongPtrW 0x5050 -16 0xcf29301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x3a5
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf29301 -> 0x3a5
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xd4a
 SetWindowPlacement 0x5050 44 3840 1 2713,-1 -1,46 503 3 1440 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -8339,6 +8424,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 73 -985 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff6a301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xa00
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff4a000 -> 0xfffffffffffffb55
 env LARP_BORDERLESS_EXACT -> []
@@ -8549,7 +8635,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2 83 1440 1440
 GetWindowLongPtrW 0x5050 -16 -> 0xcf01301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf6c301
-SetWindowLongPtrW 0x5050 -16 0xc301301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c301301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf4c000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [ On ]
@@ -8585,16 +8672,17 @@ DefWindowProcW 0x6060 0x201 0x33 0x20000000 -> 6
 end 0x0 false 0x5050 0xcf01301 0xcf6c301 [44 98 11 66,-1 -1,10 1920 1920 -1952 0] false
 case 843
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf01301 -> 0xab9
-SetWindowLongPtrW 0x5050 -20 0xcf6c301 -> 0xa8e
+GetWindowLongPtrW 0x5050 -16 -> 0xcfb9301
+SetWindowLongPtrW 0x5050 -16 0xcf01301 -> 0xa8e
+SetWindowLongPtrW 0x5050 -20 0xcf6c301 -> 0xfffffffffffffb8f
 SetWindowPlacement 0x5050 44 98 11 66,-1 -1,10 1920 1920 -1952 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op message 2 0x5050 0x201 0x0 0x0
 -> false
 op message 0 0x6060 0x201 0x22 0x7
-DefWindowProcW 0x6060 0x201 0x22 0x7 -> -1137
--> -1137
+DefWindowProcW 0x6060 0x201 0x22 0x7 -> 11
+-> 11
 op shown_in 0x5050
 end 0x5050 false none
 case 844
@@ -8620,6 +8708,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 810 94 0 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -8752,7 +8841,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 25 1159 -323 -360
 GetWindowLongPtrW 0x5050 -16 -> 0xcf0b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf70301
-SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0x966
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c30b301 -> 0x966
 SetWindowLongPtrW 0x5050 -20 0xcf50000 -> 0x1a
 env LARP_BORDERLESS_EXACT -> [yes]
 on_wine -> true
@@ -8791,8 +8881,9 @@ op message 0 0x5050 0x104 0xd 0x7
 DefWindowProcW 0x5050 0x104 0xd 0x7 -> 22
 -> 22
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf0b301 -> 0x870
-SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0xfffffffffffffca1
+GetWindowLongPtrW 0x5050 -16 -> 0xcf70301
+SetWindowLongPtrW 0x5050 -16 0xcf0b301 -> 0xfffffffffffffca1
+SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0x5a0
 SetWindowPlacement 0x5050 44 1731 81 95,-1 -1,8 9 1440 2689 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -8836,6 +8927,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2560 1440 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -8893,6 +8985,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 5 -2867 1100 1930
 GetWindowLongPtrW 0x5050 -16 -> 0xcf60301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x5
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x5a0
 env LARP_BORDERLESS_EXACT -> none
@@ -8902,8 +8995,9 @@ DEBUG Alt+Enter: the window covers its monitor, without a frame left=5 top=-2867
 end 0x6060 true 0x5050 0xcf60301 0xcf00301 [44 0 4 20,-1 -1,2560 79 -2261 0 0] true
 case 874
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf60301 -> 0x63
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x148
+GetWindowLongPtrW 0x5050 -16 -> 0xcf63301
+SetWindowLongPtrW 0x5050 -16 0xcf60301 -> 0x148
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x276
 SetWindowPlacement 0x5050 44 0 4 20,-1 -1,2560 79 -2261 0 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> err 0x80004005 Unspecified error (0x80004005)
 DEBUG Alt+Enter: the window is back as it was
@@ -8923,7 +9017,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 1861 8 2160
 GetWindowLongPtrW 0x6060 -16 -> 0xcf1f301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf21301
-SetWindowLongPtrW 0x6060 -16 0xc30f301 -> 0xfffffffffffff7af
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c30f301 -> 0xfffffffffffff7af
 SetWindowLongPtrW 0x6060 -20 0xcf01000 -> 0xf00
 env LARP_BORDERLESS_EXACT -> [ On ]
 on_wine -> true
@@ -8966,6 +9061,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -1748 4 -1080 1080
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf38301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf18000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -8992,8 +9088,9 @@ case 880
 op last_notes 3 -> [; list 0 of 3, of its 7: n0.1; list 0 of 3, of its 7: n0.2; list 0 of 3, of its 7: n0.3; list 0 of 3, of its 7: n0.4; list 0 of 3, of its 7: n0.5; list 0 of 3, of its 7: n0.6; list 1 of 3, of its 6: n1.0; list 1 of 3, of its 6: n1.1; list 1 of 3, of its 6: n1.2; list 1 of 3, of its 6: n1.3; list 1 of 3, of its 6: n1.4; list 1 of 3, of its 6: n1.5; list 2 of 3, of its 1: n2.0]
 op last_notes 2 -> [; list 0 of 2, of its 6: n0.0; list 0 of 2, of its 6: n0.1; list 0 of 2, of its 6: n0.2; list 0 of 2, of its 6: n0.3; list 0 of 2, of its 6: n0.4; list 0 of 2, of its 6: n0.5]
 op message 1 0x6060 0x804d 0x33 0x40000000
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xf
-SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0x438
+GetWindowLongPtrW 0x6060 -16 -> 0xcf0f301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x438
+SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0x0
 SetWindowPlacement 0x6060 44 13 2560 11,-1 -1,2160 85 2058 -25 0 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -9188,6 +9285,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -545 3687 2837 -2679
 GetWindowLongPtrW 0x5050 -16 -> 0xcf5b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf38301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0x12
 SetWindowLongPtrW 0x5050 -20 0xcf18000 -> 0xfffffffffffffb26
 env LARP_BORDERLESS_EXACT -> none
@@ -9395,6 +9493,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 2160 2560 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -9442,6 +9541,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3840 0 -1006 2560
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf33301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf13000 -> 0xfffffffffffff47d
 env LARP_BORDERLESS_EXACT -> none
@@ -9464,8 +9564,9 @@ PostMessageW 0x5050 0x804c 0 0 -> ok
 end 0x5050 true 0x5050 0xcf00301 0xcf33301 [44 1080 0 0,-1 -1,-2833 60 2160 -231 0] true
 case 928
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0xf00
-SetWindowLongPtrW 0x5050 -20 0xcf33301 -> 0x9
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x9
+SetWindowLongPtrW 0x5050 -20 0xcf33301 -> 0x64a
 SetWindowPlacement 0x5050 44 1080 0 0,-1 -1,-2833 60 2160 -231 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -9474,36 +9575,45 @@ other switched false
 op oversized true
 op switch_borderless 0x5050
 GetWindowPlacement 0x5050 44 -> ok
-  placement 44 1610 4294966513 3840,-1 -1,-1533 3960 0 8 0
+  placement 44 4294966513 3840 -1533,-1 -1,3960 0 8 -1121 0
 MonitorFromWindow 0x5050 2
-GetMonitorInfoW 0x6050 40 -> true 0 3 49 2316
-GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff1f301
-GetWindowLongPtrW 0x5050 -20 -> 0xcf38301
-SetWindowLongPtrW 0x5050 -16 0xffffffffff30f301 -> 0x103
-SetWindowLongPtrW 0x5050 -20 0xcf18000 -> 0xa
-env LARP_BORDERLESS_EXACT -> none
-on_wine -> true
-SetWindowPos 0x5050 0 0 3 49 2313 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=0 top=3 width=49 height=2313
-end 0x5050 true 0x5050 0xfffffffffff1f301 0xcf38301 [44 1610 4294966513 3840,-1 -1,-1533 3960 0 8 0] false
+GetMonitorInfoW 0x6050 40 -> false 0 0 0 0
+WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
+end 0x5050 true none
 case 929
 op message 1 0x5050 0x804c 0x0 0x40000000
+GetWindowPlacement 0x5050 44 -> ok
+  placement 44 40 4294966673 57,-1 -1,0 1080 1080 6 0
+MonitorFromWindow 0x5050 2
+GetMonitorInfoW 0x6050 40 -> true -2823 0 -336 0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
+SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
+env LARP_BORDERLESS_EXACT -> none
+on_wine -> false
+SetWindowPos 0x5050 -1 -2823 0 2487 -1 0x220 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
+Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=-2823 top=0 width=2487 height=0
 -> true
 op window 1 3907x1738
 GetModuleHandleW false -> ok
-LoadCursorW false 32512 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
-Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
--> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
-Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
+LoadCursorW false 32512 -> ok
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 0
+AdjustWindowRect 0 0 3907 1738 0xcf0000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 3907 1761 false false 0x400000 false -> ok
+  hwnd 0x50010
+-> 0x50010
 op window 0 2269x1234
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 40
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 0
 AdjustWindowRect 0 0 2269 1234 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 1023 11 false false 0x400000 false -> ok
-  hwnd 0x50010
--> 0x50010
-end 0x5050 true 0x5050 0xfffffffffff1f301 0xcf38301 [44 1610 4294966513 3840,-1 -1,-1533 3960 0 8 0] false
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 2269 1257 false false 0x400000 false -> ok
+  hwnd 0x50020
+-> 0x50020
+end 0x5050 true 0x5050 0xcf00301 0xcf00301 [44 40 4294966673 57,-1 -1,0 1080 1080 6 0] true
 case 930
 op message 0 0x5050 0x106 0x61 0x60000000
 handler 0x5050 0x106 0x61 0x60000000 -> false
@@ -9515,13 +9625,14 @@ handler 0x6060 0x106 0xa 0x40000000 -> true
 op pump
 GetMessageW false 0 0 -> 0 0x0
 op handler true -> was true
-end 0x5050 true 0x5050 0xfffffffffff1f301 0xcf38301 [44 1610 4294966513 3840,-1 -1,-1533 3960 0 8 0] false
+end 0x5050 true 0x5050 0xcf00301 0xcf00301 [44 40 4294966673 57,-1 -1,0 1080 1080 6 0] true
 case 931
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffff1f301 -> 0x9
-SetWindowLongPtrW 0x5050 -20 0xcf38301 -> 0xa00
-SetWindowPlacement 0x5050 44 1610 4294966513 3840,-1 -1,-1533 3960 0 8 0 -> ok
-SetWindowPos 0x5050 none 0 0 0 0 0x227 -> err 0x80004005 Unspecified error (0x80004005)
+GetWindowLongPtrW 0x5050 -16 -> 0xcf09301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0xa00
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
+SetWindowPlacement 0x5050 44 40 4294966673 57,-1 -1,0 1080 1080 6 0 -> ok
+SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> err 0x80004005 Unspecified error (0x80004005)
 DEBUG Alt+Enter: the window is back as it was
 end 0x5050 true none
 case 932
@@ -9574,6 +9685,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2 2 2659 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -9657,6 +9769,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -982 299 -128 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -9706,6 +9819,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -1165 1080 -2280 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -9760,8 +9874,9 @@ end 0x0 false 0x6060 0xcf00301 0xcf00301 [44 0 0 -1032,-1 -1,99 3822 1296 8 0] f
 case 954
 op shown_in 0x6060
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xa00
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0xab2
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xab2
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x2e
 SetWindowPlacement 0x6060 44 0 0 -1032,-1 -1,99 3822 1296 8 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -9917,6 +10032,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3397 1760 84 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcfb8301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf06301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc308301 -> 0xfffffffffffff7cf
 SetWindowLongPtrW 0x6060 -20 0xcf06000 -> 0xfffffffffffffd4d
 env LARP_BORDERLESS_EXACT -> none
@@ -9955,8 +10071,9 @@ PostMessageW 0x6060 0x804c 0 0 -> ok
 end 0x6060 true 0x6060 0xcfb8301 0xcf06301 [44 0 33 99,-1 -1,52 88 14 2560 0] true
 case 974
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcfb8301 -> 0x690
-SetWindowLongPtrW 0x6060 -20 0xcf06301 -> 0x780
+GetWindowLongPtrW 0x6060 -16 -> 0xcf90301
+SetWindowLongPtrW 0x6060 -16 0xcfb8301 -> 0x780
+SetWindowLongPtrW 0x6060 -20 0xcf06301 -> 0x31
 SetWindowPlacement 0x6060 44 0 33 99,-1 -1,52 88 14 2560 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -10203,7 +10320,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 11 3377 17 4
 GetWindowLongPtrW 0x5050 -16 -> 0xcf09301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0xfffffffffffff9a0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c309301 -> 0xfffffffffffff9a0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0xfffffffffffff930
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [0]
@@ -10370,7 +10488,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -989 5 1391 960
 GetWindowLongPtrW 0x5050 -16 -> 0xcf0b301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff61301
-SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0xfffffffffffffa02
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c30b301 -> 0xfffffffffffffa02
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff41000 -> 0x390
 env LARP_BORDERLESS_EXACT -> [0]
 on_wine -> true
@@ -10409,6 +10528,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3840 64 -2107 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -10447,6 +10567,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -555 0 1983 10
 GetWindowLongPtrW 0x5050 -16 -> 0xcf21301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff1f301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc301301 -> 0xffffffffffffff7b
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff1f000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -10569,8 +10690,9 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 op switch_borderless 0x5050
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 SetWindowLongPtrW 0x5050 -16 0xcf21301 -> 0xa00
-SetWindowLongPtrW 0x5050 -20 0xfffffffffff1f301 -> 0xa00
+SetWindowLongPtrW 0x5050 -20 0xfffffffffff1f301 -> 0x0
 SetWindowPlacement 0x5050 44 57 0 37,-1 -1,8 -2597 652 61 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -10640,7 +10762,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3998 3645 -151 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -10675,6 +10798,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -758 7 -2807 1058
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff70301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf02301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff300301 -> 0x780
 SetWindowLongPtrW 0x5050 -20 0xcf02000 -> 0xfffffffffffffc12
 env LARP_BORDERLESS_EXACT -> none
@@ -10707,8 +10831,9 @@ end 0x6060 true 0x5050 0xfffffffffff70301 0xcf02301 [44 0 4294966789 54,-1 -1,14
 case 1045
 op oversized true
 op message 0 0x5050 0x804d 0x33 0x7
-SetWindowLongPtrW 0x5050 -16 0xfffffffffff70301 -> 0xee7
-SetWindowLongPtrW 0x5050 -20 0xcf02301 -> 0xfffffffffffffc04
+GetWindowLongPtrW 0x5050 -16 -> 0xcfe7301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeff70301 -> 0xfffffffffffffc04
+SetWindowLongPtrW 0x5050 -20 0xcf02301 -> 0x7
 SetWindowPlacement 0x5050 44 0 4294966789 54,-1 -1,1440 1920 15 0 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -10780,6 +10905,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 -2374 77 2566
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfffffffffffff98d
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x53
 env LARP_BORDERLESS_EXACT -> none
@@ -10794,8 +10920,9 @@ op set_borderless false
 PostMessageW 0x6060 0x804d 0 0 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
 -> false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x924
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x924
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x444
 SetWindowPlacement 0x5050 44 975 99 0,-1 -1,4 2560 2 0 0 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 DEBUG Alt+Enter: the window is back as it was
@@ -10969,6 +11096,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 0 18 99
 GetWindowLongPtrW 0x6060 -16 -> 0xcf5e301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf70301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc30e301 -> 0xfffffffffffff5e0
 SetWindowLongPtrW 0x6060 -20 0xcf50000 -> 0x0
 env LARP_NO_TEARING -> [ On ]
@@ -11054,17 +11182,18 @@ handler 0x5050 0x201 0x22 0x7 -> true
 end 0x5050 false 0x6060 0xcf5e301 0xcf70301 [44 80 3840 86,-1 -1,1356 43 3 0 0] true
 case 1078
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf5e301 -> 0xa00
-SetWindowLongPtrW 0x6060 -20 0xcf70301 -> 0x3
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf5e301 -> 0x3
+SetWindowLongPtrW 0x6060 -20 0xcf70301 -> 0x6ff
 SetWindowPlacement 0x6060 44 80 3840 86,-1 -1,1356 43 3 0 0 -> err 0x8007000e Not enough memory resources are available to complete this operation. (0x8007000E)
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op window 1 3220x170
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 1791
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 3840
 AdjustWindowRect 0 0 3220 170 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 10900 7873 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 -1664 -4691 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 op message 2 0x6060 0x6 0x10000 0x40000000
@@ -11280,6 +11409,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3847 0 0 2071
 GetWindowLongPtrW 0x6060 -16 -> 0xffffffffffff5301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf0a301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff305301 -> 0x438
 SetWindowLongPtrW 0x6060 -20 0xcf0a000 -> 0x5a0
 env LARP_NO_TEARING -> [1]
@@ -11329,8 +11459,9 @@ op handler false -> was false
 end 0x6060 false 0x6060 0xffffffffffff5301 0xcf0a301 [44 5 500 10,-1 -1,0 26 63 -75 0] true
 case 1102
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xffffffffffff5301 -> 0xf7d
-SetWindowLongPtrW 0x6060 -20 0xcf0a301 -> 0x44
+GetWindowLongPtrW 0x6060 -16 -> 0xcf7d301
+SetWindowLongPtrW 0x6060 -16 0xffffffffefff5301 -> 0x44
+SetWindowLongPtrW 0x6060 -20 0xcf0a301 -> 0x6
 SetWindowPlacement 0x6060 44 5 500 10,-1 -1,0 26 63 -75 0 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
@@ -11344,8 +11475,8 @@ TranslateMessage 0x101
 DispatchMessageW 0x5050 257 1 -1
 GetMessageW false 0 0 -> 0 0x101
 op message 0 0x5050 0x6 0x10000 0x7
-DefWindowProcW 0x5050 0x6 0x10000 0x7 -> 6
--> 6
+DefWindowProcW 0x5050 0x6 0x10000 0x7 -> 1107
+-> 1107
 end 0x6060 false none
 case 1103
 op window 0 958x1622
@@ -11601,6 +11732,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 50 -2617 0 0
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffcc301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30c301 -> 0xfffffffffffff740
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0xa01
 env LARP_NO_TEARING -> none
@@ -11621,6 +11753,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 15 -588 2927
 GetWindowLongPtrW 0x5050 -16 -> 0xcf50301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff1d301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfffffffffffffb45
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff1d000 -> 0x0
 env LARP_NO_TEARING -> [1]
@@ -11635,6 +11768,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 1920 6
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffcc301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf70301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30c301 -> 0xfffffffffffffb92
 SetWindowLongPtrW 0x6060 -20 0xcf50000 -> 0x7
 env LARP_NO_TEARING -> [1]
@@ -11652,8 +11786,9 @@ case 1134
 op report_key_switch 1
 other switched true
 op message 0 0x6060 0x804d 0x22 0x60000000
-SetWindowLongPtrW 0x6060 -16 0xfffffffffffcc301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf70301 -> 0x5a0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeffcc301 -> 0x5a0
+SetWindowLongPtrW 0x6060 -20 0xcf70301 -> 0x24
 SetWindowPlacement 0x6060 44 6 10 0,-1 -1,6 -484 890 977 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 DEBUG Alt+Enter: the window is back as it was
@@ -11702,6 +11837,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 0 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -11914,30 +12050,33 @@ case 1159
 op message 1 0x6060 0x200 0x22 0x20000000
 -> false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x1c
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf1c301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x3
 SetWindowPlacement 0x5050 44 2456 3583 5,-1 -1,0 3221 1157 1870 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op switch_borderless 0x5050
 GetWindowPlacement 0x5050 44 -> ok
-  placement 44 3 80 -631,-1 -1,5 3121 0 2 0
+  placement 44 80 4294966665 5,-1 -1,3121 0 2 3539 0
 MonitorFromWindow 0x5050 2
-GetMonitorInfoW 0x6050 40 -> true 2 10 0 2560
-GetWindowLongPtrW 0x5050 -16 -> 0xcf04301
-GetWindowLongPtrW 0x5050 -20 -> 0xcf5b301
-SetWindowLongPtrW 0x5050 -16 0xc304301 -> 0xe8d
-SetWindowLongPtrW 0x5050 -20 0xcf5b000 -> 0x2
+GetMonitorInfoW 0x6050 40 -> true 10 0 2560 4
+GetWindowLongPtrW 0x5050 -16 -> 0xcf5b301
+GetWindowLongPtrW 0x5050 -20 -> 0xcf8d301
+on_wine -> false
+SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0x2
+SetWindowLongPtrW 0x5050 -20 0xcf8d000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [1]
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> false
-SetWindowPos 0x5050 -1 2 10 -2 2549 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=2 top=10 width=-2 height=2550
+SetWindowPos 0x5050 -1 10 0 2550 3 0x220 -> ok
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=10 top=0 width=2550 height=4
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf04301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf5b301 -> 0xfffffffffffffc6c
-SetWindowPlacement 0x5050 44 3 80 -631,-1 -1,5 3121 0 2 0 -> ok
+GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff6c301
+SetWindowLongPtrW 0x5050 -16 0x1cf5b301 -> 0x27
+SetWindowLongPtrW 0x5050 -20 0xcf8d301 -> 0xfffffffffffffab8
+SetWindowPlacement 0x5050 44 80 4294966665 5,-1 -1,3121 0 2 3539 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
 end 0x0 false none
@@ -11992,6 +12131,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1 2560 1069 3758
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x3
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0xfffffffffffffc83
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -11999,8 +12139,9 @@ on_wine -> false
 SetWindowPos 0x5050 0 1 2560 1068 1198 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=1 top=2560 width=1068 height=1198
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x5
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x2
+GetWindowLongPtrW 0x5050 -16 -> 0xcf05301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x2
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xfffffffffffff603
 SetWindowPlacement 0x5050 44 22 1080 -839,-1 -1,4 -1416 -2382 65 0 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
@@ -12039,6 +12180,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 0 1080 53
 GetWindowLongPtrW 0x6060 -16 -> 0xcf09301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf80301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc309301 -> 0x5a
 SetWindowLongPtrW 0x6060 -20 0xcf80000 -> 0xfffffffffffff814
 env LARP_NO_TEARING -> none
@@ -12409,7 +12551,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2 3840 85 -1388
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xfffffffffffff9d1
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0xfffffffffffff9d1
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0xfffffffffffffb03
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -12677,6 +12820,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1440 3065 1272 1305
 GetWindowLongPtrW 0x5050 -16 -> 0xcf21301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf2a301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc301301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf0a000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -12748,6 +12892,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 64 -2688 2095 0
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff9e301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf38301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30e301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf18000 -> 0xfffffffffffff98e
 env LARP_NO_TEARING -> none
@@ -12780,8 +12925,9 @@ op shown_in 0x6060
 end 0x6060 false 0x6060 0xfffffffffff9e301 0xcf38301 [44 88 1578 10,-1 -1,96 4 1080 -329 0] false
 case 1249
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff9e301 -> 0x511
-SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0x438
+GetWindowLongPtrW 0x6060 -16 -> 0xcf11301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeff9e301 -> 0x438
+SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0x870
 SetWindowPlacement 0x6060 44 88 1578 10,-1 -1,96 4 1080 -329 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -12855,6 +13001,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 1 0 384
 GetWindowLongPtrW 0x5050 -16 -> 0xcfe2301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfd6301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc302301 -> 0x7
 SetWindowLongPtrW 0x5050 -20 0xcfd6000 -> 0x3d
 env LARP_NO_TEARING -> [1]
@@ -12992,7 +13139,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 82 0 -1414 12
 GetWindowLongPtrW 0x5050 -16 -> 0xcf0b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0xa00
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c30b301 -> 0xa00
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x438
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -13113,6 +13261,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 48 -2093 2560 2560
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf03301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x5
 SetWindowLongPtrW 0x6060 -20 0xcf03000 -> 0x5
 env LARP_BORDERLESS_EXACT -> none
@@ -13163,8 +13312,9 @@ handler 0x6060 0x804c 0x22 0x60000000 -> false
 op report_key_switch 1
 other switched true
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xfffffffffffff8f1
-SetWindowLongPtrW 0x6060 -20 0xcf03301 -> 0xfffffffffffff7c5
+GetWindowLongPtrW 0x6060 -16 -> 0xffffffffffff1301
+SetWindowLongPtrW 0x6060 -16 0x1cf00301 -> 0xfffffffffffff7c5
+SetWindowLongPtrW 0x6060 -20 0xcf03301 -> 0x8
 SetWindowPlacement 0x6060 44 0 8 0,-1 -1,0 1440 -1350 1284 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -13209,7 +13359,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 10 33 1440 57
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffffe3301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfea301
-SetWindowLongPtrW 0x5050 -16 0xffffffffff303301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0xfffffffffe303301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcfca000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -13229,8 +13380,9 @@ AdjustWindowRect 0 0 2126 1673 0xcf0000 false -> ok
 CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 2140 1710 false false 0x400000 false -> err 0x80004005 Unspecified error (0x80004005)
 -> err 0x80004005 Unspecified error (0x80004005)
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffffe3301 -> 0x1
-SetWindowLongPtrW 0x5050 -20 0xcfea301 -> 0x19
+GetWindowLongPtrW 0x5050 -16 -> 0xcf01301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeffe3301 -> 0x19
+SetWindowLongPtrW 0x5050 -20 0xcfea301 -> 0xb
 SetWindowPlacement 0x5050 44 0 1841 0,-1 -1,-599 0 -1270 -1542 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -13438,7 +13590,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 27 1920 946 8
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf38301
-SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x780
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c300301 -> 0x780
 SetWindowLongPtrW 0x6060 -20 0xcf18000 -> 0x13
 env LARP_BORDERLESS_EXACT -> [TRUE]
 on_wine -> true
@@ -13468,8 +13621,9 @@ end 0x6060 false 0x6060 0xcf00301 0xcf38301 [44 0 4294966836 1459,-1 -1,1203 136
 case 1320
 op last_notes 3 -> [; list 0 of 3, of its 3: n0.0; list 0 of 3, of its 3: n0.1; list 0 of 3, of its 3: n0.2; list 1 of 3, of its 6: n1.0; list 1 of 3, of its 6: n1.1; list 1 of 3, of its 6: n1.2; list 1 of 3, of its 6: n1.3; list 1 of 3, of its 6: n1.4; list 1 of 3, of its 6: n1.5; list 2 of 3, of its 5: n2.0; list 2 of 3, of its 5: n2.1; list 2 of 3, of its 5: n2.2; list 2 of 3, of its 5: n2.3; list 2 of 3, of its 5: n2.4]
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x3
-SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0xe8a
+GetWindowLongPtrW 0x6060 -16 -> 0xcf03301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0xe8a
+SetWindowLongPtrW 0x6060 -20 0xcf38301 -> 0xfffffffffffffe18
 SetWindowPlacement 0x6060 44 0 4294966836 1459,-1 -1,1203 1363 90 0 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> err 0x80004005 Unspecified error (0x80004005)
 DEBUG Alt+Enter: the window is back as it was
@@ -13489,7 +13643,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2844 -1665 0 87
 GetWindowLongPtrW 0x6060 -16 -> 0xcfe2301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffff11301
-SetWindowLongPtrW 0x6060 -16 0xc302301 -> 0x25
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c302301 -> 0x25
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff11000 -> 0x4a
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> []
@@ -13502,8 +13657,9 @@ end 0x0 false 0x6060 0xcfe2301 0xfffffffffff11301 [44 0 3375 95,-1 -1,8 1920 0 1
 case 1323
 op oversized true
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcfe2301 -> 0x7
-SetWindowLongPtrW 0x6060 -20 0xfffffffffff11301 -> 0xfffffffffffff856
+GetWindowLongPtrW 0x6060 -16 -> 0xcf07301
+SetWindowLongPtrW 0x6060 -16 0xcfe2301 -> 0xfffffffffffff856
+SetWindowLongPtrW 0x6060 -20 0xfffffffffff11301 -> 0xfffffffffffff9f9
 SetWindowPlacement 0x6060 44 0 3375 95,-1 -1,8 1920 0 15 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -13548,6 +13704,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 12 -2775 0 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf2d301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffff29301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc30d301 -> 0xf00
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff09000 -> 0x33
 env LARP_BORDERLESS_EXACT -> [ On ]
@@ -13605,8 +13762,9 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 6363 6419 false
   hwnd 0x50010
 -> 0x50010
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf2d301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xfffffffffff29301 -> 0xfffffffffffff4da
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf2d301 -> 0xfffffffffffff4da
+SetWindowLongPtrW 0x6060 -20 0xfffffffffff29301 -> 0xfffffffffffffcd6
 SetWindowPlacement 0x6060 44 0 1920 10,-1 -1,8 2037 3840 7 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -13625,6 +13783,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 1080 48
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf5b301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xa00
 SetWindowLongPtrW 0x6060 -20 0xcf5b000 -> 0xfffffffffffffdae
 env LARP_BORDERLESS_EXACT -> none
@@ -13660,6 +13819,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1 22 3840 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf59301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0xad1
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x6
 env LARP_BORDERLESS_EXACT -> none
@@ -13706,7 +13866,8 @@ op last_notes 2 -> [; list 0 of 2, of its 8: n0.2; list 0 of 2, of its 8: n0.3; 
 end 0x6060 true 0x5050 0xcf59301 0xcf00301 [44 1214 9 2560,-1 -1,3840 -221 3091 3812 0] true
 case 1344
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf59301 -> 0x438
+GetWindowLongPtrW 0x5050 -16 -> 0xcf38301
+SetWindowLongPtrW 0x5050 -16 0xcf59301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
 SetWindowPlacement 0x5050 44 1214 9 2560,-1 -1,3840 -221 3091 3812 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
@@ -13716,25 +13877,26 @@ GetModuleHandleW false -> err 0x887a0005 The GPU device instance has been suspen
 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 op switch_borderless 0x6060
 GetWindowPlacement 0x6060 44 -> ok
-  placement 44 0 2160 1402,-1 -1,0 -607 1440 -712 0
+  placement 44 2160 1402 0,-1 -1,-607 1440 -712 4 0
 MonitorFromWindow 0x6060 2
-GetMonitorInfoW 0x7060 40 -> true 1 64 6 46
-GetWindowLongPtrW 0x6060 -16 -> 0xcf58301
-GetWindowLongPtrW 0x6060 -20 -> 0xcf84301
-SetWindowLongPtrW 0x6060 -16 0xc308301 -> 0x33
-SetWindowLongPtrW 0x6060 -20 0xcf84000 -> 0x870
+GetMonitorInfoW 0x7060 40 -> true 64 6 46 88
+GetWindowLongPtrW 0x6060 -16 -> 0xcf84301
+GetWindowLongPtrW 0x6060 -20 -> 0xcf33301
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0x8c304301 -> 0x870
+SetWindowLongPtrW 0x6060 -20 0xcf13000 -> 0x640
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
-SetWindowPos 0x6060 0 1 64 5 -18 0x220 -> ok
-DEBUG Alt+Enter: the window covers its monitor, without a frame left=1 top=64 width=5 height=-18
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+SetWindowPos 0x6060 0 64 6 -18 82 0x220 -> ok
+DEBUG Alt+Enter: the window covers its monitor, without a frame left=64 top=6 width=-18 height=82
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1345
 op report_key_switch 0
 op message 1 0x6060 0x106 0xd 0x7
 -> false
 op message 1 0x5050 0x112 0xf103 0x40000000
 -> false
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1346
 op set_borderless true
 PostMessageW 0x6060 0x804c 0 0 -> ok
@@ -13742,15 +13904,15 @@ PostMessageW 0x6060 0x804c 0 0 -> ok
 op message 0 0x6060 0x104 0x79 0x7
 DefWindowProcW 0x6060 0x104 0x79 0x7 -> -2556
 -> -2556
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1347
 op message 2 0x5050 0x200 0x0 0x7
 -> false
 op report_key_switch 0
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1348
 op stays_short false false false -> false
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1349
 op pump
 GetMessageW false 0 0 -> 0 0x0
@@ -13766,14 +13928,14 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 3180 1204 false
 -> 0x50010
 op message 1 0x5050 0x104 0xd 0x0
 -> false
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1350
 op report_key_switch 1
 other switched true
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1351
 op handler false -> was false
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1352
 op report_key_switch 2
 other switched true
@@ -13788,7 +13950,7 @@ LoadCursorW false 32512 -> ok
 RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 0
 AdjustWindowRect 0 0 915 830 0xcf0000 false -> err 0x80004005 Unspecified error (0x80004005)
 -> err 0x80004005 Unspecified error (0x80004005)
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1353
 op pump
 GetMessageW false 0 0 -> 1 0x102
@@ -13798,7 +13960,7 @@ GetMessageW false 0 0 -> 1 0x101
 TranslateMessage 0x101
 DispatchMessageW 0x5050 257 1 -1
 GetMessageW false 0 0 -> 0 0x101
-end 0x6060 true 0x6060 0xcf58301 0xcf84301 [44 0 2160 1402,-1 -1,0 -607 1440 -712 0] false
+end 0x6060 true 0x6060 0xcf84301 0xcf33301 [44 2160 1402 0,-1 -1,-607 1440 -712 4 0] false
 case 1354
 op switch_borderless 0x5050
 GetWindowPlacement 0x5050 44 -> ok
@@ -13807,6 +13969,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 11 9 -2698 1080
 GetWindowLongPtrW 0x5050 -16 -> 0xcf24301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf2d301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc304301 -> 0x5a0
 SetWindowLongPtrW 0x5050 -20 0xcf0d000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [ On ]
@@ -14003,6 +14166,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 4 502 8 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf09301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc309301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -14205,8 +14369,9 @@ case 1396
 op report_key_switch 2
 other switched true
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf09301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x1b8
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf09301 -> 0x1b8
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x1a
 SetWindowPlacement 0x6060 44 194 1080 1440,-1 -1,2088 2828 2560 0 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -14519,7 +14684,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 7 778 3 3754
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf04301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf04000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -14527,6 +14693,7 @@ SetWindowPos 0x5050 0 7 778 -4 2976 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=7 top=778 width=-4 height=2976
 op last_notes 2 -> [; list 0 of 2, of its 5: n0.0; list 0 of 2, of its 5: n0.1; list 0 of 2, of its 5: n0.2; list 0 of 2, of its 5: n0.3; list 0 of 2, of its 5: n0.4; list 1 of 2, of its 1: n1.0]
 op switch_borderless 0x5050
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf04301 -> 0x0
 SetWindowPlacement 0x5050 44 1537 1673 7,-1 -1,94 1080 1080 3627 0 -> ok
@@ -14551,6 +14718,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3840 2560 1440 -1484
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff5f301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfa0301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff30f301 -> 0x19
 SetWindowLongPtrW 0x5050 -20 0xcf80000 -> 0x17
 env LARP_NO_TEARING -> none
@@ -14580,8 +14748,9 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffff5f301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0xfffffffffffffaba
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeff5f301 -> 0xfffffffffffffaba
+SetWindowLongPtrW 0x5050 -20 0xcfa0301 -> 0x50
 SetWindowPlacement 0x5050 44 0 63 0,-1 -1,1305 -1349 1080 3146 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -14880,6 +15049,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 3840 -825 1 26
 GetWindowLongPtrW 0x6060 -16 -> 0xcf27301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf26301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc307301 -> 0xf00
 SetWindowLongPtrW 0x6060 -20 0xcf06000 -> 0xa
 env LARP_BORDERLESS_EXACT -> [TRUE]
@@ -14957,8 +15127,9 @@ end 0x5050 true 0x6060 0xcf27301 0xcf26301 [44 9 3759 1690,-1 -1,2560 35 28 0 0]
 case 1471
 op last_notes 1 -> [; list 0 of 1, of its 2: n0.0; list 0 of 1, of its 2: n0.1]
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf27301 -> 0x971
-SetWindowLongPtrW 0x6060 -20 0xcf26301 -> 0xfffffffffffff928
+GetWindowLongPtrW 0x6060 -16 -> 0xcf71301
+SetWindowLongPtrW 0x6060 -16 0xcf27301 -> 0xfffffffffffff928
+SetWindowLongPtrW 0x6060 -20 0xcf26301 -> 0xfffffffffffff85b
 SetWindowPlacement 0x6060 44 9 3759 1690,-1 -1,2560 35 28 0 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -14984,6 +15155,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 1440 -1295 38 2160
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff34301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff304301 -> 0x7e5
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0xfffffffffffff66a
 env LARP_BORDERLESS_EXACT -> none
@@ -14995,8 +15167,9 @@ handler 0x5050 0x112 0xf120 0x40000000 -> false
 DefWindowProcW 0x5050 0x112 0xf120 0x40000000 -> -446
 -> -446
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff34301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0xfffffffffffff71a
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeff34301 -> 0xfffffffffffff71a
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x438
 SetWindowPlacement 0x6060 44 1920 1440 3587,-1 -1,1920 -1737 77 500 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
@@ -15180,7 +15353,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -2589 1516 1199 2576
 GetWindowLongPtrW 0x5050 -16 -> 0xcf38301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc308301 -> 0x780
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c308301 -> 0x780
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x58
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [0]
@@ -15307,8 +15481,9 @@ CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 7880 10031 fals
 op set_borderless false
 -> false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf38301 -> 0x6
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf06301
+SetWindowLongPtrW 0x5050 -16 0xcf38301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0xfffffffffffff545
 SetWindowPlacement 0x5050 44 3400 81 2911,-1 -1,0 3633 2560 6 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -15511,6 +15686,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2560 1080 7 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf06301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc306301 -> 0xa00
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0xa00
 env LARP_NO_TEARING -> none
@@ -15627,6 +15803,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 5 65 0 -1619
 GetWindowLongPtrW 0x5050 -16 -> 0xcf3b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf15301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc30b301 -> 0x44
 SetWindowLongPtrW 0x5050 -20 0xcf15000 -> 0x7
 env LARP_NO_TEARING -> none
@@ -15639,16 +15816,17 @@ DEBUG Alt+Enter: the window covers its monitor, without a frame left=5 top=65 wi
 end 0x0 false 0x5050 0xcf3b301 0xcf15301 [44 4294965958 7 -383,-1 -1,0 -1001 78 0 0] true
 case 1540
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf3b301 -> 0x0
-SetWindowLongPtrW 0x5050 -20 0xcf15301 -> 0x12
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf3b301 -> 0x12
+SetWindowLongPtrW 0x5050 -20 0xcf15301 -> 0x51
 SetWindowPlacement 0x5050 44 4294965958 7 -383,-1 -1,0 -1001 78 0 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op oversized true
 op report_key_switch 0
 op message 0 0x6060 0x106 0xd 0x40000000
-DefWindowProcW 0x6060 0x106 0xd 0x40000000 -> 81
--> 81
+DefWindowProcW 0x6060 0x106 0xd 0x40000000 -> 0
+-> 0
 end 0x0 true none
 case 1541
 op set_borderless true
@@ -15679,6 +15857,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1080 11 49 2161
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffff4b301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfa8301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff30b301 -> 0x5a0
 SetWindowLongPtrW 0x5050 -20 0xcf88000 -> 0xaa4
 env LARP_NO_TEARING -> []
@@ -15712,8 +15891,9 @@ TranslateMessage 0x101
 DispatchMessageW 0x5050 257 1 -1
 GetMessageW false 0 0 -> 0 0x101
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffff4b301 -> 0xeab
-SetWindowLongPtrW 0x5050 -20 0xcfa8301 -> 0x3a
+GetWindowLongPtrW 0x5050 -16 -> 0xcfab301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeff4b301 -> 0x3a
+SetWindowLongPtrW 0x5050 -20 0xcfa8301 -> 0x61
 SetWindowPlacement 0x5050 44 7 4294966154 2560,-1 -1,-2175 24 -32 2560 0 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 DEBUG Alt+Enter: the window is back as it was
@@ -15742,6 +15922,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 2160 27 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf09301
 GetWindowLongPtrW 0x5050 -20 -> 0xfffffffffff51301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xfffffffffff51000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -15825,8 +16006,9 @@ op oversized false
 end 0x6060 false 0x5050 0xcf09301 0xfffffffffff51301 [44 1440 80 1440,-1 -1,1440 5 8 1920 0] true
 case 1557
 op message 0 0x5050 0x804d 0x11 0x0
-SetWindowLongPtrW 0x5050 -16 0xcf09301 -> 0x442
-SetWindowLongPtrW 0x5050 -20 0xfffffffffff51301 -> 0xfffffffffffffe16
+GetWindowLongPtrW 0x5050 -16 -> 0xcf42301
+SetWindowLongPtrW 0x5050 -16 0xcf09301 -> 0xfffffffffffffe16
+SetWindowLongPtrW 0x5050 -20 0xfffffffffff51301 -> 0x438
 SetWindowPlacement 0x5050 44 1440 80 1440,-1 -1,1440 5 8 1920 0 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
@@ -15836,9 +16018,9 @@ op shown_in 0x6060
 op window 1 2761x2226
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 1080
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 63088
 AdjustWindowRect 0 0 2761 2226 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 -2135 -2647 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 2761 2249 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 op oversized true
@@ -15943,6 +16125,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1752 2 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf03301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x61
 SetWindowLongPtrW 0x5050 -20 0xcf03000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -15951,7 +16134,8 @@ SetWindowPos 0x5050 -1 1752 2 -1752 -3 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=1752 top=2 width=-1752 height=-2
 op handler false -> was false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x5e
+GetWindowLongPtrW 0x5050 -16 -> 0xcf5e301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf03301 -> 0x0
 SetWindowPlacement 0x5050 44 4294965897 5 2215,-1 -1,-2449 0 2453 22 0 -> ok
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
@@ -16144,7 +16328,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2689 41 3840 -1699
 GetWindowLongPtrW 0x5050 -16 -> 0xcf70301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfffffffffffff767
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0xfffffffffffff767
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [TRUE]
@@ -16161,8 +16346,9 @@ case 1587
 op message 1 0x5050 0x804c 0x22 0x60000000
 -> true
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf70301 -> 0xb
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x151
+GetWindowLongPtrW 0x5050 -16 -> 0xcf0b301
+SetWindowLongPtrW 0x5050 -16 0xcf70301 -> 0x151
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x349
 SetWindowPlacement 0x5050 44 39 74 2687,-1 -1,8 1645 1080 0 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 DEBUG Alt+Enter: the window is back as it was
@@ -16254,6 +16440,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 862 -1485 64 1557
 GetWindowLongPtrW 0x5050 -16 -> 0xcf09301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfa0301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc309301 -> 0xb
 SetWindowLongPtrW 0x5050 -20 0xcf80000 -> 0x3
 env LARP_NO_TEARING -> none
@@ -16361,7 +16548,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 206 54 3840 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf53301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xa00
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0xa00
 SetWindowLongPtrW 0x5050 -20 0xcf53000 -> 0xf00
 env LARP_BORDERLESS_EXACT -> [ On ]
 on_wine -> true
@@ -16395,8 +16583,9 @@ case 1611
 op message 1 0x6060 0x804c 0x33 0x20000000
 -> true
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x5a0
-SetWindowLongPtrW 0x5050 -20 0xcf53301 -> 0x46
+GetWindowLongPtrW 0x5050 -16 -> 0xcfa0301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x46
+SetWindowLongPtrW 0x5050 -20 0xcf53301 -> 0x0
 SetWindowPlacement 0x5050 44 4294965728 0 4,-1 -1,3840 0 0 -1965 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -16405,8 +16594,8 @@ GetWindowPlacement 0x5050 44 -> err 0x887a0001 The application made a call that 
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 WARN Alt+Enter: the window's place or its monitor is not known; the window stays as it is
 op message 0 0x6060 0x6 0x1 0x20000000
-DefWindowProcW 0x6060 0x6 0x1 0x20000000 -> 0
--> 0
+DefWindowProcW 0x6060 0x6 0x1 0x20000000 -> 4
+-> 4
 end 0x0 false none
 case 1612
 op message 0 0x6060 0x804c 0x0 0x60000000
@@ -16498,6 +16687,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true -1380 4 10 1080
 GetWindowLongPtrW 0x5050 -16 -> 0xcf03301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf39301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc303301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf19000 -> 0x41e
 env LARP_NO_TEARING -> none
@@ -16580,6 +16770,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1080 -2513 0 2560
 GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffffe9301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfcc301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xffffffffff309301 -> 0x25
 SetWindowLongPtrW 0x5050 -20 0xcfcc000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -16610,8 +16801,9 @@ op handler false -> was false
 end 0x6060 false 0x5050 0xfffffffffffe9301 0xcfcc301 [44 0 992 2540,-1 -1,34 7 22 3840 0] false
 case 1631
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xfffffffffffe9301 -> 0x4d
-SetWindowLongPtrW 0x5050 -20 0xcfcc301 -> 0x0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf4d301
+SetWindowLongPtrW 0x5050 -16 0xffffffffeffe9301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcfcc301 -> 0x350
 SetWindowPlacement 0x5050 44 0 992 2540,-1 -1,34 7 22 3840 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -16773,6 +16965,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 0 2877
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffffbb301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf99301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff30b301 -> 0x4
 SetWindowLongPtrW 0x6060 -20 0xcf99000 -> 0xfffffffffffffe9c
 env LARP_NO_TEARING -> [TRUE]
@@ -16916,6 +17109,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 0 0 0 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xfffffffffffffdf5
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> []
@@ -17009,6 +17203,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -429 30 0 2560
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
@@ -17031,8 +17226,9 @@ DefWindowProcW 0x5050 0x106 0xd 0x7 -> 1461
 end 0x5050 false 0x6060 0xcf00301 0xcf00301 [44 60 2 1920,-1 -1,-150 0 2160 2560 0] false
 case 1674
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x939
-SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x7
+GetWindowLongPtrW 0x6060 -16 -> 0xcf39301
+SetWindowLongPtrW 0x6060 -16 0xcf00301 -> 0x7
+SetWindowLongPtrW 0x6060 -20 0xcf00301 -> 0x5f
 SetWindowPlacement 0x6060 44 60 2 1920,-1 -1,-150 0 2160 2560 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -17068,7 +17264,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 344 38 872 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcfa0301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf3c301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x4
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0x4
 SetWindowLongPtrW 0x5050 -20 0xcf1c000 -> 0xfffffffffffffb85
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> none
@@ -17135,6 +17332,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 6 1920 -2908 -488
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff91301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffff59301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xffffffffff301301 -> 0x53
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff59000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -17162,17 +17360,18 @@ case 1691
 op set_borderless false
 -> false
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff91301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xfffffffffff59301 -> 0x0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeff91301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xfffffffffff59301 -> 0x33
 SetWindowPlacement 0x6060 44 1460 0 9,-1 -1,11 5 6 57 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op window 0 1101x1051
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 51
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 3045
 AdjustWindowRect 0 0 1101 1051 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 7191 7164 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 7023 6996 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 end 0x0 true none
@@ -17289,7 +17488,8 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2384 1 6 2971
 GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff99301
 GetWindowLongPtrW 0x6060 -20 -> 0xcff6301
-SetWindowLongPtrW 0x6060 -16 0xffffffffff309301 -> 0x0
+on_wine -> true
+SetWindowLongPtrW 0x6060 -16 0xfffffffffe309301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcfd6000 -> 0xda6
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -17403,8 +17603,9 @@ op oversized false
 end 0x5050 false 0x6060 0xfffffffffff99301 0xcff6301 [44 4294966037 2 15,-1 -1,3468 559 2160 0 0] false
 case 1721
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xfffffffffff99301 -> 0x27
-SetWindowLongPtrW 0x6060 -20 0xcff6301 -> 0x0
+GetWindowLongPtrW 0x6060 -16 -> 0xcf27301
+SetWindowLongPtrW 0x6060 -16 0xffffffffeff99301 -> 0x0
+SetWindowLongPtrW 0x6060 -20 0xcff6301 -> 0x495
 SetWindowPlacement 0x6060 44 4294966037 2 15,-1 -1,3468 559 2160 0 0 -> ok
 SetWindowPos 0x6060 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -17519,6 +17720,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3215 3840 11 2598
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf03301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfffffffffffff764
 SetWindowLongPtrW 0x5050 -20 0xcf03000 -> 0xf24
 env LARP_NO_TEARING -> none
@@ -17542,8 +17744,9 @@ op shown_in 0x5050
 end 0x5050 false 0x5050 0xcf00301 0xcf03301 [44 2560 4294964602 0,-1 -1,1080 -1230 83 3362 0] false
 case 1732
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0xffffffffffffffc3
-SetWindowLongPtrW 0x5050 -20 0xcf03301 -> 0x603
+GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffffc3301
+SetWindowLongPtrW 0x5050 -16 0x1cf00301 -> 0x603
+SetWindowLongPtrW 0x5050 -20 0xcf03301 -> 0x438
 SetWindowPlacement 0x5050 44 2560 4294964602 0,-1 -1,1080 -1230 83 3362 0 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
@@ -17844,6 +18047,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 -499 65 3
 GetWindowLongPtrW 0x5050 -16 -> 0xcf70301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf58301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xf00
 SetWindowLongPtrW 0x5050 -20 0xcf58000 -> 0xfffffffffffffe6b
 env LARP_BORDERLESS_EXACT -> [ On ]
@@ -17952,15 +18156,16 @@ case 1773
 op stays_short false false false -> false
 op handler false -> was false
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf70301 -> 0xffffffffffffffdc
-SetWindowLongPtrW 0x5050 -20 0xcf58301 -> 0x5
+GetWindowLongPtrW 0x5050 -16 -> 0xfffffffffffdc301
+SetWindowLongPtrW 0x5050 -16 0x1cf70301 -> 0x5
+SetWindowLongPtrW 0x5050 -20 0xcf58301 -> 0x55
 SetWindowPlacement 0x5050 44 0 1920 0,-1 -1,5 4 0 -120 0 -> err 0x887a0001 The application made a call that is invalid. Either the parameters of the call or the state of some object was incorrect.
 Enable the D3D debug layer in order to see details via debug messages. (0x887A0001)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op message 0 0x5050 0x200 0x22 0x40000000
-DefWindowProcW 0x5050 0x200 0x22 0x40000000 -> 85
--> 85
+DefWindowProcW 0x5050 0x200 0x22 0x40000000 -> 10
+-> 10
 end 0x6060 false none
 case 1774
 op switch_borderless 0x6060
@@ -18135,7 +18340,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2379 1080 0 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf53301
 GetWindowLongPtrW 0x5050 -20 -> 0xcfe2301
-SetWindowLongPtrW 0x5050 -16 0xc303301 -> 0x7
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c303301 -> 0x7
 SetWindowLongPtrW 0x5050 -20 0xcfc2000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -18228,8 +18434,9 @@ Enable the D3D debug layer in order to see details via debug messages. (0x887A00
 end 0x0 false 0x5050 0xcf53301 0xcfe2301 [44 2125 3128 0,-1 -1,0 1080 -519 3804 0] false
 case 1800
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf53301 -> 0xa00
-SetWindowLongPtrW 0x5050 -20 0xcfe2301 -> 0xf00
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf53301 -> 0xf00
+SetWindowLongPtrW 0x5050 -20 0xcfe2301 -> 0x1f
 SetWindowPlacement 0x5050 44 2125 3128 0,-1 -1,0 1080 -519 3804 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -18597,6 +18804,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 229 0 29 3561
 GetWindowLongPtrW 0x6060 -16 -> 0xcf70301
 GetWindowLongPtrW 0x6060 -20 -> 0xfffffffffff49301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x15
 SetWindowLongPtrW 0x6060 -20 0xfffffffffff49000 -> 0x5a0
 env LARP_NO_TEARING -> [0]
@@ -18695,7 +18903,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 2 0 7 14
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf70301
-SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0xfffffffffffff4ea
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c300301 -> 0xfffffffffffff4ea
 SetWindowLongPtrW 0x5050 -20 0xcf50000 -> 0x38
 env LARP_BORDERLESS_EXACT -> none
 on_wine -> true
@@ -18752,8 +18961,9 @@ other switched true
 end 0x5050 true 0x5050 0xcf00301 0xcf70301 [44 17 564 2560,-1 -1,73 64 -1822 5 0] false
 case 1859
 op message 0 0x5050 0x804d 0x11 0x20000000
-SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x438
-SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0x0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf38301
+SetWindowLongPtrW 0x5050 -16 0xcf00301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcf70301 -> 0xfffffffffffffefe
 SetWindowPlacement 0x5050 44 17 564 2560,-1 -1,73 64 -1822 5 0 -> err 0x887a0005 The GPU device instance has been suspended. Use GetDeviceRemovedReason to determine the appropriate action. (0x887A0005)
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -18761,9 +18971,9 @@ DEBUG Alt+Enter: the window is back as it was
 op window 1 3518x2961
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 65278
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 1926
 AdjustWindowRect 0 0 3518 2961 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 7370 6836 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 10562 10028 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 op window 0 2598x38
@@ -18928,6 +19138,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 16 3762 0 28
 GetWindowLongPtrW 0x5050 -16 -> 0xcfa0301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf42301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf42000 -> 0xfffffffffffff948
 env LARP_BORDERLESS_EXACT -> [yes]
@@ -18967,6 +19178,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 2160 -808 1920 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf33301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf16301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc303301 -> 0x29
 SetWindowLongPtrW 0x6060 -20 0xcf16000 -> 0x18e
 env LARP_BORDERLESS_EXACT -> none
@@ -19002,8 +19214,9 @@ GetModuleHandleW false -> err 0x887a0005 The GPU device instance has been suspen
 end 0x5050 false 0x6060 0xcf33301 0xcf16301 [44 7 2560 1593,-1 -1,0 2160 2040 0 0] true
 case 1884
 op switch_borderless 0x6060
-SetWindowLongPtrW 0x6060 -16 0xcf33301 -> 0x0
-SetWindowLongPtrW 0x6060 -20 0xcf16301 -> 0xfffffffffffffefc
+GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
+SetWindowLongPtrW 0x6060 -16 0xcf33301 -> 0xfffffffffffffefc
+SetWindowLongPtrW 0x6060 -20 0xcf16301 -> 0x1
 SetWindowPlacement 0x6060 44 7 2560 1593,-1 -1,0 2160 2040 0 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -19074,6 +19287,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1080 87 9 0
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> [1]
@@ -19108,6 +19322,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true -745 5 -2756 -2124
 GetWindowLongPtrW 0x6060 -16 -> 0xcf92301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf07301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc302301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf07000 -> 0x1c
 env LARP_NO_TEARING -> [TRUE]
@@ -19162,8 +19377,9 @@ op message 2 0x5050 0x201 0x11 0x7
 handler 0x5050 0x201 0x11 0x7 -> true
 -> true
 op message 0 0x6060 0x804d 0x11 0x20000000
-SetWindowLongPtrW 0x6060 -16 0xcf92301 -> 0xfffffffffffffa8d
-SetWindowLongPtrW 0x6060 -20 0xcf07301 -> 0x1
+GetWindowLongPtrW 0x6060 -16 -> 0xfffffffffff8d301
+SetWindowLongPtrW 0x6060 -16 0x1cf92301 -> 0x1
+SetWindowLongPtrW 0x6060 -20 0xcf07301 -> 0x29
 SetWindowPlacement 0x6060 44 1920 11 9,-1 -1,2658 0 -805 11 0 -> ok
 SetWindowPos 0x6060 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was
@@ -19650,6 +19866,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 53 2560 2160 0
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf00301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0x0
 SetWindowLongPtrW 0x6060 -20 0xcf00000 -> 0x0
 env LARP_BORDERLESS_EXACT -> none
@@ -19669,7 +19886,8 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 1080 1080 -2753 35
 GetWindowLongPtrW 0x5050 -16 -> 0xcf06301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf00301
-SetWindowLongPtrW 0x5050 -16 0xc306301 -> 0x16
+on_wine -> true
+SetWindowLongPtrW 0x5050 -16 0x8c306301 -> 0x16
 SetWindowLongPtrW 0x5050 -20 0xcf00000 -> 0x0
 env LARP_NO_TEARING -> none
 env LARP_BORDERLESS_COMPOSED -> [yes]
@@ -19679,17 +19897,18 @@ SetWindowPos 0x5050 0 1080 1080 -3833 -1045 0x220 -> ok
 DEBUG Alt+Enter: the window covers its monitor, without a frame left=1080 top=1080 width=-3833 height=-1045
 -> true
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf06301 -> 0xf00
-SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x54
+GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
+SetWindowLongPtrW 0x5050 -16 0xcf06301 -> 0x54
+SetWindowLongPtrW 0x5050 -20 0xcf00301 -> 0x1
 SetWindowPlacement 0x5050 44 4294965781 4294964654 99,-1 -1,0 0 1920 4 0 -> ok
 SetWindowPos 0x5050 none 0 0 0 0 0x227 -> ok
 DEBUG Alt+Enter: the window is back as it was
 op window 0 206x97
 GetModuleHandleW false -> ok
 LoadCursorW false 32512 -> ok
-RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 1
+RegisterClassExW 80 style 0 proc true extra 0 0 instance 0x400000 icon 0 cursor 0x10003 brush 0 menu false class larp small 0 -> 1440
 AdjustWindowRect 0 0 206 97 0xcf0000 false -> ok
-CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 3086 3000 false false 0x400000 false -> ok
+CreateWindowExW 0x0 larp larp 0x10cf0000 -2147483648 -2147483648 222 136 false false 0x400000 false -> ok
   hwnd 0x50010
 -> 0x50010
 end 0x6060 false none
@@ -19767,6 +19986,7 @@ MonitorFromWindow 0x6060 2
 GetMonitorInfoW 0x7060 40 -> true 82 1920 11 2160
 GetWindowLongPtrW 0x6060 -16 -> 0xcf00301
 GetWindowLongPtrW 0x6060 -20 -> 0xcf80301
+on_wine -> false
 SetWindowLongPtrW 0x6060 -16 0xc300301 -> 0xbdb
 SetWindowLongPtrW 0x6060 -20 0xcf80000 -> 0x1
 env LARP_NO_TEARING -> none
@@ -19922,6 +20142,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 0 3488 -1356 -1206
 GetWindowLongPtrW 0x5050 -16 -> 0xcf00301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf01301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc300301 -> 0x4
 SetWindowLongPtrW 0x5050 -20 0xcf01000 -> 0x7ef
 env LARP_NO_TEARING -> [TRUE]
@@ -20055,6 +20276,7 @@ MonitorFromWindow 0x5050 2
 GetMonitorInfoW 0x6050 40 -> true 3464 -940 0 -846
 GetWindowLongPtrW 0x5050 -16 -> 0xcf07301
 GetWindowLongPtrW 0x5050 -20 -> 0xcf0c301
+on_wine -> false
 SetWindowLongPtrW 0x5050 -16 0xc307301 -> 0x870
 SetWindowLongPtrW 0x5050 -20 0xcf0c000 -> 0x25
 env LARP_BORDERLESS_EXACT -> [0]
@@ -20100,8 +20322,9 @@ op message 1 0x6060 0x104 0xd 0x60000000
 end 0x5050 true 0x5050 0xcf07301 0xcf0c301 [44 0 3 65,-1 -1,-1671 -1325 0 1080 0] true
 case 1996
 op switch_borderless 0x5050
-SetWindowLongPtrW 0x5050 -16 0xcf07301 -> 0x4
-SetWindowLongPtrW 0x5050 -20 0xcf0c301 -> 0x0
+GetWindowLongPtrW 0x5050 -16 -> 0xcf04301
+SetWindowLongPtrW 0x5050 -16 0xcf07301 -> 0x0
+SetWindowLongPtrW 0x5050 -20 0xcf0c301 -> 0x6
 SetWindowPlacement 0x5050 44 0 3 65,-1 -1,-1671 -1325 0 1080 0 -> err 0x80070057 The parameter is incorrect. (0x80070057)
 SetWindowPos 0x5050 -2 0 0 0 0 0x223 -> ok
 DEBUG Alt+Enter: the window is back as it was

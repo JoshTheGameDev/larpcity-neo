@@ -229,3 +229,57 @@ TEST(draw_tables_past_host) {
   u.slot = 1;
   CK(!dr::past_host_by(f, st, u, false));
 }
+
+TEST(draw_tables_reuse_view_and_twin_classification_scratch) {
+  struct Tables : Fake {
+    bool stand(const dr::HostList*, const HH&, const H&, usize, bool, u64, u32, const dr::Described&,
+               const dr::Counts&, const dr::Reads&, dr::Built& built) {
+      built.words.assign(66, 42);
+      built.bytes = {1, 65};
+      built.entries.resize(66);
+      built.at.resize(66);
+      for (u32 i = 0; i < 66; ++i) {
+        built.entries[i] = i;
+        built.at[i] = static_cast<u16>(i + 1);
+      }
+      built.count = 66;
+      built.chunk = 0x10;
+      built.made = true;
+      return true;
+    }
+    std::vector<Twin> half_twins(const H&, u64, std::span<const u32>) { return {{1, 1, 2}, {65, 3, 4}}; }
+    std::optional<u32> twin_entry(const dr::HostList*, const HH&, usize, int, int, dr::ViewKind) {
+      return 200;
+    }
+    std::optional<u32> view_entry(const dr::HostList*, const HH&, usize, u64 handle, dr::ViewKind) {
+      return static_cast<u32>((handle - 0x1020) / 32 + 100);
+    }
+  } f;
+  dr::State st;
+  bound(st);
+  gpu::pipeline::Plan plan;
+  auto& table = plan.tables.emplace_back();
+  table.named.resize(66, shader::ResourceType::Srv);
+  table.named_bits = {~u64{0}, ~u64{0}};
+  table.every_slot = true;
+  table.half_dwords = {0};
+  std::vector<std::pair<u8, u32>> made;
+  const auto bind_table = [&] {
+    made.clear();
+    return dr::table_lists_by(f, st, nullptr, false, plan, false, made);
+  };
+
+  CHECK(bind_table() == u64{7 * 32});
+  REQUIRE(st.scratch.viewed.size() == 2 && st.scratch.kinds.size() == 2);
+  CHECK(f.put_words[1] == 101 && f.put_words[65] == 165);
+  const usize viewed_capacity = st.scratch.viewed.capacity();
+  const usize kinds_capacity = st.scratch.kinds.capacity();
+  CHECK(viewed_capacity >= 2 && kinds_capacity >= 2);
+
+  CHECK(bind_table() == u64{7 * 32});
+  CHECK(st.scratch.viewed.capacity() == viewed_capacity && st.scratch.kinds.capacity() == kinds_capacity);
+  CHECK(st.scratch.viewed.size() == 2 && st.scratch.kinds.size() == 2);
+  st.scratch.clear();
+  CHECK(st.scratch.viewed.empty() && st.scratch.kinds.empty());
+  CHECK(st.scratch.viewed.capacity() == viewed_capacity && st.scratch.kinds.capacity() == kinds_capacity);
+}

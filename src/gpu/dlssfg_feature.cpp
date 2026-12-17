@@ -183,6 +183,13 @@ std::optional<Feature> make_feature(ID3D12GraphicsCommandList* list, const Made&
     }
     case Generator::Mvfg: {
       const std::array<u32, 2> size{picture.width, picture.height};
+      // The shader samples the depth and motion vectors on one grid, the context's render size.
+      if (made.vectors_size != render) {
+        say(3, std::format("MVFG frame generation: the depth's {}x{} and the motion vectors' {}x{} differ, and it "
+                           "needs both at one size; the title's frames are presented as they are picture={}",
+                           render[0], render[1], made.vectors_size[0], made.vectors_size[1], picture_text(picture)));
+        break;
+      }
       std::expected<mvfg::Context, std::string> c =
           calls().mvfg_make ? calls().mvfg_make(size, picture.format, render)
                             : mvfg::Context::make(size, picture.format, render);

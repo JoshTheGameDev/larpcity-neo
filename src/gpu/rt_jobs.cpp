@@ -75,7 +75,7 @@ void built(usize list, u32 count, const u8* descs) {
     // structure to update is made a full build and needs a full build's.
     const bool update = (j->flags & 0x20) != 0;
     std::optional<u64> standing;
-    if (update) {
+    if (update && j->positions.empty()) {
       const bool top = j->top;
       standing = with_map_read([&](const std::optional<Map>& m) -> std::optional<u64> {
         if (!m) return std::nullopt;

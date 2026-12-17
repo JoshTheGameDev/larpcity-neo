@@ -1557,6 +1557,11 @@ struct ScratchTrim {
   }
 };
 
+Scratch& records_scratch() noexcept {
+  thread_local Scratch scratch;
+  return scratch;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1681,6 +1686,10 @@ std::atomic<int> g_lanes{-1};
 
 namespace detail {
 void lanes_for_tests(int which) noexcept { g_lanes.store(which, std::memory_order_relaxed); }
+std::span<u8> records_for_tests() noexcept {
+  Scratch& s = records_scratch();
+  return s.bytes ? std::span<u8>(s.bytes.get(), s.cap) : std::span<u8>{};
+}
 }  // namespace detail
 
 Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
@@ -1731,14 +1740,13 @@ Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
   if (blocks > std::numeric_limits<usize>::max() / stride) return err(Errc::OutOfMemory);
   // The records' memory is kept per thread from one call to the next (the
   // Rust's RECORDS), up to kMaxRetainedRecords.
-  thread_local Scratch scratch;
+  Scratch& scratch = records_scratch();
   const usize need = blocks * stride;
   if (scratch.cap < need) {
     scratch.bytes.reset(new (std::nothrow) u8[need]);
     scratch.cap = scratch.bytes ? need : 0;
     if (!scratch.bytes) return err(Errc::OutOfMemory);
   }
-  std::memset(scratch.bytes.get(), 0, need);
   const ScratchTrim trim{scratch};
   // All lanes are decoded before any block is written: a lane failure
   // leaves dst untouched.

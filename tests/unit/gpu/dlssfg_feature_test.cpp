@@ -23,6 +23,7 @@
 using namespace larp;
 namespace fg = larp::gpu::dlssfg;
 namespace dl = larp::gpu::dlss;
+namespace mv = larp::gpu::mvfg;
 
 #define CK(...) CHECK((__VA_ARGS__))
 
@@ -30,6 +31,8 @@ namespace {
 
 std::vector<std::string> g_said;
 std::vector<std::string> g_set;
+u32 g_mvfg_made = 0;
+std::array<u32, 2> g_mvfg_render{};
 
 std::map<std::string, fg::F4> g_matrices;
 std::map<std::string, f32> g_scalars;
@@ -87,6 +90,8 @@ struct Calls {
     g_scalars.clear();
     g_set.clear();
     g_create_result = 1;
+    g_mvfg_made = 0;
+    g_mvfg_render = {};
     const dl::Layout& layout = dl::kLayouts[1];
     g_vtable[layout.set_u32] = reinterpret_cast<usize>(&set_u32);
     g_vtable[layout.set_f32] = reinterpret_cast<usize>(&set_f32);
@@ -345,6 +350,42 @@ TEST(dlssfg_feature_a_context_without_its_runtime_is_not_made) {
   CK(g_said[1] == std::string("FSR frame generation: no FidelityFX runtime"
                               "; the title's frames are presented as they are picture=100x50 format 28 render=50x25 flags=0x2c"));
   larp::gpu::fsrfg::set_fsrfg_calls(saved);
+}
+
+TEST(dlssfg_feature_mvfg_rejects_depth_and_motion_of_different_extents) {
+  Calls calls;
+  auto c = fg::dlssfg_calls();
+  c.mvfg_make = [](std::array<u32, 2>, i32, std::array<u32, 2> render)
+      -> std::expected<mv::Context, std::string> {
+    ++g_mvfg_made;
+    g_mvfg_render = render;
+    return mv::Context{};
+  };
+  fg::set_dlssfg_calls(c);
+  fg::Made made;
+  made.generator = fg::Generator::Mvfg;
+  made.picture = fg::PictureKey{1920, 1080, 10};
+  made.render = {1280, 720};
+  made.vectors_size = {1920, 1080};
+  auto* list = reinterpret_cast<ID3D12GraphicsCommandList*>(usize{0x10});
+  g_said.clear();
+  CK(!fg::make_feature(list, made).has_value());
+  CK(g_mvfg_made == 0 && fg::features_made(fg::Generator::Mvfg) == 0);
+  const std::string refused = "MVFG frame generation: the depth's 1280x720 and the motion vectors' 1920x1080 differ, "
+                              "and it needs both at one size; the title's frames are presented as they are "
+                              "picture=1920x1080 format 10";
+  CK(g_said == (std::vector<std::string>{"memory", refused, "memory"}));
+  // Equal extents make a context for that size.
+  made.vectors_size = made.render;
+  g_said.clear();
+  std::optional<fg::Feature> feature = fg::make_feature(list, made);
+  REQUIRE(feature.has_value());
+  CK(std::holds_alternative<mv::Context>(feature->of));
+  CK(g_mvfg_made == 1 && g_mvfg_render == (std::array<u32, 2>{1280, 720}));
+  CK(fg::features_made(fg::Generator::Mvfg) == 1);
+  CK(g_said == (std::vector<std::string>{"memory", "memory",
+                                         "MVFG frame generation: context made picture=1920x1080 format 10 "
+                                         "render=1280x720 card_memory_mb=0 generated_each=0"}));
 }
 
 TEST(dlssfg_feature_own_list_lets_go_allocator_then_list) {

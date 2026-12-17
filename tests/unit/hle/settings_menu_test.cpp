@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -785,6 +786,32 @@ TEST(settings_menu_pages_and_the_controls_tab) {
   CHECK(text_at(g_panel->rows[0], 50) == "[Controls]");
   // Each page keeps its cursor.
   CHECK(text_at(g_panel->rows[1], 66) == "2/7");
+}
+
+TEST(settings_menu_adjusts_mouse_sensitivity_live) {
+  hle::gameinput::controls::Controls c;
+  c.sensitivity = 1.5f;
+  hle::gameinput::mouse::detail::reset_for_test(c);
+  Loaded m("");
+  (void)m.press(menu::TOGGLE);
+  (void)m.press(menu::NEXT_PAGE);
+  m.presses(menu::DOWN, 2);
+  REQUIRE(g_panel.has_value());
+  CHECK(g_panel->rows[kFirstOption + 2].band == Band::Selected);
+  CHECK(text_at(g_panel->rows[kFirstOption + 2], 34) == "1.50");
+  (void)m.press(menu::CONFIRM);
+  CHECK(text_at(g_panel->rows[kStatus], 1) ==
+        "Use Left/Right to adjust mouse sensitivity; confirm or back to finish.");
+  (void)m.press(menu::RIGHT);
+  CHECK(text_at(g_panel->rows[kFirstOption + 2], 34) == "1.72");
+  CHECK(std::abs(hle::gameinput::mouse::look_sensitivity() - 1.725f) < 0.001f);
+  (void)m.press(menu::BACK);
+  CHECK(text_at(g_panel->rows[kStatus], 1) == "Mouse sensitivity adjustment finished.");
+  CHECK(menu::is_open());
+  (void)m.press(menu::CONFIRM);
+  (void)m.press(menu::TOGGLE);
+  CHECK(!menu::is_open());
+  hle::gameinput::mouse::detail::reset_for_test(hle::gameinput::controls::Controls{});
 }
 
 TEST(settings_menu_close_keeps_what_was_held_from_the_title_until_let_go) {

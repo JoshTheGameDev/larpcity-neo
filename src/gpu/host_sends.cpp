@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/allocators.h"
 #include "larp/gpu/cardzones.h"
 #include "larp/gpu/host_copies.h"
@@ -43,6 +44,7 @@ usize add(usize a, u64 b) noexcept {
 
 // The submitzones::host closure's end: `list` closed and sent to `queue`.
 std::expected<void, WinError> close_and_execute(void* queue, ID3D12GraphicsCommandList* list) {
+  LARP_ZONE("copy list close and execute");
   if (auto closed = l().close(list); !closed) return std::unexpected(closed.error());
   auto cl = l().cast_command_list(list);
   if (!cl) return std::unexpected(cl.error());
@@ -279,6 +281,7 @@ void set_send_calls(const SendCalls& calls) noexcept {
 }
 
 void small_and_heap_send(Host& host, u64 number) {
+  LARP_ZONE("small and heap send");
   std::vector<pieces::CopyUp> pieces = c().pieces_take();
   std::vector<shadow::OwnedSend> owned_all;
   if (c().owned_sends_waiting()) owned_all = c().owned_sends(number);
@@ -297,7 +300,8 @@ void small_and_heap_send(Host& host, u64 number) {
     copies.clear();
     if (copies.capacity() < total) copies.reserve(total);
     for (const pieces::CopyUp& p : pieces) {
-      copies.push_back(CopyRef{static_cast<CopyClass>(p.copy_class), res(p.to), res(p.from), p.offset, p.at, p.len});
+      copies.push_back(
+          CopyRef{static_cast<CopyClass>(p.copy_class), res(p.to), res(p.from), p.offset, p.at, p.len});
     }
     for (const shadow::OwnedSend& send : up) {
       copies.push_back(CopyRef{c().copy_uploaded(send.copy) ? CopyClass::Object : CopyClass::Taken,
@@ -379,6 +383,7 @@ void small_and_heap_send(Host& host, u64 number) {
 }
 
 void small_send(Host& host, u64 number) {
+  LARP_ZONE("small send");
   std::vector<shadow::OwnedSend> all;
   if (c().owned_sends_waiting()) all = c().owned_sends(number);
   if (all.empty()) return;
@@ -520,6 +525,7 @@ void copy_send_refs(Host& host, u64 number, std::span<const CopyRef> copies) {
 
 static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, std::span<const CopyRef> tail,
                        std::optional<Small> first_list) {
+  LARP_ZONE("copy batch");
   const bool opt = c().opt_copy_batch();
   auto info = [copies](usize i) {
     const CopyRef& x = copies[i];
@@ -658,6 +664,7 @@ static void copy_batch(Host& host, u64 number, std::span<const CopyRef> copies, 
 }
 
 void signal_copies(Host& host) {
+  LARP_ZONE("signal copy fence");
   ListPools& p = list_pools();
   if (!p.copies_unsignalled.exchange(false, RX)) return;
   const u64 value = host.copy_sent.load(std::memory_order_acquire) + 1;
@@ -670,6 +677,7 @@ void signal_copies(Host& host) {
 }
 
 void behind_copies(Host& host, usize queue) {
+  LARP_ZONE("behind copies");
   signal_copies(host);
   const u64 value = host.copy_sent.load(std::memory_order_acquire);
   std::lock_guard lock(host.copy_waited.lock);
@@ -703,6 +711,7 @@ void behind_copies(Host& host, usize queue) {
 }
 
 usize feed_copies(Host& host, usize most) {
+  LARP_ZONE("copy feeder");
   if (!c().heap_queued()) return 0;
   // A submission being prepared holds it, and sends them itself (small_and_heap_send).
   std::unique_lock lock(host.submitted.lock, std::try_to_lock);
@@ -739,6 +748,7 @@ usize feed_copies(Host& host, usize most) {
 }
 
 void pieces_send(Host& host, u64 number) {
+  LARP_ZONE("pieces send");
   std::vector<pieces::CopyUp> copies = c().pieces_take();
   if (copies.empty()) return;
   c().sparse_send();
@@ -746,7 +756,8 @@ void pieces_send(Host& host, u64 number) {
   std::vector<CopyUp> refs;
   refs.reserve(copies.size());
   for (const pieces::CopyUp& p : copies) {
-    refs.push_back(CopyUp{static_cast<CopyClass>(p.copy_class), res(p.to), res(p.from), p.offset, p.at, p.len});
+    refs.push_back(
+        CopyUp{static_cast<CopyClass>(p.copy_class), res(p.to), res(p.from), p.offset, p.at, p.len});
   }
   copy_send(host, number, refs);
   c().pieces_sent(copies);
@@ -769,12 +780,23 @@ void card_sent(Host& host, usize queue) {
   if (clock == nullptr) return;
   const auto zone = submitzones::within(submitzones::Kind::Host);
   bool wake_waits = false;
+  std::optional<WinError> failed;
   {
     std::lock_guard lock(clock->lock);
-    const u64 value = card_clock_sent(clock->state, queue, c().now());
-    wake_waits = queue == queues::kGraphics && !clock->state.waits[queue].empty();
-    // Our queue and the clock's fence.
-    (void)c().signal(submission_queue(host, queue), clock->fences[queue], value);
+    const u64 value = clock->state.sent[queue] + 1;
+    // Our queue and the clock's fence. Commit the send only if it is signalled, so the watcher never waits for a
+    // value its fence will not reach.
+    if (auto signalled = c().signal(submission_queue(host, queue), clock->fences[queue], value); !signalled) {
+      failed = signalled.error();
+    } else {
+      (void)card_clock_sent(clock->state, queue, c().now());
+      wake_waits = queue == queues::kGraphics && !clock->state.waits[queue].empty();
+    }
+  }
+  if (failed) {
+    l().log(Level::Warn, std::format("the card's clock fence could not be signalled on the {} queue ({})",
+                                     queues::name(queue), error_text(*failed)));
+    return;
   }
   clock->sent[queue].notify_one();
   if (wake_waits) clock->waits[queue].notify_one();

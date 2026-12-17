@@ -120,6 +120,8 @@ void Scratch::clear() {
   reuse_vec(words);
   reuse_vec(starts);
   reuse_vec(selected);
+  reuse_vec(viewed);
+  reuse_vec(kinds);
 }
 
 bool in_blocks(std::span<const UploadBlock> blocks, u64 address) noexcept {
@@ -146,7 +148,7 @@ void State::tables_done() {
   // The lists name the slots given back: built again at their next bind
   // (the tables stay described).
   for (auto& slots : table_slots)
-    for (SlotTable& s : slots) s.built->reuse();
+    for (SlotTable& s : slots) s.reset_built();
   persistent.for_each([&](const u32&, std::unique_ptr<Built>& b) {
     b->reuse();
     if (built_pool.size() < kBuiltPoolMost) built_pool.push_back(std::move(b));
@@ -424,6 +426,13 @@ void refresh_root_srv(const HostList* list, const ShadowRef& copy, u64 address, 
     return;
   }
   shadow::Shadow::refresh(copy, as_list(list), address, len, kAsk);
+}
+
+bool root_cbv_at(Sent& sent, const HostList* list, std::optional<u64> gpu, u32 param, bool compute) {
+  if (!gpu && draw_hooks().shadow_zeros != nullptr) gpu = draw_hooks().shadow_zeros();
+  if (!gpu) return false;
+  sent.set(list, compute, param, Arg::Cbv, *gpu);
+  return true;
 }
 
 bool root_srv_at(Sent& sent, const HostList* list, std::optional<u64> gpu, u32 param, bool compute) {

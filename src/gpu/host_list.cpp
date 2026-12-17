@@ -7,6 +7,7 @@
 
 #include "larp/core/hash.h"
 #include "larp/core/log.h"
+#include "larp/core/prof.h"
 #include "larp/gpu/allocators.h"
 #include "larp/gpu/host_device.h"
 #include "larp/gpu/host_pure.h"
@@ -287,12 +288,12 @@ void HostList::own_back() const {
     std::lock_guard lock(away_mu);
     taken.swap(away);
   }
-  std::vector<host::Transition> barriers;
+  host::SmallBatch<host::Transition, 8> barriers;
   for (const auto& [copy, state] : taken) {
     const std::optional<u32> rest = copy->rest();
     if (rest) barriers.push_back(host::Transition{copy->texture, state, *rest});
   }
-  if (!barriers.empty()) host::barrier(list, barriers);
+  if (!barriers.empty()) host::barrier(list, barriers.view());
 }
 
 void HostList::holds_twin(const std::shared_ptr<resource::Twin>& twin) const {
@@ -636,6 +637,7 @@ void HostList::clear() const {
 }
 
 ID3D12GraphicsCommandList* HostList::prelude(PreludeNotes& noted) const {
+  LARP_ZONE("list: record prelude");
   const host::HostListCalls& c = calls();
   std::vector<CardFill> fills;
   {
@@ -665,10 +667,9 @@ ID3D12GraphicsCommandList* HostList::prelude(PreludeNotes& noted) const {
       }
       if (std::ranges::find(chunks, f.chunk) == chunks.end()) chunks.push_back(f.chunk);
     }
-    std::vector<host::Transition> read;
-    read.reserve(chunks.size());
+    host::SmallBatch<host::Transition, 8> read;
     for (ID3D12Resource* chunk : chunks) read.push_back(host::Transition{chunk, kCopyDest, kGenericRead});
-    host::barrier(side, read);
+    host::barrier(side, read.view());
     if (c.cardzones_layer_close != nullptr) c.cardzones_layer_close(side);
     if (c.close != nullptr) e = c.close(side);
   }
@@ -683,6 +684,7 @@ ID3D12GraphicsCommandList* HostList::prelude(PreludeNotes& noted) const {
 
 ID3D12GraphicsCommandList* HostList::record_behind(
     const std::function<void(ID3D12GraphicsCommandList*)>& record) const {
+  LARP_ZONE("list: record copies behind");
   const host::HostListCalls& c = calls();
   std::call_once(behind_once, [&] { behind_list = c.prelude_list != nullptr ? c.prelude_list() : nullptr; });
   ID3D12GraphicsCommandList* const side = behind_list;

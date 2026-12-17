@@ -267,12 +267,17 @@ ID3D12CommandList* sync_list(const Host& host, u64 number) {
   // (A list not sent is not closed for the card's times: they are not read.)
   if (recorded) c().layer_close(list);
   // Closed also where nothing was recorded, as a list kept is.
-  const bool closed = c().close(list).has_value();
+  auto closed = c().close(list);
+  if (!closed) {
+    say(Level::Warn,
+        std::format("host lists: a list sent ahead could not be closed error={}", error_text(closed.error())));
+  }
   ID3D12CommandList* out = nullptr;
   if (recorded && closed) {
     if (auto cast = c().cast_command_list(list)) out = *cast;
   }
-  keep_small(number, std::move(*sent), {});
+  // A list that did not close cleanly is let go, not kept to be opened again.
+  if (closed) keep_small(number, std::move(*sent), {});
   return out;
 }
 

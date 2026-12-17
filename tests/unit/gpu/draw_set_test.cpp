@@ -155,3 +155,60 @@ TEST(gpu_draw_helpers) {
   CK(dr::depth_state(nullptr, &own) == dr::kDepthRead);
   CK(dr::depth_state(nullptr, nullptr) == dr::kDepthWrite);
 }
+
+TEST(gpu_draw_set_table_layout_cache) {
+  const ScopedDraw draw;
+  // Enable the production layout cache path via a stub host_list_id hook.
+  dr::DrawHooks h = dr::draw_hooks();
+  h.host_list_id = [](const dr::HostList*) -> u64 { return 1; };
+  dr::set_draw_hooks(h);
+
+  dr::State s;
+  // Transient layout L1 (0x30 -> layout 3): build it.
+  s.set_table(false, 0, 0x30);
+  auto& slot = s.table_slots[0][0];
+  dr::Built* const b1 = slot.built.get();
+  CK(slot.active_layout == 3 && !b1->prior);
+  b1->made = true;
+
+  // Alternate to L2 (0x60 -> layout 6): L1 is stashed, L2 gets a fresh Built.
+  s.set_table(false, 0, 0x60);
+  dr::Built* const b2 = slot.built.get();
+  CK(slot.active_layout == 6 && b2 != b1 && !b2->prior);
+  b2->made = true;
+
+  // Return to L1: restores b1 with prior == true.
+  s.set_table(false, 0, 0x30);
+  CK(slot.active_layout == 3 && slot.built.get() == b1 && b1->prior && !b1->made);
+  b1->made = true;
+
+  // Bind L3 (0x90 -> layout 9) without drawing it, then return to L2:
+  // L3 must not be stashed in the cache, and L2 restores b2 with prior == true.
+  s.set_table(false, 0, 0x90);
+  CK(slot.active_layout == 9 && !slot.built->made);
+  s.set_table(false, 0, 0x60);
+  CK(slot.active_layout == 6 && slot.built.get() == b2 && b2->prior);
+  CK(!slot.take_layout(9));
+  b2->made = true;
+
+  // Interleave a non-transient table (0x31 -> Persistent): stashes L2 and clears active_layout.
+  s.set_table(false, 0, 0x31);
+  CK(slot.active_layout == 0 && slot.described.kind == dr::Described::Kind::Persistent);
+  // Returning to L2 restores b2 with prior == true.
+  s.set_table(false, 0, 0x60);
+  CK(slot.active_layout == 6 && slot.built.get() == b2 && b2->prior);
+  b2->made = true;
+
+  // tables_done() clears active and cached layouts while keeping pre-allocated Built objects
+  // to reuse on the next frame instead of destroying and reallocating them.
+  s.tables_gone = false;
+  s.tables_done();
+  CK(slot.active_layout == 0 && !slot.built->made && !slot.built->prior);
+  s.set_table(false, 0, 0x30);
+  dr::Built* const next_a = slot.built.get();
+  CK(next_a == b2 && !next_a->prior);
+  next_a->made = true;
+  s.set_table(false, 0, 0x60);
+  // Reused the pre-allocated Built from the reset cache slot (b1) without a fresh allocation.
+  CK(slot.built.get() == b1 && !slot.built->prior);
+}

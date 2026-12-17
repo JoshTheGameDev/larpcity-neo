@@ -195,6 +195,7 @@ constexpr std::chrono::microseconds kValueWatch{100};
 // Sleeps as the Rust's thread::sleep does on Windows: a high-resolution
 // timer where the system has one, else Sleep with the time rounded up.
 void sleep_for(std::chrono::microseconds time) {
+  LARP_ZONE("value wait poll sleep");
   // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
   const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2, TIMER_ALL_ACCESS);
   if (timer != nullptr) {

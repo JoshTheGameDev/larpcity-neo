@@ -142,7 +142,8 @@ std::string_view usage() noexcept {
          "  run       Prepare, map and bind a title executable; with --execute, run it\n"
          "            larp run <EXE> [--unimplemented <trap|zero>] [--strict] [--execute]\n"
          "                     [--console <series-x|series-s>] [--stream-budget <MB>]\n"
-         "                     [--card-budget <MB>] [-- <TITLE_ARGS>...]\n"
+         "                     [--card-budget <MB>] [--imports-report <FILE>]\n"
+         "                     [-- <TITLE_ARGS>...]\n"
          "  config    Show the paths the environment gives (LARP_GAME_DIR, LARP_CACHE_DIR,\n"
          "            LARP_DATA_DIR) and check them\n"
          "  zip-logs  Bundle the latest logs and settings into a ZIP. Review it for personal\n"
@@ -279,6 +280,12 @@ std::expected<Cli, std::string> parse(std::span<const std::string> args) {
           return fail("error: invalid value '" + std::string(*v) +
                       "' for '--console <CONSOLE>'\n  [possible values: series-x, series-s]");
         }
+      } else if (arg == "--imports-report") {
+        const auto v = value();
+        if (!v) return fail(v.error());
+        if (v->empty() || v->starts_with("--"))
+          return fail("error: invalid value '" + std::string(*v) + "' for '--imports-report <FILE>': not a file name");
+        run.imports_report = std::string(*v);
       } else if (arg == "--stream-budget" || arg == "--card-budget") {
         const auto v = value();
         if (!v) return fail(v.error());

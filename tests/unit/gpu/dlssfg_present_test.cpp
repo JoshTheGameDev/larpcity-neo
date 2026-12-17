@@ -29,11 +29,13 @@
 #include "larp/gpu/dlssfg.h"
 #include "larp/gpu/ffx.h"
 #include "larp/gpu/fsrfg.h"
+#include "larp/gpu/mvfg.h"
 #include "larp/gpu/resource.h"
 
 using namespace larp;
 namespace fg = larp::gpu::dlssfg;
 namespace ffx = larp::gpu::ffx;
+namespace mv = larp::gpu::mvfg;
 
 #define CK(...) CHECK((__VA_ARGS__))
 
@@ -46,6 +48,7 @@ u32 g_next = 100;
 u64 g_clock = 0;
 u32 g_hudless = 0;
 u32 g_generated = 0;
+u32 g_mvfg_made = 0;
 
 template <class T = void>
 T* ptr(usize i) {
@@ -94,6 +97,7 @@ struct Calls {
     g_clock = 0;
     g_hudless = 0;
     g_generated = 0;
+    g_mvfg_made = 0;
     fg::DlssfgCalls c;
     c.log = [](int level, const std::string& text) { g_said.push_back(std::to_string(level) + " " + text); };
     c.env = [](const char*) -> std::optional<std::string> { return std::nullopt; };
@@ -508,6 +512,42 @@ TEST(dlssfg_failed_show_falls_back_without_scheduling_even_after_failed_evaluati
     CK(!present() && s.device_lost && !s.presenting && !s.draining.load());
     CK(count("execute") == 2 && count("rel 9") == 1 && count("rel 60") == 1 && count("rel 61") == 1);
   }
+}
+
+TEST(dlssfg_present_mvfg_with_display_sized_vectors_is_refused_when_its_feature_is_made) {
+  Calls calls;
+  auto c = fg::dlssfg_calls();
+  c.mvfg_make = [](std::array<u32, 2>, i32, std::array<u32, 2>)
+      -> std::expected<mv::Context, std::string> {
+    ++g_mvfg_made;
+    return mv::Context{};
+  };
+  fg::set_dlssfg_calls(c);
+  fg::detail::State& state = fg::detail::state();
+  state.offered[fg::index(fg::Generator::Mvfg)].set(1u);
+  state.asked_generator.store(3);
+  state.asked.store(1);
+  const u64 mvfg_before = fg::features_made(fg::Generator::Mvfg);
+  CK(!present());  // switched on: no inputs yet
+  submit(true);
+  {
+    fg::detail::InputState& in = fg::detail::inputs_state();
+    std::lock_guard held(in.submitted_lock);
+    REQUIRE(in.submitted.has_value());
+    in.submitted->vectors_size = {64, 32};
+    in.submitted->vectors_at_output = true;
+  }
+  g_said.clear();
+  CK(present());
+  // The mismatched extents are refused before any context is made, not failed on every generated frame.
+  CK(g_mvfg_made == 0 && fg::features_made(fg::Generator::Mvfg) == mvfg_before && g_generated == 0);
+  fg::detail::PresentingState& s = fg::detail::presenting_state();
+  REQUIRE(s.presenting.has_value());
+  CK(s.presenting->refused.has_value() && s.presenting->refused->generator == fg::Generator::Mvfg);
+  CK(s.presenting->refused->render == (std::array<u32, 2>{32, 32}));
+  const std::string refused = "3 MVFG frame generation: the depth's 32x32 and the motion vectors' 64x32 differ, and it "
+                              "needs both at one size; the title's frames are presented as they are picture=64x64 format 28";
+  CK(std::ranges::find(g_said, refused) != g_said.end());
 }
 
 TEST(dlssfg_allocation_failure_after_execution_keeps_inputs_until_confirmed) {

@@ -97,12 +97,33 @@ TEST(indirect_clamp_recorded_and_rebased) {
   CK(c.said.size() == 2);
 }
 
+TEST(indirect_clamp_rejects_gpu_address_ranges_that_wrap) {
+  constexpr u64 max = ~u64{0};
+  Asks source;
+  source.addresses = {max - 11, 0x2'0000};
+  CK(!in::record_clamp_at_by(source, 1, 7, 9, 0, 0x400, 2, 0,
+                            std::optional<std::pair<int, u64>>{}, {2, 12, 1}, 0));
+  CK(source.said == std::vector<std::string>({"ga2", "ga9"}));
+
+  Asks destination;
+  destination.addresses = {0x1'0000, max - 11};
+  CK(!in::record_clamp_at_by(destination, 1, 7, 9, 0, 0x400, 2, 0,
+                             std::optional<std::pair<int, u64>>{}, {2, 12, 1}, 0));
+  CK(destination.said == std::vector<std::string>({"ga2", "ga9"}));
+
+  Asks count;
+  count.addresses = {0x1'0000, 0x2'0000, max - 3};
+  CK(!in::record_clamp_at_by(count, 1, 7, 9, 0, 0x400, 2, 0, std::optional<std::pair<int, u64>>{{3, 0}},
+                             {2, 12, 1}, 0));
+  CK(count.said == std::vector<std::string>({"ga2", "ga9", "ga3"}));
+}
+
 TEST(indirect_bound_split) {
   Asks a;
   a.addresses = {0x1'0000, 0x2'0000};
   const auto split = in::bound_split_by(a, 7, 2, 0x40);
   CK(split.has_value() && split->first == 5 && split->second == 48);
-  CK(a.said.front() == "is24" && a.said.back() == "W");
+  CK(a.said.front() == "is48" && a.said.back() == "W");
   CK(a.said[a.said.size() - 3] == "U3." + std::to_string(0x2'0000 + 48) && a.said[a.said.size() - 2] == "D1");
   Asks none;
   none.has_clamp = false;

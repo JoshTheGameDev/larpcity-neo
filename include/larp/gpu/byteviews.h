@@ -61,6 +61,7 @@ struct BufferView {
 // The view by bytes: `element` is the bytes of one element (4 for a raw view, the stride of a structured one, the
 // format's size of a typed one).
 [[nodiscard]] ByteDesc by_bytes(const BufferView& view, u64 element) noexcept;
+[[nodiscard]] std::optional<ByteDesc> try_by_bytes(const BufferView& view, u64 element) noexcept;
 
 // Whether LARP_BYTE_VIEWS's value (none: not set, or not Unicode) turns the views by byte offset off: "0" or "off"
 // once trimmed of white space as Rust's str::trim trims it.

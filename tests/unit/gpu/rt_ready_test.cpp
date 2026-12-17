@@ -65,12 +65,16 @@ TEST(gpu_rt_ready_constants_and_texts) {
   CK(rt::decoded_indices(0) == 0 && rt::decoded_indices(1) == 256 && rt::decoded_indices(42) == 256 &&
      rt::decoded_indices(43) == 512);
   const std::string_view texts[] = {rt::kDecode, rt::kPositions, rt::kInstances, rt::kTriangles, rt::kCopy};
-  const usize sizes[] = {1920, 694, 1719, 3653, 521};
+  const usize sizes[] = {1920, 970, 1719, 3653, 521};
   for (usize k = 0; k < 5; ++k) {
     CK(texts[k].size() == sizes[k]);
     CK(texts[k].starts_with("\ncbuffer C : register(b0)") && texts[k].ends_with("}\n"));
     CK(texts[k].find("[numthreads(64, 1, 1)]") != std::string_view::npos);
   }
+  // Upstream larp #2004: quantised positions map NaN, +/-Inf or |coord| > 1e10 to quiet NaN for DXR.
+  CK(rt::kPositions.contains("0x7FFFFFFFu") && rt::kPositions.contains("0x501502F9u") &&
+     rt::kPositions.contains("uint3(0x7FC00000u, 0x7FC00000u, 0x7FC00000u)") &&
+     rt::kPositions.contains("outb.Store3(12u * v, u);"));
   const rt::Barrier all = rt::uav_barrier();
   CK(all.type == rt::kBarrierUav && all.flags == 0 && all.resource == nullptr);
   const rt::HostRef r = obj();

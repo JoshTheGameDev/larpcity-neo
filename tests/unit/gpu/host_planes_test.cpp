@@ -1,6 +1,7 @@
 // host.rs's plane pass and twin copies (gpu/host_planes.h) on stand-in calls. Each test saves the tables it replaces
 // and puts them back.
 #include "larp/gpu/host_planes.h"
+#include "larp/gpu/aggregate_return.h"
 
 #include <algorithm>
 #include <array>
@@ -69,7 +70,8 @@ class Fake final : public ID3D12Resource {
   }
   HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void**) override { return E_NOTIMPL; }
   void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
-  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override {
+  LARP_AGGREGATE_FORWARD(D3D12_RESOURCE_DESC)
+  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() LARP_AGGREGATE_OVERRIDE {
     D3D12_RESOURCE_DESC d{};
     d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     d.Width = 4;

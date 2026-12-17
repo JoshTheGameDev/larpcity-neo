@@ -90,11 +90,13 @@ void write_copies(const Copies& copies, const list::HostList* l, std::span<const
                   std::span<const std::pair<usize, std::shared_ptr<Range>>> writes);
 // What an update in place must keep of the build it updates, as one number: the level, the count of instances or
 // geometries, and of each geometry its type, flags, formats, counts and whether it has a transform (not its
-// addresses, which an update may change). Upstream larp #5464.
+// addresses, which an update may change). Upstream larp #5464. A structure built from sanitized quantised positions
+// is never updatable (its active set is decided on the GPU).
 [[nodiscard]] u64 geometry_signature(bool top, u32 count, std::span<const GeometryDesc> geometries) noexcept;
 // Whether a build of `flags` and `geometry` (its signature) may update `s` in place: D3D12 leaves anything else
 // undefined.
 [[nodiscard]] bool update_compatible(const Structure& s, bool top, u32 flags, u64 geometry) noexcept;
+[[nodiscard]] bool built_updatable(u32 flags, bool sanitized_positions) noexcept;
 // The scratch and destination bytes the builds of a call have written since its last UAV barrier.
 struct Writing {
   std::vector<std::pair<u64, u64>> scratch;

@@ -763,6 +763,10 @@ void not_reserved(usize len) {
 }
 
 bool alloc_map(u8* map) {
+  if (map == nullptr) {
+    breach("a null resource map's hand-out is refused");
+    return false;
+  }
   const Locked t;
   const usize virtuals = map[0], physicals = map[1];
   const usize count = virtuals + physicals;
@@ -833,6 +837,10 @@ bool alloc_map(u8* map) {
 }
 
 void free_map(u8* map) {
+  if (map == nullptr) {
+    breach("a null resource map's release is ignored");
+    return;
+  }
   const Locked t;
   usize virtuals = map[0];
   const usize physicals = map[1];

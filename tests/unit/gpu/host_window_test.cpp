@@ -68,6 +68,34 @@ ho::Windowed a_window_before() { return ho::Windowed{1, 0, 0, ho::Placement{}, f
 
 bool short_(bool exact, bool composed, bool wine) { return ho::Borderless{exact, composed, wine}.stays_short(); }
 
+// A window's style as the stand-in calls keep it, and whether they say it runs under Wine.
+iptr g_style = 0;
+bool g_wine = false;
+
+// Stand-in calls under which a window of style `g_style` is on a monitor of 1920 by 1080.
+void use_a_known_window() {
+  ho::WindowCalls c;
+  c.get_long = [](void*, larp::i32 index) { return index == ho::kGwlStyle ? g_style : iptr{0}; };
+  c.set_long = [](void*, larp::i32 index, iptr value) {
+    if (index == ho::kGwlStyle) g_style = value;
+    return iptr{0};
+  };
+  c.get_placement = [](void*, ho::Placement*) -> std::expected<void, ho::WinError> { return {}; };
+  c.set_placement = [](void*, const ho::Placement&) -> std::expected<void, ho::WinError> { return {}; };
+  c.monitor_from_window = [](void*, u32) -> void* { return reinterpret_cast<void*>(usize{1}); };
+  c.monitor_info = [](void*, ho::MonitorInfo* info) {
+    info->monitor = ho::Rect{0, 0, 1920, 1080};
+    return true;
+  };
+  c.on_wine = [] { return g_wine; };
+  ho::set_window_calls(c);
+}
+
+constexpr iptr kFrame = static_cast<iptr>(ho::kWsOverlappedWindow);
+constexpr iptr kPopup = static_cast<iptr>(ho::kWsPopup);
+constexpr iptr kVisible = static_cast<iptr>(ho::kWsVisible);
+constexpr iptr kMaximize = static_cast<iptr>(ho::kWsMaximize);
+
 }  // namespace
 
 // The callback gets the mode the window ended in: borderless after a switch to it, windowed after the way back, the
@@ -148,6 +176,75 @@ TEST(gpu_host_window_wine_covers_its_monitor_exactly) {
   CHECK(!short_(false, true, true));
   CHECK(!short_(false, false, true));
   CHECK(!short_(true, true, true));
+}
+
+// larp-gpu host.rs `fullscreen_tests` (upstream #4195, #6415): the frame goes, WS_POPUP is set only under Wine, and a
+// Wine window also loses WS_MAXIMIZE; the bits are winuser.h's.
+TEST(gpu_host_window_borderless_style_drops_frame_sets_popup_only_on_wine_and_is_idempotent) {
+  static_assert(ho::kWsPopup == 0x8000'0000u && ho::kWsVisible == 0x1000'0000u && ho::kWsMaximize == 0x0100'0000u);
+  const iptr initial = kFrame | kVisible;
+  const iptr wine = ho::borderless_style(initial, true);
+  static_assert((wine & kFrame) == 0);
+  static_assert((wine & kPopup) != 0);
+  static_assert((wine & kVisible) != 0);
+  CHECK(ho::borderless_style(wine, true) == wine);
+
+  const iptr native = ho::borderless_style(initial, false);
+  static_assert((native & kFrame) == 0);
+  static_assert((native & kPopup) == 0);
+  static_assert((native & kVisible) != 0);
+  CHECK(ho::borderless_style(native, false) == native);
+}
+
+TEST(gpu_host_window_borderless_style_unmaximizes_only_on_wine_and_restore_maximizes_again) {
+  const iptr maximized = kFrame | kVisible | kMaximize;
+  const iptr wine = ho::borderless_style(maximized, true);
+  static_assert((wine & kMaximize) == 0);
+  static_assert((wine & kVisible) != 0);
+  static_assert((wine & kPopup) != 0);
+  CHECK((ho::borderless_style(maximized, false) & kMaximize) != 0);
+  const iptr back = ho::restored_style(maximized, wine);
+  static_assert((back & kMaximize) != 0);
+  static_assert((back & kPopup) == 0);
+}
+
+TEST(gpu_host_window_restored_style_preserves_live_visibility) {
+  const iptr saved_hidden = kFrame;
+  const iptr current_visible = kPopup | kVisible;
+  const iptr restored = ho::restored_style(saved_hidden, current_visible);
+  static_assert((restored & kVisible) != 0);
+  static_assert((restored & kFrame) == saved_hidden);
+}
+
+// The switch itself, on stand-in calls: Wine's window loses WS_MAXIMIZE and gets WS_POPUP, a native one only loses
+// the frame, and the way back keeps the live WS_VISIBLE of a style saved before the window was shown.
+TEST(gpu_host_window_switch_applies_the_style_by_host_and_restores_visible) {
+  const Saved saved;
+  for (const bool wine : {true, false}) {
+    use_a_known_window();
+    g_wine = wine;
+    const iptr hwnd_style = kFrame | kVisible | kMaximize;
+    g_style = hwnd_style;
+    ho::detail::set_windowed(std::nullopt);
+    ho::switch_borderless(reinterpret_cast<void*>(usize{0x5050}));
+    CHECK(ho::detail::windowed().has_value());
+    CHECK((g_style & kFrame) == 0);
+    CHECK((g_style & kPopup) == (wine ? kPopup : 0));
+    CHECK((g_style & kMaximize) == (wine ? 0 : kMaximize));
+    CHECK((g_style & kVisible) != 0);
+    ho::switch_borderless(reinterpret_cast<void*>(usize{0x5050}));
+    CHECK(!ho::detail::windowed().has_value());
+    CHECK(g_style == hwnd_style);
+  }
+  use_a_known_window();
+  g_wine = true;
+  g_style = kFrame;
+  ho::detail::set_windowed(std::nullopt);
+  ho::switch_borderless(reinterpret_cast<void*>(usize{0x5050}));
+  g_style |= kVisible;
+  ho::switch_borderless(reinterpret_cast<void*>(usize{0x5050}));
+  CHECK((g_style & kVisible) != 0);
+  g_wine = false;
 }
 
 // A switch whose place or monitor is not known leaves the window and WINDOWED as they were; set_borderless with no

@@ -380,6 +380,16 @@ struct Made {
   explicit operator bool() const noexcept { return host != nullptr; }
 };
 
+// A title texture's host resources, borrowed: its host copy and, for a
+// depth texture shaders also write, the colour twin and the twin of its
+// depth plane. Valid while the title's texture holds its host side (until
+// the title releases it).
+struct HostResources {
+  ID3D12Resource* host = nullptr;
+  ID3D12Resource* twin = nullptr;
+  ID3D12Resource* plane = nullptr;
+};
+
 // Depth textures the title also asks unordered access for: how many were
 // made, and how often such a texture was bound as the depth target, cleared
 // as depth, and asked for an unordered access view the host could not give.
@@ -473,6 +483,10 @@ bool note_host_written(This self);
 // Whether `self` is a texture whose host copy is not made yet (and may
 // still be): a descriptor slot written with a view of it waits.
 [[nodiscard]] bool host_waits(This self);
+// The host resources of title texture `self`, made now if this is its
+// first use. Asking is a use. Borrowed: the resource holds them until the
+// title releases it.
+[[nodiscard]] HostResources host_resources(This self);
 // The host GPU's copy of a title resource, if it has one: made now if this
 // is the texture's first use. Asking is a use. Borrowed: the resource holds
 // it until the title releases it.

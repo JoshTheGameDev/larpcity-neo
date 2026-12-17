@@ -152,6 +152,9 @@ State& state() {
 // as made because nothing had asked.
 std::atomic<u64> g_profile_deferred{0};
 std::atomic<u64> g_kept_for_draws{0}, g_kept_compute{0}, g_released{0};
+// Hot-listed pipelines made live during warmup/run, and long in-play waits that
+// hit a pipeline listed on the hot list at start.
+std::atomic<u64> g_hot_made_live{0}, g_hot_waits{0};
 // Pipelines made and kept because the title created them during its world's
 // load, and creations the world's load has marked.
 std::atomic<u64> g_world_load_kept{0}, g_world_load_marked{0};
@@ -274,6 +277,13 @@ bool keep_drawn_pipelines_enabled() {
   return enabled;
 }
 
+bool hot_pipelines_enabled() {
+  // Preload runs warm blobs to disk and exit, so they do not keep live hot PSOs.
+  static const bool enabled = !detail::preload_asked(view(env("LARP_PRELOAD"))) &&
+                              detail::parse_hot_pipelines(view(env("LARP_PIPELINE_HOT")));
+  return enabled;
+}
+
 void refresh_drawn_commit_guard() {
   if (g_drawn_commit_low.load(kRelaxed)) return;
   const auto commit = SystemCommit::sample();
@@ -301,6 +311,19 @@ const std::unordered_set<std::string>& drawn_keys() {
   return drawn;
 }
 
+// Pipelines that caused long waits in earlier sessions, loaded once at start
+// from hot-pipelines.txt so workers can prioritize and keep them resident.
+const std::unordered_set<std::string>& hot_keys() {
+  static const std::unordered_set<std::string>& hot = *new std::unordered_set<std::string>([] {
+    std::unordered_set<std::string> keys;
+    if (!hot_pipelines_enabled()) return keys;
+    refresh_drawn_commit_guard();
+    for (auto& entry : created::hot()) keys.insert(std::move(entry.key));
+    return keys;
+  }());
+  return hot;
+}
+
 const DrawSeed& draw_seed() {
   static const DrawSeed& seed = *new DrawSeed([] {
     const auto folder = env("LARP_PIPELINE_SEED");
@@ -323,6 +346,10 @@ bool keep_drawn_pipeline(const std::string& key) {
   if (drawn_keys().contains(key)) return true;
   const auto& seed = draw_seed();
   return !seed.bases.empty() && seed_overlap().observe(seed, key);
+}
+
+bool keep_hot_pipeline(const std::string& key) {
+  return hot_pipelines_enabled() && !g_drawn_commit_low.load(kRelaxed) && hot_keys().contains(key);
 }
 
 bool seeded_quad(const std::shared_ptr<Pending>& p) {
@@ -535,7 +562,7 @@ void say_drained() {
            log_arg("released_unasked", g_released.load(kRelaxed)));
   LARP_LOG(Debug, "gpu", "host pipelines: all made (created in play)",
            log_arg("created_in_play", from_blob.n + compiled.n), log_arg("created_in_play_from_blob", from_blob.n),
-           log_arg("created_in_play_compiled", compiled.n));
+           log_arg("created_in_play_compiled", compiled.n), log_arg("hot_list_waits", g_hot_waits.load(kRelaxed)));
   LARP_LOG(Debug, "gpu", "host pipelines: all made (driver time)", log_arg("from_blob_driver_ms", from_blob.total_ms),
            log_arg("from_blob_longest_ms", from_blob.longest_ms), log_arg("compiled_driver_ms", compiled.total_ms),
            log_arg("compiled_longest_ms", compiled.longest_ms), log_arg("blocked_ms_total", blocked_ms()));
@@ -716,6 +743,14 @@ struct Noted {
   Noted(const Noted&) = delete;
   Noted& operator=(const Noted&) = delete;
 };
+
+// Records a wait of `waited` for `p` on the hot list when it was long in play.
+void record_long_wait(const Pending& p, Duration waited) {
+  if (detail::long_in_play(waited, holding_input()) && hot_pipelines_enabled()) {
+    if (hot_keys().contains(p.key())) g_hot_waits.fetch_add(1, kRelaxed);
+    created::note_hot(p.key(), millis(waited));
+  }
+}
 
 // Waits for `p` until it is made: on this thread if no worker has taken it,
 // else until the worker is done. The watchdog is fed meanwhile.
@@ -1078,7 +1113,7 @@ bool workers() {
 }
 
 // Queues `p`, or puts it ahead of the queued for a draw that asks.
-void start(const std::shared_ptr<Pending>& p, u8 priority) {
+void start(const std::shared_ptr<Pending>& p, u8 priority, bool hot = false) {
   // An ask looks under the lock (Queue::push): a worker may be about to
   // release the pipeline it is making (Pending::make).
   if (priority != kRequested && p->queue_state.load(kRelaxed) >= priority) return;
@@ -1088,7 +1123,7 @@ void start(const std::shared_ptr<Pending>& p, u8 priority) {
   }
   State& s = state();
   std::lock_guard lock(s.queue_mu);
-  if (const auto is_new = s.queue.push(p, priority)) {
+  if (const auto is_new = s.queue.push(p, priority, hot)) {
     if (*is_new) {
       const u64 now_waiting = g_waiting.fetch_add(1, kRelaxed) + 1;
       fetch_max(g_peak, now_waiting);
@@ -1104,11 +1139,13 @@ void start(const std::shared_ptr<Pending>& p, u8 priority) {
 void enqueue(const std::shared_ptr<Pending>& p) {
   // Leave both released and deferred pipelines to the first draw, unless
   // requested for residency or a family prediction reopened the deferral.
-  const bool resident = detail::kept_under_commit_guard(p->wants_residency(), g_drawn_commit_low.load(kRelaxed));
+  const bool hot = keep_hot_pipeline(p->key());
+  const bool resident =
+      hot || detail::kept_under_commit_guard(p->wants_residency(), g_drawn_commit_low.load(kRelaxed));
   // When a failed probe clears warmed, observe its deferral too.
   const bool warmed = p->warmed.load(std::memory_order_acquire);
   if (detail::queue_skips_warmed(warmed, resident, p->deferred.load(kRelaxed))) return;
-  if (!pipeline::detail::skipped(p->shaders) && !p->shaders.empty()) start(p, kQueued);
+  if (!pipeline::detail::skipped(p->shaders) && !p->shaders.empty()) start(p, kQueued, hot);
 }
 
 // LARP_PRELOAD=1 (off unless set): the run only makes the pipelines the list
@@ -1166,7 +1203,7 @@ void progress() {
     for (;;) {
       Sleep(250);
       if (holding_input()) refresh_warmup_workers(true);
-      if ((keep_graphics_pipelines() || keep_drawn_pipelines_enabled()) &&
+      if ((keep_graphics_pipelines() || keep_drawn_pipelines_enabled() || hot_pipelines_enabled()) &&
           Clock::now() - last_commit_sample >= kCommitSampleInterval) {
         last_commit_sample = Clock::now();
         if (const auto commit = SystemCommit::sample()) {
@@ -1175,7 +1212,8 @@ void progress() {
             if (low && !commit_warning_active) commit->report(kLowCommitHeadroomBytes, "running");
             commit_warning_active = low;
           }
-          if (keep_drawn_pipelines_enabled() && detail::drawn_commit_headroom_low(commit->headroom()))
+          if ((keep_drawn_pipelines_enabled() || hot_pipelines_enabled()) &&
+              detail::drawn_commit_headroom_low(commit->headroom()))
             refresh_drawn_commit_guard();
         }
       }
@@ -1219,6 +1257,8 @@ void progress() {
                    log_arg("pipeline_queue_peak", g_hold_peak.load(kRelaxed)),
                    log_arg("blob_writer_queue_peak", blobs::queue_peak()),
                    log_arg("manifest_skipped", manifest::skipped()));
+          LARP_LOG(Info, "gpu", "pipelines: hot list", log_arg("enabled", hot_pipelines_enabled()),
+                   log_arg("listed", hot_keys().size()), log_arg("made_live", g_hot_made_live.load(kRelaxed)));
           if (quad_prewarm())
             LARP_LOG(Info, "gpu",
                      "pipelines (LARP_QUAD_PREWARM): quad mask variants queued with their pipeline's creation",
@@ -1268,6 +1308,7 @@ void listed() {
     // Before any listed pipeline is queued: those it names are then passed
     // over undescribed (Pending::make).
     manifest::load();
+    (void)hot_keys();
     const auto with_variant = created::quads();
     u64 queued = 0, variants = 0;
     // What is read here is also what the first save of the list needs of the
@@ -1308,7 +1349,8 @@ void listed() {
         auto p = shared(std::move(pending));
         const bool quad = p->graphics != nullptr && (with_variant.contains(p->key()) || seeded_quad(p));
         if (ranked && predict && p->graphics != nullptr && !g_drawn_commit_low.load(kRelaxed)) {
-          const auto extra = plan.take(p->key(), {drawn_keys().contains(p->key()), quad}, p->graphics->takes_quad_mask());
+          const auto extra = plan.take(p->key(), {drawn_keys().contains(p->key()) || keep_hot_pipeline(p->key()), quad},
+                                       p->graphics->takes_quad_mask());
           if (extra.drawn) p->select_warmup(WarmHint::Neighbor);
           queue_one(p, quad || extra.quad);
         } else if (predict && !ranked && p->graphics != nullptr) {
@@ -1422,6 +1464,8 @@ struct ReadyCalls {
   void note_drawn(const std::string& key) const { created::note_drawn(key); }
   void first_ask(const std::string& key, bool made) const { ahead::first_ask(key, made); }
   void start(const std::shared_ptr<Pending>& p) const { make::start(p, kRequested); }
+  Clock::time_point now() const { return Clock::now(); }
+  void note_long_wait(const std::shared_ptr<Pending>& p, Duration waited) const { record_long_wait(*p, waited); }
   std::optional<milliseconds> wait_budget() const { return pipeline_wait_budget(); }
   bool quad_variant_waits() const { return make::quad_variant_waits(); }
   detail::MissPolicy miss_policy() const { return detail::native_miss_policy(make::async_pipelines_opt_in()); }
@@ -1842,7 +1886,11 @@ void Pending::make() {
   // variant. Graphics pipelines that draws asked for in earlier runs are also
   // kept resident unless opted out or Windows commit headroom is low.
   const bool compute = computes();
+  const bool is_hot = hot_pipelines_enabled() && hot_keys().contains(key_);
   const bool keep_drawn = !compute && keep_drawn_pipeline(key_);
+  // Hot-listed pipelines caused multi-second waits in earlier runs; keep them
+  // resident under the same commit guard so they are ready on first draw.
+  const bool keep_hot = !compute && keep_hot_pipeline(key_);
   // A quad mask variant is kept once made, under the same commit guard as
   // the drawn ones: released, each was made again at its first draw, and
   // drawn whole with its base pipeline until then, which shows.
@@ -1854,7 +1902,7 @@ void Pending::make() {
     return !compute && detail::kept_under_commit_guard(wants_residency(), g_drawn_commit_low.load(kRelaxed));
   };
   const bool hinted = keep_hint();
-  const bool keep_resident = compute || keep_quad || keep_graphics_pipelines() || keep_drawn || hinted;
+  const bool keep_resident = compute || keep_quad || keep_graphics_pipelines() || keep_drawn || keep_hot || hinted;
   const bool warming = needs_blob_only(keep_resident);
   // Avoid producing disk blobs for unseen permutations on a translator change.
   // Use the same locked handoff as a manifest hit. A concurrent first draw wins,
@@ -1917,9 +1965,9 @@ void Pending::make() {
     if (kept_for_hint && is_made && warm_hint.load(kRelaxed) == WarmHint::World)
       g_world_load_kept.fetch_add(1, kRelaxed);
     const u64 prev = (compute ? g_kept_compute : g_kept_for_draws).fetch_add(is_made ? 1 : 0, kRelaxed);
-    if ((keep_drawn || keep_quad || kept_for_hint) && is_made && (prev + 1) % kDrawnCommitCheckStride == 0)
+    if ((keep_drawn || keep_hot || keep_quad || kept_for_hint) && is_made && (prev + 1) % kDrawnCommitCheckStride == 0)
       refresh_drawn_commit_guard();
-    (void)made.set(std::move(host_pipeline));
+    if (made.set(std::move(host_pipeline)) && is_made && is_hot) g_hot_made_live.fetch_add(1, kRelaxed);
   } else {
     g_released.fetch_add(1, kRelaxed);
     host_pipeline.reset();
@@ -1968,6 +2016,7 @@ const HostPipeline* ready(const std::shared_ptr<Pending>& p) { return detail::re
 
 u64 waiting() noexcept { return g_waiting.load(std::memory_order_acquire); }
 u64 making_now() noexcept { return g_busy.load(kRelaxed) + g_here_now.load(kRelaxed); }
+u64 hot_waits() noexcept { return g_hot_waits.load(kRelaxed); }
 
 void feed_watchdog_at(usize at) {
   const usize active = detail::active_heartbeat(at, feeder);
@@ -2052,11 +2101,15 @@ ProgressPanel progress_panel(u64 made, u64 of, bool loading_cache) {
 
 namespace detail {
 
-std::optional<bool> Queue::push(const std::shared_ptr<Pending>& p, u8 priority) {
+std::optional<bool> Queue::push(const std::shared_ptr<Pending>& p, u8 priority, bool hot) {
   const u8 prev = p->queue_state.load(kRelaxed);
   if (prev >= priority) return std::nullopt;
   p->queue_state.store(priority, kRelaxed);
-  (priority == kRequested ? requested : p->computes() ? compute_queued : queued).push_back(p);
+  auto& lane = priority == kRequested ? requested
+               : hot                  ? hot_queued
+               : p->computes()        ? compute_queued
+                                      : queued;
+  lane.push_back(p);
   return prev == kNotQueued;
 }
 
@@ -2074,6 +2127,9 @@ std::shared_ptr<Pending> Queue::pop(usize worker, bool requested_only) {
   // A requested entry can have been claimed by a title thread (claim).
   std::shared_ptr<Pending> p = take(requested, kRequested);
   if (requested_only && p == nullptr) return nullptr;
+  // Hot-listed pipelines go ahead of ordinary listed work so known mid-game
+  // hitchers become resident first, before commit headroom can tighten.
+  if (p == nullptr) p = take(hot_queued, kQueued);
   // A queued entry can have been asked for since, and claimed.
   if (p == nullptr) p = take(compute_queued, kQueued);
   if (p == nullptr) p = take(queued, kQueued);
@@ -2104,6 +2160,12 @@ bool parse_keep_drawn_pipelines(std::optional<std::string_view> value) {
   if (!value) return true;
   const std::string v = lower(trim(*value));
   return !(v == "0" || v == "off" || v == "false" || v == "no");
+}
+
+bool parse_hot_pipelines(std::optional<std::string_view> value) {
+  if (!value) return false;
+  const std::string v = lower(trim(*value));
+  return v == "1" || v == "on";
 }
 
 bool mark_world_load(Pending& p, std::atomic<u64>& marked, const std::atomic<bool>& commit_low, void (*refresh)()) {
@@ -2250,6 +2312,8 @@ Counts counts() noexcept {
   c.world_load_kept = g_world_load_kept.load(kRelaxed);
   c.boosts = g_boosts.load(kRelaxed);
   c.quad_at_creation = g_quad_at_creation.load(kRelaxed);
+  c.hot_made_live = g_hot_made_live.load(kRelaxed);
+  c.hot_waits = g_hot_waits.load(kRelaxed);
   return c;
 }
 

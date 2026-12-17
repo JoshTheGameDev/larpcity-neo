@@ -1,7 +1,10 @@
 // Small native programs through SSA, structurisation and DXIL emission.
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <expected>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <vector>
@@ -32,12 +35,18 @@ constexpr Options kCounts{.mesh_counts = true};
 constexpr Options kConvert{.native_f16 = true, .supports_f16 = true, .convert_half = true};
 constexpr Options kNative{.native_f16 = true, .supports_f16 = true};
 
-std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 threads = 4) {
+std::expected<std::vector<u8>, sh::ShaderError> translate_result(Words words, Options options, bool mesh = false,
+                                                                 u32 threads = 4, bool wave64 = false,
+                                                                 const sh::ComputeIo* compute = nullptr) {
   sh::NativeProgram native;
   native.stage = mesh ? sh::HwStage::Ms : sh::HwStage::Ps;
   native.vgprs = 8;
+  native.wave64 = wave64;
   std::vector<em::container::SigElement> inputs, outputs;
-  if (mesh) {
+  if (compute) {
+    native.stage = sh::HwStage::Cs;
+    native.io = *compute;
+  } else if (mesh) {
     native.io = sh::MeshIo{.outputs = {}, .threads = threads, .max_vertices = 128,
                            .max_primitives = 128, .topology = 2};
     outputs.push_back({"SV_Position", 0, 3, 9, 0, 0, 0, 4});
@@ -50,12 +59,8 @@ std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 t
   words.push_back(0xbf81'0000);
   native.code.resize(words.size() * 4);
   std::memcpy(native.code.data(), words.data(), native.code.size());
-  const auto error = [](const sh::ShaderError& e) {
-    std::printf("translation failed %s\n", e.message().c_str());
-    CHECK(false);
-    return std::vector<u8>{};
-  };
-  const auto p = sh::ir::build(native.code, false, native.vgprs);
+  const auto error = [](const sh::ShaderError& e) { return std::unexpected(e); };
+  const auto p = sh::ir::build(native.code, wave64, native.vgprs);
   if (!p) return error(p.error());
   const auto st = sh::structure::structure(*p);
   if (!st) return error(st.error());
@@ -78,8 +83,19 @@ std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 t
   return out->dxil;
 }
 
+std::vector<u8> translate(Words words, Options options, bool mesh = false, u32 threads = 4) {
+  auto out = translate_result(std::move(words), options, mesh, threads);
+  if (!out) {
+    std::printf("translation failed %s\n", out.error().message().c_str());
+    CHECK(false);
+    return {};
+  }
+  return std::move(*out);
+}
+
 // Compare the relevant instructions as well as the complete container hashes.
-void instructions(const std::vector<u8>& bytes, std::string_view present, std::string_view absent) {
+void instructions(const std::vector<u8>& bytes, std::string_view present, std::string_view absent,
+                  std::initializer_list<std::string_view> extra = {}) {
 #ifdef _WIN32
   using Microsoft::WRL::ComPtr;
   const auto path = em::Validator::default_path();
@@ -98,11 +114,13 @@ void instructions(const std::vector<u8>& bytes, std::string_view present, std::s
   REQUIRE(SUCCEEDED(result->GetResult(&text)) && text);
   const std::string_view listing(static_cast<const char*>(text->GetBufferPointer()), text->GetBufferSize());
   CHECK(listing.contains(present));
+  for (const auto pattern : extra) CHECK(listing.contains(pattern));
   CHECK(!listing.contains(absent));
 #else
   (void)bytes;
   (void)present;
   (void)absent;
+  (void)extra;
 #endif
 }
 
@@ -110,6 +128,51 @@ void golden(const char* name, const std::vector<u8>& bytes) {
   const auto hash = to_hex(blake3_128(bytes));
   std::printf("golden %s %.32s\n", name, hash.data());
   CHECK(!bytes.empty());
+}
+
+// GroupId.x in s0 supplies a byte address. Five 512-byte granules give
+// 640 guest words. Store both result registers at a fixed address so
+// even a read's second word and the untouched D16 half stay live.
+TEST(translation_lds_group_bounds) {
+  const sh::ComputeIo cs{.rsrc2 = (5u << 15) | (1u << 7), .threads = {32, 1, 1}};
+  const auto program = [](u32 op, u32 operands, u32 offset) {
+    return Words{0x7e02'0200,                         // v_mov_b32 v1, s0
+                 0x7e04'02ff, 0x1234'5678,            // v_mov_b32 v2, literal
+                 0x7e06'0281,                         // v_mov_b32 v3, 1
+                 0x7e08'0290,                         // v_mov_b32 v4, 16
+                 0xd800'0000 | (op << 18) | offset, operands,
+                 0xd934'0000, 0x0000'0204};           // ds_write_b64 v4, v[2:3]
+  };
+  const auto check_ds = [&](u32 op, u32 operands, std::string_view operation) {
+    auto bytes = translate_result(program(op, operands, 4), {}, false, 32, false, &cs);
+    if (!bytes) std::printf("DS op %x failed %s\n", op, bytes.error().message().c_str());
+    REQUIRE(bytes.has_value());
+    // Test unsigned bounds and addition overflow (0xfffffffc + 4).
+    instructions(*bytes, "icmp ult i32", "icmp slt i32", {", 640", "icmp uge i32", "br i1", operation});
+  };
+  check_ds(0x36, 0x0200'0001, "load i32");       // read_b32
+  check_ds(0x76, 0x0200'0001, "load i32");       // read_b64
+  check_ds(0x4d, 0x0000'0201, "store i32");      // write_b64
+  check_ds(0xa6, 0x0200'0001, "and i32");        // read_u16_d16
+  check_ds(0xa7, 0x0200'0001, "shl i32");        // read_u16_d16_hi
+  check_ds(0x1e, 0x0000'0201, "atomicrmw and");  // write_b8
+  check_ds(0x1f, 0x0000'0201, "atomicrmw or");   // write_b16
+  check_ds(0x20, 0x0200'0301, "atomicrmw add");  // add_rtn_u32
+  check_ds(0x30, 0x0203'0201, "cmpxchg");        // cmpst_rtn_b32
+  check_ds(0x33, 0x0200'0301, "cmpxchg");        // max_rtn_f32
+
+  // A lane index alone must not acquire a workgroup guard.
+  auto lane = program(0x36, 0x0200'0001, 4);
+  lane.front() = 0x7e02'0300;  // v_mov_b32 v1, v0
+  auto local = translate_result(lane, {}, false, 32, false, &cs);
+  REQUIRE(local.has_value());
+  instructions(*local, "load i32", "icmp uge i32");
+
+  auto zero = cs;
+  zero.rsrc2 = 1u << 7;
+  auto bad = translate_result(program(0x36, 0x0200'0001, 0), {}, false, 32, false, &zero);
+  REQUIRE(!bad);
+  CHECK(bad.error().message().contains("LDS the program does not allocate"));
 }
 
 TEST(translation_option_keys) {
@@ -333,5 +396,136 @@ TEST(translation_native_half) {
   CHECK(translate(clamp, {}) == translate(clamp, kNative));
   const Words min16{0x7404'0300};
   CHECK(translate(min16, {}) == translate(min16, kNative));
+}
+constexpr u32 hwreg(u32 id, u32 offset, u32 width) { return id | offset << 6 | (width - 1) << 11; }
+Words set_mode(u32 offset, u32 width, u32 value) {
+  return {0xba80'0000u | hwreg(1, offset, width), value};
+}
+Words concat(Words a, const Words& b) {
+  a.insert(a.end(), b.begin(), b.end());
+  return a;
+}
+constexpr u32 kNop = 0xbf80'0007;
+// v_med3_f32 v2, v1, v2, v3 (or, with constant operands, v2, 1.0, -1.0, v1), and the same with MUL:2, CLAMP, NEG.
+Words med3(u32 s0, u32 s1, u32 s2, u32 extra_high = 0, u32 extra_low = 0) {
+  return {0xd557'0002u | extra_low, s0 | s1 << 9 | s2 << 18 | extra_high};
+}
+constexpr u32 kVgpr = 256, kOne = 242, kNegOne = 243;
+constexpr u32 kMul2 = 1u << 27, kNeg0 = 1u << 29, kClamp = 1u << 15;
+
+TEST(translation_med3_ieee_follows_explicit_fixed_writes) {
+  const std::array<std::array<u32, 3>, 2> sets{{{kVgpr + 1, kVgpr + 2, kVgpr + 3}, {kOne, kNegOne, kVgpr + 1}}};
+  for (const auto& operands : sets) {
+    const auto body = [&](const Words& prefix, u32 high = 0, u32 low = 0) {
+      return concat(prefix, med3(operands[0], operands[1], operands[2], high, low));
+    };
+    const auto untouched = translate(body({}), {});
+    CHECK(untouched == translate(body(concat(set_mode(9, 1, 0), {kNop})), {}));
+    const auto enabled = translate(body(concat(set_mode(9, 1, 1), {kNop})), {});
+    CHECK(untouched != enabled);
+    CHECK(enabled == translate(body(concat(set_mode(8, 2, 2), {kNop})), {}));
+    CHECK(enabled != translate(body(concat(set_mode(9, 1, 1), {kNop}), kNeg0), {}));
+  }
+  const auto enabled = concat(set_mode(9, 1, 1), {kNop});
+  const auto dynamic = [&](const Words& prefix, u32 high = 0, u32 low = 0) {
+    return translate(concat(prefix, med3(kVgpr + 1, kVgpr + 2, kVgpr + 3, high, low)), {});
+  };
+  // GFX10 ignores OMOD while IEEE is set, and CLAMP still applies.
+  CHECK(dynamic({}) != dynamic({}, kMul2));
+  CHECK(dynamic(enabled) == dynamic(enabled, kMul2));
+  CHECK(dynamic(enabled) != dynamic(enabled, 0, kClamp));
+  CHECK(dynamic(enabled, 0, kClamp) == dynamic(enabled, kMul2, kClamp));
+}
+
+TEST(translation_med3_ieee_runtime_mode) {
+  // s_mov_b32 s3, 1; s_setreg_b32 hwreg(HW_REG_MODE, 9, 1), s3; s_nop 7.
+  const Words runtime{0xbe83'0381, 0xb983'0000u | hwreg(1, 9, 1), kNop};
+  const Words operands = med3(kVgpr + 1, kVgpr + 2, kVgpr + 3);
+  const Words scaled = med3(kVgpr + 1, kVgpr + 2, kVgpr + 3, kMul2);
+  const auto off = translate(operands, {});
+  const auto on = translate(concat(concat(set_mode(9, 1, 1), {kNop}), operands), {});
+  const auto picked = translate(concat(runtime, operands), {});
+  CHECK(picked != off && picked != on);
+  // The disabled arm still scales by OMOD where the enabled one does not.
+  CHECK(picked != translate(concat(runtime, scaled), {}));
+  // s_getreg_b32 s6, hwreg(HW_REG_MODE, 9, 1); v_mov_b32 v2, s6.
+  const Words readback{0xb906'0000u | hwreg(1, 9, 1), 0x7e04'0206};
+  const auto read = translate_result(concat(concat(runtime, operands), readback), {});
+  CHECK(read.has_value());
+  const auto fixed = translate_result(concat(concat(set_mode(9, 1, 1), {kNop}), readback), {});
+  CHECK(fixed.has_value());
+  CHECK(read != fixed);
+}
+
+TEST(translation_mode_ieee_readback_needs_an_explicit_write) {
+  const Words readback{0xb906'0000u | hwreg(1, 9, 1), 0x7e04'0206};
+  for (const Words& prefix : {Words{}, concat(set_mode(8, 1, 1), {kNop})}) {
+    const auto read = translate_result(concat(prefix, readback), {});
+    REQUIRE(!read.has_value());
+    CHECK(read.error().kind == sh::ShaderError::Unsupported && read.error().reason == "initial HW_REG_MODE.IEEE");
+  }
+  CHECK(translate_result(concat(concat(set_mode(9, 1, 1), {kNop}), readback), {}).has_value());
+  CHECK(translate_result(concat(concat(set_mode(9, 1, 0), {kNop}), readback), {}).has_value());
+}
+TEST(translation_mode_ieee_in_one_pixel_branch_needs_wave_control) {
+  const auto mov = [](u32 dst, u32 src) { return 0x7e00'0200u | dst << 17 | src; };
+  const Words ieee_off = concat(set_mode(9, 1, 0), {kNop});
+  const Words write_on = concat(set_mode(9, 1, 1), {kNop});
+  const Words idle{kNop, kNop, kNop};
+  for (const bool wave64 : {false, true}) {
+    const auto build = [&](const Words& prefix, const Words& arm, bool read_mode) {
+      Words words = prefix;
+      for (u32 i = 1; i <= 3; ++i) words.push_back(mov(i, i == 1 ? kNegOne : i == 2 ? kOne : 240));
+      // v_mbcnt_lo_u32_b32 v4, -1, 0; keep the lanes whose index exceeds 15, and skip the arm when none remain.
+      words.insert(words.end(), {0xd765'0004, 0x0201'00c1, 0x7d82'088f});
+      words.insert(words.end(), {wave64 ? 0xbe8c'246au : 0xbe8c'3c6au, 0xbf88'0003});
+      words.insert(words.end(), arm.begin(), arm.end());
+      words.push_back(wave64 ? 0xbefe'040cu : 0xbefe'030cu);
+      const Words med = med3(kVgpr + 1, kVgpr + 2, kVgpr + 3);
+      words.insert(words.end(), med.begin(), med.end());
+      // s_getreg_b32 s6, hwreg(HW_REG_MODE, 9, 1); v_mov_b32 v2, s6.
+      if (read_mode) words.insert(words.end(), {0xb906'0000u | hwreg(1, 9, 1), mov(2, 6)});
+      return translate_result(words, {}, false, 4, wave64);
+    };
+    const auto fallback = build(ieee_off, write_on, false);
+    const auto control = build(ieee_off, idle, false);
+    REQUIRE(fallback.has_value() && control.has_value());
+    CHECK(*fallback == *control);
+    const auto exact = build(ieee_off, write_on, true);
+    REQUIRE(!exact.has_value());
+    CHECK(exact.error().kind == sh::ShaderError::Unsupported && exact.error().reason == em::lower::kIeeeWave);
+  }
+}
+
+TEST(translation_swizzle_source_type) {
+  namespace gf = sh::gfx10;
+  // ds_swizzle_b32 takes its source value in the address field, with no data operands.
+  gf::Instruction swizzle;
+  swizzle.encoding = gf::Encoding::Ds;
+  swizzle.opcode = 0x35;
+  gf::fields::Ds swizzle_fields;
+  swizzle_fields.addr = gf::Operand::vector(5, 1);
+  const sh::ir::Inst inst{swizzle, swizzle_fields, {}, {}};
+  const std::array source{sh::ir::Reg::v(5)};
+  CHECK(em::lower::is_type_neutral_passthrough(inst, source));
+  CHECK(!em::lower::is_int_only_consumer(inst, source));
+  const std::array other{sh::ir::Reg::v(6)};
+  CHECK(!em::lower::is_type_neutral_passthrough(inst, other));
+  CHECK(!em::lower::is_int_only_consumer(inst, other));
+
+  // ds_bpermute_b32 keeps its address in addr and its source value in data.
+  gf::Instruction permute;
+  permute.encoding = gf::Encoding::Ds;
+  permute.opcode = 0xb3;
+  gf::fields::Ds permute_fields;
+  permute_fields.addr = gf::Operand::vector(5, 1);
+  permute_fields.data.push_back(gf::Operand::vector(6, 1));
+  const sh::ir::Inst permute_inst{permute, permute_fields, {}, {}};
+  const std::array data{sh::ir::Reg::v(6)};
+  CHECK(em::lower::is_type_neutral_passthrough(permute_inst, data));
+  CHECK(!em::lower::is_int_only_consumer(permute_inst, data));
+  const std::array addr{sh::ir::Reg::v(5)};
+  CHECK(!em::lower::is_type_neutral_passthrough(permute_inst, addr));
+  CHECK(em::lower::is_int_only_consumer(permute_inst, addr));
 }
 }  // namespace

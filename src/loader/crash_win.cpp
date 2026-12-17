@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "larp/loader/console_insn.h"
+#include "larp/loader/fault_guard.h"
 #include "larp/loader/stacks.h"
 #include "larp/loader/tls.h"
 
@@ -85,10 +86,11 @@ DWORD64& gpr(CONTEXT& context, u8 n) noexcept {
 }
 
 // SSE4a's extrq/insertq (register forms, the only ones there are) on the
-// saved XMM registers; returns the instruction's length. The caller's code
-// bytes are readable up to the instruction's end.
-std::optional<usize> sse4a(const u8* code, M128A* xmm) noexcept {
+// saved XMM registers; returns the instruction's length. `code` are the
+// faulting instruction's readable bytes, inside its page.
+std::optional<usize> sse4a(std::span<const u8> code, M128A* xmm) noexcept {
   const auto b = [code](usize i) -> u32 { return code[i]; };
+  if (code.size() < 2) return std::nullopt;
   const u32 prefix = b(0);
   u32 rex = 0;
   usize at = 1;
@@ -96,9 +98,11 @@ std::optional<usize> sse4a(const u8* code, M128A* xmm) noexcept {
     rex = b(1);
     at = 2;
   }
-  if (!(prefix == 0x66 || prefix == 0xf2) || b(at) != 0x0f || !(b(at + 1) == 0x78 || b(at + 1) == 0x79)) {
+  if (!(prefix == 0x66 || prefix == 0xf2) || code.size() < at + 2 || b(at) != 0x0f ||
+      !(b(at + 1) == 0x78 || b(at + 1) == 0x79)) {
     return std::nullopt;
   }
+  if (code.size() < at + 3) return std::nullopt;
   const u32 modrm = b(at + 2);
   if ((modrm >> 6) != 3) return std::nullopt;
   const usize dst = ((modrm >> 3) & 7) | ((rex & 4) << 1);
@@ -107,6 +111,7 @@ std::optional<usize> sse4a(const u8* code, M128A* xmm) noexcept {
   u32 field_len = 0, field_index = 0;
   usize len = 0;
   if (immediate) {
+    if (code.size() < at + 5) return std::nullopt;
     field_len = b(at + 3);
     field_index = b(at + 4);
     len = at + 5;
@@ -144,21 +149,19 @@ bool emulate_amd_only(EXCEPTION_POINTERS* info) noexcept {
   CONTEXT& context = *info->ContextRecord;
   if (record.ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION) return false;
   const u8* code = reinterpret_cast<const u8*>(context.Rip);
-  u8 head[3];
-  std::memcpy(head, code, 3);
-  if (head[0] == 0x0f && head[1] == 0x01 && head[2] == 0xfc) {
+  // Only bytes inside the faulting instruction's page are read: the next
+  // page may not be mapped.
+  const usize room = 0x1000 - static_cast<usize>(context.Rip & 0xfff);
+  u8 bytes[32] = {};
+  const usize n = room < sizeof bytes ? room : sizeof bytes;
+  std::memcpy(bytes, code, n);
+  if (n >= 3 && bytes[0] == 0x0f && bytes[1] == 0x01 && bytes[2] == 0xfc) {
     std::memset(reinterpret_cast<void*>(context.Rax & ~u64{63}), 0, 64);
-  } else if (head[0] == 0x0f && head[1] == 0x01 && head[2] == 0xfa) {
+  } else if (n >= 3 && bytes[0] == 0x0f && bytes[1] == 0x01 && bytes[2] == 0xfa) {
     // nothing to do
-  } else if (head[0] == 0x0f && head[1] == 0x01 && head[2] == 0xfb) {
+  } else if (n >= 3 && bytes[0] == 0x0f && bytes[1] == 0x01 && bytes[2] == 0xfb) {
     SwitchToThread();
   } else {
-    // Only bytes inside the faulting instruction's page are read: the next
-    // page may not be mapped.
-    const usize room = 0x1000 - static_cast<usize>(context.Rip & 0xfff);
-    u8 bytes[32] = {};
-    const usize n = room < sizeof bytes ? room : sizeof bytes;
-    std::memcpy(bytes, code, n);
     if (const auto pass = detail::clwb_loop(std::span<const u8>(bytes, n))) {
       // A whole write-back loop in one exception (see clwb_loop).
       const u64 limit = gpr(context, pass->limit);
@@ -176,7 +179,7 @@ bool emulate_amd_only(EXCEPTION_POINTERS* info) noexcept {
         return true;
       }
     }
-    const auto len = sse4a(code, context.FltSave.XmmRegisters);
+    const auto len = sse4a(std::span<const u8>(bytes, n), context.FltSave.XmmRegisters);
     if (!len) return false;
     context.Rip += *len;
     return true;
@@ -344,81 +347,6 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
 }  // namespace
 
 namespace detail {
-
-std::optional<usize> clwb_len(std::span<const u8, 15> code) noexcept {
-  const usize at = (code[1] & 0xf0) == 0x40 ? 2 : 1;
-  if (code[0] != 0x66 || code[at] != 0x0f || code[at + 1] != 0xae) return std::nullopt;
-  const u32 modrm = code[at + 2];
-  const u32 mode = modrm >> 6;
-  const u32 rm = modrm & 7;
-  if (mode == 3 || ((modrm >> 3) & 7) != 6) return std::nullopt;
-  usize len = at + 3;
-  u32 base = rm;
-  if (rm == 4) {
-    base = code[len] & 7u;
-    len += 1;
-  }
-  if (mode == 0) {
-    if (rm == 5 || (rm == 4 && base == 5)) len += 4;
-  } else if (mode == 1) {
-    len += 1;
-  } else if (mode == 2) {
-    len += 4;
-  }
-  return len;
-}
-
-std::optional<ClwbLoop> clwb_loop(std::span<const u8> code) noexcept {
-  // clwb [base]: 66 [40|41] 0f ae, ModRM mod 00, reg 6, no SIB or displacement.
-  if (code.size() < 2) return std::nullopt;
-  u32 rex = 0;
-  usize at = 1;
-  if (code[1] == 0x40 || code[1] == 0x41) {
-    rex = code[1];
-    at = 2;
-  }
-  if (code[0] != 0x66) return std::nullopt;
-  if (code.size() < at + 2 || code[at] != 0x0f || code[at + 1] != 0xae) return std::nullopt;
-  if (code.size() < at + 3) return std::nullopt;
-  const u32 modrm = code[at + 2];
-  const u32 rm = modrm & 7;
-  if ((modrm >> 6) != 0 || ((modrm >> 3) & 7) != 6 || rm == 4 || rm == 5) return std::nullopt;
-  const u32 base = rm | ((rex & 1) << 3);
-  // add base, 0x40: REX.W(+B) 83 /0 ib.
-  const usize add = at + 3;
-  if (code.size() < add + 4) return std::nullopt;
-  if (code[add] != (0x48u | (base >> 3)) || code[add + 1] != 0x83 || code[add + 2] != (0xc0u | (base & 7)) ||
-      code[add + 3] != 0x40) {
-    return std::nullopt;
-  }
-  // cmp base, limit: REX.W 39 /r with base in r/m.
-  const usize cmp = add + 4;
-  if (code.size() < cmp + 3) return std::nullopt;
-  const u32 cmp_rex = code[cmp];
-  const u32 cmp_modrm = code[cmp + 2];
-  if (cmp_rex < 0x48 || cmp_rex > 0x4f || code[cmp + 1] != 0x39) return std::nullopt;
-  if ((cmp_modrm >> 6) != 3 || ((cmp_modrm & 7) | ((cmp_rex & 1) << 3)) != base) return std::nullopt;
-  const u32 limit = ((cmp_modrm >> 3) & 7) | ((cmp_rex & 4) << 1);
-  // jbe top.
-  const usize jump = cmp + 3;
-  const usize len = jump + 2;
-  if (code.size() < jump + 1 || code[jump] != 0x76) return std::nullopt;
-  if (code.size() < jump + 2) return std::nullopt;
-  if (static_cast<i64>(static_cast<i8>(code[jump + 1])) != -static_cast<i64>(len)) return std::nullopt;
-  if (limit == base) return std::nullopt;
-  return ClwbLoop{static_cast<u8>(base), static_cast<u8>(limit), len};
-}
-
-u32 cmp_flags(u64 a, u64 b) noexcept {
-  const u64 r = a - b;
-  u32 flags = a < b ? 1u : 0u;
-  if (std::popcount(static_cast<u8>(r & 0xff)) % 2 == 0) flags |= 1u << 2;
-  flags |= static_cast<u32>(((a ^ b ^ r) >> 4) & 1) << 4;
-  if (r == 0) flags |= 1u << 6;
-  flags |= static_cast<u32>(r >> 63) << 7;
-  flags |= static_cast<u32>(((a ^ b) & (a ^ r)) >> 63) << 11;
-  return flags;
-}
 
 std::optional<std::string> thrown(std::span<const uptr> parameters) { return crash::thrown(parameters); }
 
@@ -647,7 +575,7 @@ thread_local bool t_searching = false;
 
 // search_cut's walk; a fault of its own reads ends it as not cut.
 bool search_cut_walk(const _CONTEXT& from, uptr low, uptr high) noexcept {
-  __try {
+  const auto walk = [&]() noexcept -> bool {
     alignas(16) CONTEXT context = from;
     for (usize depth = 0; depth < kSearchFrames; ++depth) {
       const uptr rsp = static_cast<uptr>(context.Rsp);
@@ -672,9 +600,11 @@ bool search_cut_walk(const _CONTEXT& from, uptr low, uptr high) noexcept {
       }
       if (context.Rip == 0) return false;
     }
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-  }
-  return false;
+    return false;
+  };
+  bool cut = false;
+  ::larp::loader::guarded([&]() noexcept { cut = walk(); });
+  return cut;
 }
 
 }  // namespace

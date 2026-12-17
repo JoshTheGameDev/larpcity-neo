@@ -474,8 +474,8 @@ void clear_list_memo(usize list);
 // read free, another taker may get them and keep its own resources there,
 // which a later take here would retire from under it. Only slots that were
 // taken are emptied.
-template <class T, class Take, class Given>
-std::vector<T> give_back(std::mutex& next_mu, std::vector<bool>& taken, usize kept_count, u32 base, u32 dynamic,
+template <class T, class Mutex, class Take, class Given>
+std::vector<T> give_back(Mutex& next_mu, std::vector<bool>& taken, usize kept_count, u32 base, u32 dynamic,
                          u32 at, u32 n, Take&& take, Given&& given) {
   std::vector<T> old;
   std::lock_guard lock(next_mu);
@@ -492,6 +492,77 @@ std::vector<T> give_back(std::mutex& next_mu, std::vector<bool>& taken, usize ke
   }
   given(count);
   return old;
+}
+
+// ---- What a null slot is ----
+
+// The null descriptor kind resident in a title slot: 0, non-null or a
+// texture-specific null; then a null constant view, a null buffer shader
+// view, a null typed unordered buffer view of unsigned channels, the default
+// null 2D shader view, a null raw unordered buffer view, a null typed
+// unordered buffer view of float channels.
+inline constexpr u8 kNullKindOther = 0, kNullKindCbv = 1, kNullKindBufSrv = 2, kNullKindBufUav = 3,
+                    kNullKindDefaultSrv = 4, kNullKindBufUavRaw = 5, kNullKindBufUavFloat = 6;
+
+// ---- Dynamic slots taken ----
+
+// Takes `n` consecutive dynamic slots under `next_mu` and clears the null
+// descriptor kind each released slot still holds outside that lock, before
+// handing the slot out. `taken` is the per-slot taken state, `next` the
+// search's start, `free_count` the free count and `too_long` the shortest run
+// refused since a slot was given back; `kinds` (if any) marks `taken.size()`
+// slots from `kind_offset` on. `clear(local, kind)` is the device clear of
+// host slot `base + local`; it never runs while `next_mu` is held. The chosen
+// slots read taken before the lock is released until their clear is done, so
+// no other taker can be handed a slot before its clear. Returns the first
+// local index, or none.
+template <class Mutex, class Clear>
+std::optional<u32> take_dynamic(Mutex& next_mu, std::vector<bool>& taken, u32& next,
+                                 std::atomic<u32>& free_count, std::atomic<u32>& too_long,
+                                 std::atomic<u8>* kinds, usize kind_offset, u32 n,
+                                 Clear&& clear) {
+  const u32 dynamic = static_cast<u32>(taken.size());
+  u32 first = 0;
+  {
+    std::lock_guard lock(next_mu);
+    const bool enough =
+        free_count.load(std::memory_order_relaxed) >= n && n < too_long.load(std::memory_order_relaxed);
+    // Search from `next` on, then from the start.
+    u32 run = 0;
+    bool found = false;
+    if (enough) {
+      u32 last = ~u32{0};
+      for (u32 k = 0; k < dynamic; ++k) {
+        const u32 at = next + k < dynamic ? next + k : next + k - dynamic;
+        // A run cannot wrap past the end.
+        if (at != last + 1) run = 0;
+        last = at;
+        run = taken[at] ? 0 : run + 1;
+        if (run == n) {
+          first = at + 1 - n;
+          found = true;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      if (enough && n < too_long.load(std::memory_order_relaxed)) too_long.store(n, std::memory_order_relaxed);
+      return std::nullopt;
+    }
+    for (u32 i = first; i < first + n; ++i) taken[i] = true;
+    free_count.fetch_sub(n, std::memory_order_relaxed);
+    next = (first + n) % dynamic;
+  }
+  if (kinds != nullptr) {
+    for (u32 i = first; i < first + n; ++i) {
+      std::atomic<u8>& marker = kinds[kind_offset + i];
+      if (const u8 kind = marker.load(std::memory_order_relaxed); kind != kNullKindOther) {
+        clear(i, kind);
+        marker.store(kNullKindOther, std::memory_order_relaxed);
+      }
+    }
+  }
+  return first;
 }
 
 // ---- The locks over a heap's made slots ----
@@ -521,15 +592,6 @@ class Stripes {
   bool hash_ = false;
 };
 
-// ---- What a null slot is ----
-
-// The null descriptor kind resident in a title slot: 0, non-null or a
-// texture-specific null; then a null constant view, a null buffer shader
-// view, a null typed unordered buffer view of unsigned channels, the default
-// null 2D shader view, a null raw unordered buffer view, a null typed
-// unordered buffer view of float channels.
-inline constexpr u8 kNullKindOther = 0, kNullKindCbv = 1, kNullKindBufSrv = 2, kNullKindBufUav = 3,
-                    kNullKindDefaultSrv = 4, kNullKindBufUavRaw = 5, kNullKindBufUavFloat = 6;
 [[nodiscard]] u8 null_kind_for(const View& view);
 // Full null kind classification including texture SRV/UAV dimensions (for GPU CopyDescriptors).
 [[nodiscard]] u8 null_kind_for_view(const View& view);

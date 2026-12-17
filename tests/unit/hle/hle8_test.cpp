@@ -60,6 +60,29 @@ TEST(xmem_default_allocator) {
   CHECK(xmem::XMemIsToolsMemAvailable() == 0);
 }
 
+// A 32-bit-address default block honours the alignment its attributes ask
+// for above the host's 64 KiB granularity; an unsatisfiable alignment fails
+// instead of landing at a misaligned address.
+TEST(xmem_default_allocator_honours_32_bit_alignment) {
+  constexpr u64 kAlloc32Bit = u64{1} << 33;
+  constexpr usize kMiB = usize{1} << 20;
+  const u64 aligned_attributes = (u64{21} << 24) | kAlloc32Bit;  // 2 MiB
+  void* const block = xmem::XMemAllocDefault(4096, aligned_attributes);
+  REQUIRE(block != nullptr);
+  CHECK(reinterpret_cast<uptr>(block) < (uptr{1} << 32));
+  CHECK(reinterpret_cast<uptr>(block) % (2 * kMiB) == 0);
+  xmem::XMemFreeDefault(block, aligned_attributes);
+
+  // Below 4 GiB the only 2 GiB-aligned base is 0x80000000; with it taken the
+  // request cannot be satisfied and returns nothing.
+  void* const blocker = VirtualAlloc(reinterpret_cast<void*>(usize{0x8000'0000}), kPage, MEM_RESERVE, PAGE_NOACCESS);
+  const u64 impossible_attributes = (u64{31} << 24) | kAlloc32Bit;  // 2 GiB
+  void* const impossible = xmem::XMemAllocDefault(4096, impossible_attributes);
+  CHECK(impossible == nullptr);
+  if (impossible != nullptr) xmem::XMemFreeDefault(impossible, impossible_attributes);
+  if (blocker != nullptr) CHECK(VirtualFree(blocker, 0, MEM_RELEASE) != 0);
+}
+
 TEST(xmem_virtual_alloc_ranges) {
   // Placed by the host inside the console's range, 2 MiB aligned on request.
   void* a = xmem::XMemVirtualAlloc(nullptr, 4 << 20, MEM_RESERVE | MEM_COMMIT | kPages2M, 3, PAGE_READWRITE | 0x800);
@@ -171,6 +194,178 @@ TEST(xmem_physical_pages) {
   usize zero = 0;
   CHECK(xmem::XMemAllocatePhysicalPages(0, &zero, pages) == 0);
   hle::set_gpu_hooks(before);
+}
+
+TEST(xmem_physical_remap_validates_and_restores) {
+  // A bad page after the first in a remap must fail before changing
+  // anything: the views mapped now stay mapped with their bytes.
+  constexpr usize kPages = 4;
+  void* base = xmem::XMemVirtualAlloc(nullptr, kPages * kPage, MEM_RESERVE | kPages64K, 3, PAGE_READWRITE);
+  REQUIRE(base != nullptr);
+  usize count = kPages;
+  usize pages[kPages] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &count, pages) == 1);
+  REQUIRE(xmem::XMemMapPhysicalPages(base, kPages, pages) == base);
+  for (usize i = 0; i < kPages; ++i) at(base, i)[0] = static_cast<u8>(i + 1);
+
+  const usize bogus = 0x30;
+  const usize mixed[kPages] = {bogus, pages[1], pages[2], pages[3]};
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, mixed) == nullptr);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> shown;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  const bool kept = shown.size() == kPages;
+  CHECK(kept);
+  if (kept) {
+    for (usize i = 0; i < kPages; ++i) {
+      CHECK(shown[i].first == reinterpret_cast<usize>(at(base, i)));
+      CHECK(shown[i].second.second == i);
+      CHECK(at(base, i)[0] == static_cast<u8>(i + 1));
+    }
+  }
+
+  // Nor does a bad page inside a view take that view away.
+  CHECK(xmem::XMemMapPhysicalPages(at(base, 1), 1, &bogus) == nullptr);
+  shown.clear();
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  CHECK(shown.size() == kPages);
+  if (shown.size() == kPages) CHECK(at(base, 1)[0] == 2 && at(base, 3)[0] == 4);
+
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, nullptr) == base);
+  CHECK(xmem::XMemFreePhysicalPages(kPages, pages) == 1);
+}
+
+TEST(xmem_physical_remap_reports_a_failed_fragment_remap) {
+  // Clearing a page in the middle remaps the parts of its view on both
+  // sides: if a fragment cannot be mapped, the clear fails and the original
+  // view is put back with its bytes.
+  constexpr usize kPages = 4;
+  void* base = xmem::XMemVirtualAlloc(nullptr, kPages * kPage, MEM_RESERVE | kPages64K, 3, PAGE_READWRITE);
+  REQUIRE(base != nullptr);
+  usize count = kPages;
+  usize pages[kPages] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &count, pages) == 1);
+  REQUIRE(xmem::XMemMapPhysicalPages(base, kPages, pages) == base);
+  for (usize i = 0; i < kPages; ++i) at(base, i)[0] = static_cast<u8>(i + 1);
+
+  xmem::detail::fail_host_maps_for_tests(1);
+  CHECK(xmem::XMemMapPhysicalPages(at(base, 1), 1, nullptr) == nullptr);
+  xmem::detail::fail_host_maps_for_tests(0);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> shown;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  const bool kept = shown.size() == kPages;
+  CHECK(kept);
+  if (kept) {
+    for (usize i = 0; i < kPages; ++i) {
+      CHECK(shown[i].first == reinterpret_cast<usize>(at(base, i)));
+      CHECK(shown[i].second.second == i);
+      CHECK(at(base, i)[0] == static_cast<u8>(i + 1));
+    }
+  }
+
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, nullptr) == base);
+  CHECK(xmem::XMemFreePhysicalPages(kPages, pages) == 1);
+}
+
+TEST(xmem_physical_remap_keeps_a_view_when_host_unmap_fails) {
+  // A host unmap failure leaves the view mapped and tracked, and the remap
+  // fails after restoring it.
+  constexpr usize kPages = 4;
+  void* base = xmem::XMemVirtualAlloc(nullptr, kPages * kPage, MEM_RESERVE | kPages64K, 3, PAGE_READWRITE);
+  REQUIRE(base != nullptr);
+  usize count = kPages + 1;
+  usize pages[kPages + 1] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &count, pages) == 1);
+  REQUIRE(xmem::XMemMapPhysicalPages(base, kPages, pages) == base);
+  for (usize i = 0; i < kPages; ++i) at(base, i)[0] = static_cast<u8>(i + 1);
+
+  xmem::detail::fail_host_unmaps_for_tests(1);
+  CHECK(xmem::XMemMapPhysicalPages(base, 1, &pages[kPages]) == nullptr);
+  xmem::detail::fail_host_unmaps_for_tests(0);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> shown;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  const bool kept = shown.size() == kPages;
+  CHECK(kept);
+  if (kept) {
+    for (usize i = 0; i < kPages; ++i) {
+      CHECK(shown[i].first == reinterpret_cast<usize>(at(base, i)));
+      CHECK(shown[i].second.second == i);
+      CHECK(at(base, i)[0] == static_cast<u8>(i + 1));
+    }
+  }
+
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, nullptr) == base);
+  CHECK(xmem::XMemFreePhysicalPages(kPages + 1, pages) == 1);
+}
+
+TEST(xmem_physical_remap_keeps_a_view_when_a_join_unmap_fails) {
+  // Joining a neighbouring view lifts it first: if the host does not unmap
+  // it, the view stays mapped and tracked and the new mapping fails.
+  constexpr usize kPages = 4;
+  void* base = xmem::XMemVirtualAlloc(nullptr, kPages * kPage, MEM_RESERVE | kPages64K, 3, PAGE_READWRITE);
+  REQUIRE(base != nullptr);
+  usize count = kPages;
+  usize pages[kPages] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &count, pages) == 1);
+  REQUIRE(xmem::XMemMapPhysicalPages(base, 2, pages) == base);
+  at(base, 0)[0] = 0x51;
+  at(base, 1)[0] = 0x52;
+
+  xmem::detail::fail_host_unmaps_for_tests(1);
+  CHECK(xmem::XMemMapPhysicalPages(at(base, 2), 2, pages + 2) == nullptr);
+  xmem::detail::fail_host_unmaps_for_tests(0);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> shown;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  CHECK(shown.size() == 2);
+  if (shown.size() == 2) {
+    for (usize i = 0; i < 2; ++i) {
+      CHECK(shown[i].first == reinterpret_cast<usize>(at(base, i)));
+      CHECK(shown[i].second.second == i);
+    }
+    CHECK(at(base, 0)[0] == 0x51 && at(base, 1)[0] == 0x52);
+  }
+
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, nullptr) == base);
+  CHECK(xmem::XMemFreePhysicalPages(kPages, pages) == 1);
+}
+
+TEST(xmem_physical_remap_rolls_back_when_commit_and_cleanup_unmap_fail) {
+  constexpr usize kPages = 4;
+  void* base = xmem::XMemVirtualAlloc(nullptr, kPages * kPage, MEM_RESERVE | kPages64K, 3, PAGE_READWRITE);
+  REQUIRE(base != nullptr);
+  usize count = kPages;
+  usize pages[kPages] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &count, pages) == 1);
+  usize replacement_count = kPages;
+  usize replacement[kPages] = {};
+  REQUIRE(xmem::XMemAllocatePhysicalPages(0, &replacement_count, replacement) == 1);
+  REQUIRE(xmem::XMemMapPhysicalPages(base, kPages, pages) == base);
+  for (usize i = 0; i < kPages; ++i) at(base, i)[0] = static_cast<u8>(i + 1);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> original;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, original));
+  REQUIRE(original.size() == kPages);
+  const usize section = original[0].second.first;
+
+  xmem::detail::fail_host_commits_for_tests(1);
+  xmem::detail::fail_host_unmaps_after_for_tests(1, 1);
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, replacement) == nullptr);
+  xmem::detail::fail_host_commits_for_tests(0);
+  xmem::detail::fail_host_unmaps_for_tests(0);
+  std::vector<std::pair<usize, std::pair<usize, usize>>> shown;
+  CHECK(xmem::detail::mapped_pages(reinterpret_cast<usize>(base), reinterpret_cast<usize>(base) + kPages * kPage, shown));
+  const bool kept = shown.size() == kPages;
+  CHECK(kept);
+  if (kept) {
+    for (usize i = 0; i < kPages; ++i) {
+      CHECK(shown[i].first == reinterpret_cast<usize>(at(base, i)));
+      CHECK(shown[i].second.first == section);
+      CHECK(shown[i].second.second == i);
+      CHECK(at(base, i)[0] == static_cast<u8>(i + 1));
+    }
+  }
+
+  CHECK(xmem::XMemMapPhysicalPages(base, kPages, nullptr) == base);
+  CHECK(xmem::XMemFreePhysicalPages(kPages, pages) == 1);
+  CHECK(xmem::XMemFreePhysicalPages(kPages, replacement) == 1);
 }
 
 TEST(xmem_working_set_and_transfer) {

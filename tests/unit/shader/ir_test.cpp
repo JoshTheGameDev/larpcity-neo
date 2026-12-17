@@ -1,7 +1,11 @@
 // The SSA form of small native programs: value numbering, the old-value read
 // of a masked VGPR write, a parked scalar's move, a branch to the entry.
 // The transforms are checked against the Rust by `refdiff ir`.
+#include <algorithm>
+#include <array>
 #include <cstring>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "check.h"
@@ -59,6 +63,24 @@ TEST(ir_build_straight_line) {
   CHECK(b.insts[5].name() == "s_endpgm" && b.insts[5].reads.empty() && b.insts[5].writes.empty());
   CHECK(!ir::without_early_outs(*p) && !ir::without_skips(*p, true) && ir::left(*p).empty());
   CHECK(ir::ways(*p) == std::vector<std::optional<ir::Way>>(1));
+}
+
+TEST(ir_self_swap_writes_its_destination_once) {
+  // v_add_f32 v1, v2, v3; v_swap_b32 v1, v1; v_add_f32 v2, v1, v1; s_endpgm.
+  // The self-swap's two operands are one destination: one SSA value, which the next read selects.
+  const auto p = ir::build(bytes({0x0602'0702, 0x7E02'CB01, 0x0604'0301, 0xBF81'0000}), false, 4);
+  REQUIRE(p);
+  REQUIRE(p->blocks.size() == 1);
+  const auto& insts = p->blocks[0].insts;
+  REQUIRE(insts.size() == 4);
+  const auto& swap = insts[1];
+  CHECK(swap.name() == "v_swap_b32");
+  REQUIRE(swap.writes.size() == 1);
+  CHECK(swap.writes[0].first == ir::Reg::v(1));
+  const auto written = swap.write(ir::Reg::v(1));
+  REQUIRE(written);
+  CHECK(insts[2].read(ir::Reg::v(1)) == written);
+  CHECK(written != insts[0].write(ir::Reg::v(1)));
 }
 
 TEST(ir_build_branch_to_entry) {
@@ -148,4 +170,129 @@ TEST(ir_reused_pair_falls_back_when_definitions_or_code_space_run_out) {
   };
   unchanged(1, 63);  // More saves than the per-lane bitset admits.
   unchanged(3, 42);  // 126 pairs cannot all get two private scalar codes.
+}
+
+namespace {
+constexpr u32 hwreg(u32 id, u32 offset, u32 width) { return id | offset << 6 | (width - 1) << 11; }
+constexpr u32 kMed3 = 0xD557'0000, kMed3Sources = 0x040E'0501;
+}  // namespace
+
+TEST(ir_mode_ieee_is_a_register_only_where_the_program_writes_it) {
+  const std::array<u32, 2> set_ieee{0xBA80'0000u | hwreg(1, 9, 1), 1};
+  const std::array<u32, 2> set_other{0xBA80'0000u | hwreg(1, 4, 5), 0};
+  const auto build = [](std::initializer_list<u32> words) {
+    auto p = ir::build(bytes(words), false, 8);
+    CHECK(p.has_value());
+    return p.value_or(ir::Program{});
+  };
+  const auto reads_mode = [](const ir::Program& p) {
+    for (const auto& block : p.blocks)
+      for (const auto& inst : block.insts)
+        if (inst.name() == "v_med3_f32") return inst.read(ir::Reg::mode_ieee()).has_value();
+    return false;
+  };
+  const auto writes_mode = [](const ir::Program& p) {
+    for (const auto& block : p.blocks)
+      for (const auto& inst : block.insts)
+        if (inst.write(ir::Reg::mode_ieee())) return true;
+    return false;
+  };
+  const auto without = build({kMed3, kMed3Sources, 0xBF81'0000});
+  CHECK(!reads_mode(without) && !writes_mode(without));
+  const auto other = build({set_other[0], set_other[1], kMed3, kMed3Sources, 0xBF81'0000});
+  CHECK(!reads_mode(other) && !writes_mode(other));
+  const auto wrote = build({set_ieee[0], set_ieee[1], kMed3, kMed3Sources, 0xBF81'0000});
+  CHECK(reads_mode(wrote) && writes_mode(wrote));
+  const auto covered = build({0xBA80'0000u | hwreg(1, 8, 2), 2, kMed3, kMed3Sources, 0xBF81'0000});
+  CHECK(reads_mode(covered) && writes_mode(covered));
+  CHECK(ir::Reg::mode_ieee() > ir::Reg::v(255) && !ir::Reg::mode_ieee().is_v() && !ir::Reg::mode_ieee().is_s());
+}
+
+TEST(ir_mode_ieee_survives_a_live_exec_skip) {
+  // execz selects the original value or the SGPR-derived value for the whole wave. Both MED3 and s_getreg
+  // consume that same join.
+  const u32 mode = hwreg(1, 9, 1);
+  const auto code = bytes({
+      0xBA80'0000u | mode, 0,  // s_setreg_imm32_b32 MODE.IEEE, 0
+      0x7D88'0000,             // v_cmp_gt_u32 vcc, s0, v0
+      0xBE8C'246A,             // s_and_saveexec_b64 s[12:13], vcc
+      0xBF88'0002,             // s_cbranch_execz restore
+      0xB983'0000u | mode,     // s_setreg_b32 MODE.IEEE, s3
+      0xBF80'0007,             // s_nop 7
+      0xBEFE'040C,             // restore: s_mov_b64 exec, s[12:13]
+      kMed3, kMed3Sources,
+      0xB906'0000u | mode,     // s_getreg_b32 s6, MODE.IEEE
+      0xBF81'0000,
+  });
+  const auto program = ir::build(code, true, 8);
+  REQUIRE(program.has_value());
+  const auto& join = program->blocks.back();
+  const ir::Phi* phi = nullptr;
+  for (const auto& candidate : join.phis)
+    if (candidate.reg == ir::Reg::mode_ieee()) phi = &candidate;
+  REQUIRE(phi != nullptr);
+  CHECK(phi->args.size() == 2);
+  for (const std::string_view name : {"v_med3_f32", "s_getreg_b32"}) {
+    const auto it = std::ranges::find_if(join.insts, [&](const ir::Inst& inst) { return inst.name() == name; });
+    REQUIRE(it != join.insts.end());
+    CHECK(it->read(ir::Reg::mode_ieee()) == std::optional<ir::Value>(phi->value));
+  }
+  CHECK(!ir::without_skips(*program, true).has_value());
+}
+
+TEST(ir_refuses_reserved_scalar_destinations) {
+  // An 8-bit VALU destination field can encode codes 128-255, which name no
+  // machine register and are only for scalars parked by unspill.
+  const auto refused = [&](const std::vector<u8>& code) {
+    const auto p = ir::build(code, false, 32);
+    CHECK(!p.has_value());
+    if (!p) CHECK(p.error() == shader::ShaderError::isa(0, "register range out of bounds"));
+  };
+  // VOP3 v_readlane_b32 s200, v0, 0.
+  refused(bytes({0xD400'0000u | (0x360u << 16) | 200u, 256u | (128u << 9), kEnd}));
+  // VOP1 v_readfirstlane_b32 s200, v0.
+  refused(bytes({0x7E00'0000u | (200u << 17) | (0x02u << 9) | 256u, kEnd}));
+  // VOP3 v_cmp_eq_u32 s200, v0, v2 (one-dword mask in wave32).
+  refused(bytes({0xD400'0000u | (0xC2u << 16) | 200u, 256u | (258u << 9), kEnd}));
+}
+
+TEST(ir_keeps_last_machine_scalar_destination) {
+  // VOP3 v_readlane_b32 s127, v0, 0: code 127 is the last machine scalar.
+  const auto p =
+      ir::build(bytes({0xD400'0000u | (0x360u << 16) | 127u, 256u | (128u << 9), kEnd}), false, 32);
+  REQUIRE(p.has_value());
+  bool wrote = false;
+  for (const auto& b : p->blocks)
+    for (const auto& i : b.insts)
+      for (const auto& w : i.writes) wrote |= w.first == ir::Reg::s(127);
+  CHECK(wrote);
+}
+
+TEST(ir_parked_scalar_above_machine_codes) {
+  // Loads mark every machine scalar code used, so unspill parks at kParked
+  // (128), which the scalar move it makes still accepts.
+  std::vector<u32> words;
+  for (u32 sdata = 0; sdata < 112; sdata += 16) {
+    words.push_back(0xF400'0000u | (4u << 18) | (sdata << 6));
+    words.push_back(125u << 25);
+  }
+  words.push_back(0xF400'0000u | (3u << 18) | (112u << 6));
+  words.push_back(125u << 25);
+  words.push_back(0xF400'0000u | (2u << 18) | (120u << 6));
+  words.push_back(125u << 25);
+  // v_writelane_b32 v1, s0, 0; v_readlane_b32 s0, v1, 0.
+  words.push_back(0xD400'0000u | (0x361u << 16) | 1u);
+  words.push_back(128u << 9);
+  words.push_back(0xD400'0000u | (0x360u << 16));
+  words.push_back(257u | (128u << 9));
+  words.push_back(kEnd);
+  std::vector<u8> code(words.size() * 4);
+  std::memcpy(code.data(), words.data(), code.size());
+  const auto p = ir::build(code, false, 32);
+  REQUIRE(p.has_value());
+  bool parked = false;
+  for (const auto& b : p->blocks)
+    for (const auto& i : b.insts)
+      for (const auto& w : i.writes) parked |= w.first == ir::Reg::s(128);
+  CHECK(parked);
 }

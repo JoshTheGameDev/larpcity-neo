@@ -88,6 +88,15 @@ std::string listed(u64 mask) {
   return out;
 }
 
+bool ascii_ieq(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (usize i = 0; i < a.size(); ++i) {
+    const char c = a[i] >= 'A' && a[i] <= 'Z' ? static_cast<char>(a[i] + ('a' - 'A')) : a[i];
+    if (c != b[i]) return false;
+  }
+  return true;
+}
+
 // The `n` bytes of `bytes` at `at` as a number (little-endian).
 u64 word(std::span<const u8> bytes, usize at, usize n) noexcept {
   u64 v = 0;
@@ -448,6 +457,68 @@ void said(u64 mask, std::optional<u64> host, bool done) {
 }
 
 }  // namespace
+
+std::optional<u64> audio_affinity_mask(std::span<const std::pair<u8, u64>> cores, u64 allowed,
+                                       AudioCores policy) noexcept {
+  if (policy == AudioCores::All || allowed == 0 || cores.empty()) return std::nullopt;
+  u8 fastest = 0;
+  for (const auto& [efficiency, mask] : cores) {
+    if (mask != 0) fastest = std::max(fastest, efficiency);
+  }
+  u64 selected = 0;
+  for (const auto& [efficiency, mask] : cores) {
+    if (efficiency != fastest) continue;
+    const u64 available = mask & allowed;
+    if (policy == AudioCores::Fast) {
+      selected |= available;
+    } else if (available != 0) {
+      selected |= u64{1} << std::countr_zero(available);
+    }
+  }
+  if (selected == 0 || selected == allowed) return std::nullopt;
+  return selected;
+}
+
+void audio_thread() {
+  static const std::optional<u64> mask = []() -> std::optional<u64> {
+    const std::optional<std::string> raw = environment("LARP_AUDIO_CORES");
+    AudioCores policy = AudioCores::Fast;
+    if (raw) {
+      const std::string_view value = switches::detail::trimmed(*raw);
+      if (ascii_ieq(value, "all")) {
+        policy = AudioCores::All;
+      } else if (ascii_ieq(value, "primary")) {
+        policy = AudioCores::Primary;
+      } else if (!ascii_ieq(value, "fast")) {
+        LARP_LOG(Warn, "hle.placement", "LARP_AUDIO_CORES: expected fast, primary or all; using fast",
+                 log_arg("value", value));
+      }
+    } else if (mode() != Mode::Fast && mode() != Mode::Ccd) {
+      // With no audio-specific setting, follow the title-placement switch.
+      return std::nullopt;
+    }
+    if (policy == AudioCores::All) return std::nullopt;
+    const ClassedCores found = classed_cores();
+    if (!found) return std::nullopt;
+    void* const process = LARP_HLE_HOST("kernel32.dll", "GetCurrentProcess", void*())();
+    usize allowed = 0;
+    usize system = 0;
+    const auto get = LARP_HLE_HOST("kernel32.dll", "GetProcessAffinityMask", i32(void*, usize*, usize*));
+    if (get(process, &allowed, &system) == 0) return std::nullopt;
+    const std::optional<u64> selected = audio_affinity_mask(*found, static_cast<u64>(allowed), policy);
+    if (selected) {
+      LARP_LOG(Info, "hle.placement", "audio worker affinity selected from the fastest physical cores",
+               log_arg("policy", std::string_view(policy == AudioCores::Primary ? "primary" : "fast")),
+               log_arg("processors", listed(*selected)));
+    }
+    return selected;
+  }();
+  if (!mask) return;
+  const auto set = LARP_HLE_HOST("kernel32.dll", "SetThreadAffinityMask", uptr(void*, uptr));
+  if (set(current_thread(), static_cast<uptr>(*mask)) == 0) {
+    LARP_LOG_ONCE(Warn, "hle.placement", "the host refused audio worker affinity");
+  }
+}
 
 void start() {
   if (bound_to()) {

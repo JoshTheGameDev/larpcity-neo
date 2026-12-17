@@ -330,7 +330,7 @@ std::optional<CardPlan> card_before(Host& host, std::span<const Declared> back, 
         shadow::counters().card_stats[1].fetch_add(ranges.size(), std::memory_order_relaxed);
       };
       // All copies first, then one barrier, then all passes.
-      std::vector<Transition> barriers;
+      SmallBatch<Transition, 8> barriers;
       for (const auto& [shadow, ranges] : dirty) {
         const auto sides = shadow->card_sides();
         if (!sides) continue;
@@ -340,7 +340,7 @@ std::optional<CardPlan> card_before(Host& host, std::span<const Declared> back, 
                                         static_cast<u32>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)});
         }
       }
-      if (!barriers.empty()) k.transitions(list, barriers);
+      if (!barriers.empty()) k.transitions(list, barriers.view());
       for (const auto& entry : dirty) {
         const ShadowRef& shadow = entry.first;
         const std::vector<Range>& ranges = entry.second;

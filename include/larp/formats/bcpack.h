@@ -70,6 +70,9 @@ namespace detail {
 // little-endian hosts. Mode 0 always takes the original scalar reconstruction.
 // Outside tests LARP_BCPACK_PACKED=1 opts into the packed path.
 void lanes_for_tests(int which) noexcept;
+// For the tests: the retained records buffer (empty until a decode runs on
+// this thread).
+[[nodiscard]] std::span<u8> records_for_tests() noexcept;
 }  // namespace detail
 
 }  // namespace larp::bcpack

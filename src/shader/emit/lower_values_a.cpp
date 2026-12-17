@@ -161,6 +161,11 @@ V Lower::src(const ir::Inst& inst, usize k) {
   if (k >= v->src.size()) fail("a missing operand");
   const Operand op = v->src[k];
   if ((v->abs >> k & 1) != 0 || (v->neg >> k & 1) != 0) fail("integer operand modifiers");
+  return src_bits(inst, k, op);
+}
+
+// The raw selected operand before applying any source modifiers.
+V Lower::src_bits(const ir::Inst& inst, usize k, const Operand& op) {
   if (src0_ && k == 0) return *src0_;
   const V x = operand(inst, op);
   if (const auto s = sdwa_src(inst, k)) return select_bits(x, s->first, s->second);
@@ -310,7 +315,7 @@ V Lower::rcp_rounded(V a, V r) {
 }
 
 // `f` narrowed to an f16 in the low bits as the console's 16-bit float results are:
-// rounded as MODE's field for them says at this point (`round16`), toward zero
+// rounded as MODE's field for them says at this point (`FloatMode`), toward zero
 // where the program set that (the title does around its 16-bit interpolation), else
 // to nearest even (`f16_bits`). (`f` is an f32 result of halves here;
 // rounding it again to 16 bits gives the rounding of the exact result, 24 bits being
@@ -319,7 +324,7 @@ V Lower::rcp_rounded(V a, V r) {
 // set it differently join, or a write of a register), rounds to nearest even; the
 // title has neither.
 V Lower::f16_narrow(V f) {
-  const bool rtz = mode16_ == std::optional<u8>(u8{3});
+  const bool rtz = float_mode_.round16 == std::optional<u8>(u8{3});
   return f16_bits(f, rtz);
 }
 
@@ -477,15 +482,20 @@ V Lower::is_nan_f32(V f) {
   return s_.m.cmp(c, pred::kIugt, abs, inf);
 }
 
+// Numeric median given the first pair's minimum, which MED3's NaN path also uses.
+V Lower::median_with_pair_min(V a, V b, V third, V lo) {
+  const V hi = binary(35, a, b);
+  const V t = binary(36, hi, third);
+  return binary(35, lo, t);
+}
+
 // The median of three. With a NaN among them the hardware gives the
 // minimum of the three instead (the host's minimum skips NaNs, so that
 // is the smallest number among them).
 V Lower::med3(V a, V b, V third) {
   const usize c = cur_;
   const V lo = binary(36, a, b);
-  const V hi = binary(35, a, b);
-  const V t = binary(36, hi, third);
-  const V median = binary(35, lo, t);
+  const V median = median_with_pair_min(a, b, third, lo);
   const V least = binary(36, lo, third);
   const V nan_a = is_nan_f32(a);
   const V nan_b = is_nan_f32(b);
@@ -493,6 +503,141 @@ V Lower::med3(V a, V b, V third) {
   const V nan_ab = s_.m.bin(c, Bin::Or, nan_a, nan_b);
   const V nan = s_.m.bin(c, Bin::Or, nan_ab, nan_3);
   return s_.m.select(c, nan, least, median);
+}
+
+std::array<V, 3> Lower::med3_ieee_words(const ir::Inst& inst) {
+  const auto* v = std::get_if<gfx10::Valu>(&inst.fields);
+  if (v == nullptr) panic("unreachable");
+  const usize c = cur_;
+  const V abs_mask = s_.m.i32_const(0x7FFF'FFFF);
+  const V sign = s_.m.i32_const(0x8000'0000);
+  const auto source = [&](usize k) -> V {
+    // Floating arithmetic in a negation could itself quiet a signaling NaN.
+    if (k >= v->src.size()) fail("a missing operand");
+    const Operand op = v->src[k];
+    V bits = src_bits(inst, k, op);
+    if ((v->abs >> k & 1) != 0) bits = s_.m.bin(c, Bin::And, bits, abs_mask);
+    if ((v->neg >> k & 1) != 0) bits = s_.m.bin(c, Bin::Xor, bits, sign);
+    return bits;
+  };
+  const V first = source(0);
+  const V second = source(1);
+  const V third = source(2);
+  return {first, second, third};
+}
+
+// With MODE.IEEE set, each min in MED3's NaN path takes a signaling NaN first and quiets it. With two NaNs of
+// equal priority it takes the first.
+V Lower::med3_ieee(std::array<V, 3> words) {
+  const usize c = cur_;
+  const V abs_mask = s_.m.i32_const(0x7FFF'FFFF);
+  const V a = as_float(words[0]);
+  const V b = as_float(words[1]);
+  const V third = as_float(words[2]);
+  const V lo = binary(36, a, b);
+
+  const V inf = s_.m.i32_const(0x7F80'0000);
+  std::array<V, 3> abs{};
+  for (usize k = 0; k < 3; ++k) abs[k] = s_.m.bin(c, Bin::And, words[k], abs_mask);
+  std::array<V, 3> nans{};
+  for (usize k = 0; k < 3; ++k) nans[k] = s_.m.cmp(c, pred::kIugt, abs[k], inf);
+  const V nan_a = nans[0];
+  const V nan_b = nans[1];
+  const V nan_c = nans[2];
+  const V nan_ab = s_.m.bin(c, Bin::Or, nan_a, nan_b);
+  const V any_nan = s_.m.bin(c, Bin::Or, nan_ab, nan_c);
+  // Take the payload and quieting path only on lanes with a NaN input.
+  const usize numeric = s_.m.new_block();
+  const usize unordered = s_.m.new_block();
+  const usize join = s_.m.new_block();
+  s_.m.terminate(c, Term::cond_br(any_nan, unordered, numeric));
+
+  cur_ = numeric;
+  V median = median_with_pair_min(a, b, third, lo);
+  median = as_int(median);
+  s_.m.terminate(numeric, Term::br(join));
+
+  cur_ = unordered;
+  const usize u = unordered;
+  const V qnan_min = s_.m.i32_const(0x7FC0'0000);
+  const V quiet_bit = s_.m.i32_const(0x0040'0000);
+  std::array<V, 3> snan{};
+  for (usize k = 0; k < 3; ++k) {
+    const V below_quiet = s_.m.cmp(u, pred::kIult, abs[k], qnan_min);
+    snan[k] = s_.m.bin(u, Bin::And, nans[k], below_quiet);
+  }
+  const V snan_a = snan[0];
+  const V snan_b = snan[1];
+  const V snan_c = snan[2];
+
+  const V snan_pair = s_.m.bin(u, Bin::Or, snan_a, snan_b);
+  const V both_nan = s_.m.bin(u, Bin::And, nan_a, nan_b);
+  const V first_is_nan = s_.m.bin(u, Bin::Or, snan_pair, both_nan);
+  V first_nan = s_.m.select(u, snan_b, words[1], words[0]);
+  first_nan = s_.m.select(u, snan_a, words[0], first_nan);
+  first_nan = s_.m.bin(u, Bin::Or, first_nan, quiet_bit);
+  const V lo_bits = as_int(lo);
+  V first = s_.m.select(u, first_is_nan, first_nan, lo_bits);
+  first = as_float(first);
+
+  V least = binary(36, first, third);
+  least = as_int(least);
+  const V both_nan_c = s_.m.bin(u, Bin::And, first_is_nan, nan_c);
+  least = s_.m.select(u, both_nan_c, first_nan, least);
+  const V quiet_third = s_.m.bin(u, Bin::Or, words[2], quiet_bit);
+  least = s_.m.select(u, snan_c, quiet_third, least);
+  s_.m.terminate(unordered, Term::br(join));
+
+  cur_ = join;
+  const V result = s_.m.phi(join, s_.t.i32);
+  s_.m.set_phi(result, {{median, numeric}, {least, unordered}});
+  return as_float(result);
+}
+
+// The same MODE.IEEE value supplies both MED3 and the guest's readback.
+V Lower::ieee_mode_value(const ir::Inst& inst) {
+  switch (float_mode_.ieee.kind) {
+    case IeeeMode::Fixed:
+      return s_.m.i32_const(float_mode_.ieee.on ? 1 : 0);
+    case IeeeMode::Runtime:
+      return i32_of(some_or(inst.read(ir::Reg::mode_ieee()), "an untracked MODE.IEEE"));
+    case IeeeMode::Unknown:
+      break;
+  }
+  fail("initial HW_REG_MODE.IEEE");
+}
+
+V Lower::med3_runtime_ieee(const ir::Inst& inst, u8 omod) {
+  const V mode = ieee_mode_value(inst);
+  // Materialize both sets of sources in the common block, before either arm can populate a shared cache of
+  // lazily lowered operands.
+  const std::array<V, 3> words = med3_ieee_words(inst);
+  const V a = fsrc(inst, 0);
+  const V b = fsrc(inst, 1);
+  const V third = fsrc(inst, 2);
+  const V zero = s_.m.i32_const(0);
+  const V enabled = s_.m.cmp(cur_, pred::kNe, mode, zero);
+  const usize on = s_.m.new_block();
+  const usize off = s_.m.new_block();
+  const usize join = s_.m.new_block();
+  s_.m.terminate(cur_, Term::cond_br(enabled, on, off));
+
+  cur_ = off;
+  V value = med3(a, b, third);
+  value = float_scale(value, omod);
+  const V off_bits = as_int(value);
+  s_.m.terminate(off, Term::br(join));
+
+  cur_ = on;
+  value = med3_ieee(words);
+  const V on_bits = as_int(value);
+  const usize on_tail = cur_;
+  s_.m.terminate(on_tail, Term::br(join));
+
+  cur_ = join;
+  const V result = s_.m.phi(join, s_.t.i32);
+  s_.m.set_phi(result, {{on_bits, on_tail}, {off_bits, off}});
+  return as_float(result);
 }
 
 // `a - floor(a)`, which on the hardware never reaches 1.0: where it

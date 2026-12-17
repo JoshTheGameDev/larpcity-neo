@@ -154,6 +154,19 @@ TEST(gfx_bytes_that_are_no_movie_are_not_parsed) {
   CHECK(!Movie::parse({}).has_value());
 }
 
+TEST(gfx_movie_without_an_end_tag_is_truncated) {
+  const Bytes truncated = movie({tag(gfx::DEFINE_SPRITE, {1, 2, 3, 4})});
+  CHECK(!Movie::parse(truncated).has_value());
+}
+
+TEST(gfx_sprite_without_an_end_tag_is_truncated) {
+  const Bytes own = tag(gfx::SHOW_FRAME, {});
+  const Bytes truncated = movie({tag(gfx::DEFINE_SPRITE, cat({{1, 0, 1, 0}, own})), tag(gfx::END, {})});
+  const auto parsed = Movie::parse(truncated);
+  REQUIRE(parsed.has_value());
+  CHECK(!parsed->sprites().has_value());
+}
+
 TEST(gfx_replacing_a_shape_keeps_every_other_tag_and_fixes_the_length) {
   const Bytes sprite = tag(gfx::DEFINE_SPRITE, {1, 0, 1, 0});
   const Bytes kept = tag(gfx::DEFINE_SHAPE_3, {8, 0, 0xAA});

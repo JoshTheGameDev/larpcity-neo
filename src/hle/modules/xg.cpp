@@ -251,6 +251,7 @@ Hresult tiling(Computer* c, u32* tiles, PackedMips* packed, std::array<u32, 3>* 
   const tex::Layout& l = c->texture.planes[0].layout;
   if (l.alignment != kTile) return kFail;
   if (l.thick) return kNotImpl;
+  if (count != nullptr && *count != 0 && out == nullptr) return kInvalidArg;
   const u32 standard = l.first_tail_mip;
   const bool tail = standard < c->mips;
   u64 tail_tiles = 0;

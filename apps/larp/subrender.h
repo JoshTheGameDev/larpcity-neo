@@ -58,6 +58,30 @@ struct ParticleArray {
 // set where the text is no count from the build's to `most`.
 [[nodiscard]] std::optional<usize> asked(std::optional<std::string_view> text, usize most, bool* bad) noexcept;
 
+// The added threads' texture state records (`track_cell`) and shadow views
+// (`shadow_view`) are kept in maps split in kShards parts, each with its
+// own lock, and each thread keeps the ones it looked up in a table of its
+// own, of kTrackSlots and kShadowSlots slots, which it reads with no lock
+// (upstream #2697). Powers of two.
+inline constexpr usize kShards = 64;
+inline constexpr usize kTrackSlots = 2048;
+inline constexpr usize kShadowSlots = 512;
+// Where an address goes among the parts and the slots: a multiply by the
+// golden ratio with its high bits folded down, so that addresses a power
+// of two apart (1 or 4 KiB) do not all fall on one.
+[[nodiscard]] constexpr usize spread(uptr x) noexcept {
+  const u64 h = (static_cast<u64>(x) >> 4) * 0x9E37'79B9'7F4A'7C15;
+  return static_cast<usize>(h ^ (h >> 32) ^ (h >> 16));
+}
+// The same for a shadow view's key: the row, the thread and the target.
+[[nodiscard]] constexpr usize spread_shadow(uptr row, uptr thread, uptr index) noexcept {
+  const u64 h = ((spread(row) ^ (static_cast<u64>(thread) * 0x517C'C1B7'2722'0A95)) * 0x9E37'79B9'7F4A'7C15) ^ index;
+  return static_cast<usize>(h ^ (h >> 32) ^ (h >> 16));
+}
+// What the title's clearing of a state record it just allocated (`entry`)
+// does to the added threads' cells of it: they are cleared in place.
+void track_cleared(uptr entry);
+
 }  // namespace detail
 
 }  // namespace larp::app::subrender

@@ -6,6 +6,7 @@
 
 #include <d3d12.h>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/cardzones.h"
 #include "larp/gpu/descriptor_stage.h"
 #include "larp/gpu/dlssfg.h"
@@ -68,6 +69,7 @@ ExecuteCalls real_execute_calls() noexcept {
     return fence;
   };
   r.wait = [](void* queue, ID3D12Fence* fence, u64 value) {
+    LARP_ZONE("queue wait for fence");
     return checked_queue_call(queue, [&] { return q(queue)->Wait(fence, value); }, checked);
   };
   r.signal = [](void* queue, ID3D12Fence* fence, u64 value) {
@@ -80,6 +82,7 @@ ExecuteCalls real_execute_calls() noexcept {
     return checked_queue_call(queue, [&] { return q(queue)->Signal(fence, value); }, status);
   };
   r.execute = [](void* queue, std::span<ID3D12CommandList* const> lists) {
+    LARP_ZONE("host ExecuteCommandLists");
     const auto guard = lock_if_graphics(queue);
     q(queue)->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
   };
@@ -124,6 +127,7 @@ ExecuteCalls real_execute_calls() noexcept {
 void fill_execute_hooks() noexcept {
   queue::QueueHooks qh = queue::queue_hooks();
   qh.host_execute = [](std::span<const queue::This> lists) {
+    LARP_ZONE("title thread ExecuteCommandLists");
     Host* h = host();
     if (h == nullptr) return;
     std::vector<const list::HostList*> runs;
@@ -132,11 +136,13 @@ void fill_execute_hooks() noexcept {
     execute(*h, runs);
   };
   qh.host_execute_taken = [](const queue::Taken& taken) {
+    LARP_ZONE("title thread ExecuteCommandLists (taken lists)");
     Host* h = host();
     if (h == nullptr) return;
     execute(*h, in_order(taken));
   };
   qh.host_execute_late = [](queue::Taken taken, u32 kind, std::array<u64, 2> after) {
+    LARP_ZONE("late thread ExecuteCommandLists");
     Host* h = host();
     if (h == nullptr) return;
     execute_late(*h, std::move(taken), queues::for_kind(kind), after);

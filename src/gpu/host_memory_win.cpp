@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/bufobj.h"
 #include "larp/gpu/regions.h"
 #include "larp/gpu/shadow_copy.h"
@@ -48,7 +49,10 @@ bool real_query(const u8* at, MemoryInfo* out) {
   return true;
 }
 
-u32 real_wait(void* event, u32 ms) { return WaitForSingleObject(static_cast<HANDLE>(event), ms); }
+u32 real_wait(void* event, u32 ms) {
+  LARP_ZONE("wait for card event");
+  return WaitForSingleObject(static_cast<HANDLE>(event), ms);
+}
 
 bool real_touches_taken(usize at, usize len) { return regions::touches_taken(at, len); }
 void real_stale_read(usize at, usize len, const std::source_location& from) { regions::stale_read(at, len, from); }

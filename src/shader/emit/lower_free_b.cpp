@@ -61,6 +61,27 @@ std::optional<std::vector<bool>> all_lane_blocks(const Structured& st) {
 // (`Structured::wide`), nor those on scalar conditions. None with an indirect exit.
 std::optional<Regions> lane_regions(const Structured& st) { return branch_regions(st, false); }
 
+namespace {
+bool is_lane_branch(const Structured& st, usize b, const Bool& when) {
+  if (st.wide.contains(b)) return false;
+  for (const Atom& a : st.bools.support(when)) {
+    if (a.kind != Atom::Uniform) return true;
+  }
+  return false;
+}
+}  // namespace
+
+// Branches whose host lanes may part. MODE is the guest wave's own bit, so these branches must keep the wave
+// together even when they only select a source of a later MODE write.
+std::vector<usize> ieee_lane_branches(const Structured& st) {
+  std::vector<usize> out;
+  for (usize b = 0; b < st.exits.size(); ++b) {
+    const LaneExit& e = st.exits[b];
+    if (e.kind == LaneExit::Branch && is_lane_branch(st, b, e.when)) out.push_back(b);
+  }
+  return out;
+}
+
 // `lane_regions`; with `every`, of every branch (a wave-wide or uniform one too).
 std::optional<Regions> branch_regions(const Structured& st, bool every) {
   const usize n = st.exits.size();
@@ -78,16 +99,7 @@ std::optional<Regions> branch_regions(const Structured& st, bool every) {
         break;
       case LaneExit::Branch: {
         succ[b] = {{e.taken, e.not_taken}, 2};
-        bool lanes = every;
-        if (!lanes) {
-          bool uniform = st.wide.contains(b);
-          if (!uniform) {
-            uniform = true;
-            for (const Atom& a : st.bools.support(e.when)) uniform = uniform && a.kind == Atom::Uniform;
-          }
-          lanes = !uniform;
-        }
-        if (lanes) branches.push_back(b);
+        if (every || is_lane_branch(st, b, e.when)) branches.push_back(b);
         break;
       }
       case LaneExit::End:

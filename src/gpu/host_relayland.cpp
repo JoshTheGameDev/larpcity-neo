@@ -13,6 +13,7 @@
 #include <mutex>
 #include <utility>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_cardwork.h"
 #include "larp/gpu/host_late.h"
 #include "larp/gpu/host_pure.h"
@@ -294,6 +295,7 @@ void card_back(Host& host, const CardPlan& plan, std::array<u64, 2>& submitted,
       const std::expected<u64, WinError> value = l.signal(host, submitted, queues::kGraphics);
       if (!value) return std::unexpected(value.error());
       auto* const fence = static_cast<ID3D12Fence*>(host.fences[queues::kGraphics]);
+      LARP_ZONE("submission fence wait");
       if (auto r = b.set_event_on_completion(fence, *value, host.event); !r) return std::unexpected(r.error());
       const bool was_working = l.working(false);
       const u32 status = b.wait_card(host.event, "a submission waited for at once");

@@ -342,8 +342,8 @@ void Lower::write_half(const ir::Inst& inst, V x, std::optional<V> guard) {
 }
 
 bool Lower::use_native_half(const gfx10::Valu& v) const {
-  return !x_.options.convert_half && x_.options.native_f16 && x_.options.supports_f16 && mode16_ == u8{0} && !v.clamp &&
-         v.omod == 0 && !emit::detail::lane_pairs;
+  return !x_.options.convert_half && x_.options.native_f16 && x_.options.supports_f16 &&
+         float_mode_.round16 == u8{0} && !v.clamp && v.omod == 0 && !emit::detail::lane_pairs;
 }
 
 // Inputs are exact widenings (including source modifiers). Branch before doing

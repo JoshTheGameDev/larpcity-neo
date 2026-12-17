@@ -9,8 +9,6 @@
 #include <windows.h>
 #include <d3d12.h>
 
-#include <vector>
-
 namespace larp::gpu::host {
 
 D3D12_RESOURCE_BARRIER transition(const Transition& t) noexcept {
@@ -26,8 +24,13 @@ D3D12_RESOURCE_BARRIER transition(const Transition& t) noexcept {
 }
 
 void real_resource_barrier(ID3D12GraphicsCommandList* list, std::span<const Transition> barriers) {
-  std::vector<D3D12_RESOURCE_BARRIER> made;
-  made.reserve(barriers.size());
+  if (barriers.size() == 1) {
+    const D3D12_RESOURCE_BARRIER made = transition(barriers.front());
+    // An open list and live textures.
+    list->ResourceBarrier(1, &made);
+    return;
+  }
+  SmallBatch<D3D12_RESOURCE_BARRIER, 8> made;
   for (const Transition& t : barriers) made.push_back(transition(t));
   // An open list and live textures.
   list->ResourceBarrier(static_cast<UINT>(made.size()), made.data());

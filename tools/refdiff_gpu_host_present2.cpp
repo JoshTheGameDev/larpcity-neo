@@ -7,6 +7,7 @@
 // host_present.cpp is a stand-in that says it. The host and its presenter hold across cases on both sides. Never two
 // draws of the Mix in one expression.
 #include "larp/gpu/host_show.h"
+#include "larp/gpu/aggregate_return.h"
 
 #include <array>
 #include <cstdio>
@@ -311,7 +312,8 @@ class Fake final : public ID3D12Resource {
   }
   HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void**) override { return E_NOTIMPL; }
   void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
-  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override {
+  LARP_AGGREGATE_FORWARD(D3D12_RESOURCE_DESC)
+  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() LARP_AGGREGATE_OVERRIDE {
     D3D12_RESOURCE_DESC d{};
     d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     d.Width = 64;

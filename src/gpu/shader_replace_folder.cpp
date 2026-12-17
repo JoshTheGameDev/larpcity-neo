@@ -1,6 +1,6 @@
 // shader_replace.rs's folder (gpu-mods-d-2): where it is looked for, its reading (the containers' checks, the
 // declarations beside them, the variant folders), what identifies it, open(). See gpu/shader_replace.h. Every outside
-// call is a ReplaceCalls entry (shader_replace_win.cpp's real ones).
+// call is a ReplaceCalls entry (shader_replace_calls.cpp's real ones).
 #include <algorithm>
 #include <atomic>
 #include <cctype>

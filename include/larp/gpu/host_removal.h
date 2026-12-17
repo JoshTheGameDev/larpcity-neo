@@ -119,8 +119,8 @@ usize dsv(const Host& host, ID3D12Resource* resource, const D3D12_DEPTH_STENCIL_
 void fill_removal_hooks() noexcept;
 
 namespace detail {
-// Debug for str ("" with \0 \t \r \n \" \\
-// escaped and other ASCII controls as \u{..}; other characters as they are).
+// Debug for str ("" with \0 \t \r \n \" and \\ escaped
+// and other ASCII controls as \u{..}; other characters as they are).
 [[nodiscard]] std::string debug_str(std::string_view text);
 // Tests, refdiff: this thread's target view heaps let go (as at its end).
 void reset_target_views_for_tests() noexcept;

@@ -27,6 +27,20 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
+/// Return a C array as a slice when its pointer and byte extent are representable.
+/// Invalid outer pointers are treated as empty by the FFI wrappers.
+pub(crate) unsafe fn ffi_slice<'a, T>(ptr: *const T, count: usize) -> Option<&'a [T]> {
+    if count == 0 {
+        return Some(&[]);
+    }
+    let element_size = std::mem::size_of::<T>().max(1);
+    if ptr.is_null() || count > isize::MAX as usize / element_size {
+        return None;
+    }
+    // SAFETY: non-null, and the total byte size fits Rust's slice limit.
+    Some(unsafe { std::slice::from_raw_parts(ptr, count) })
+}
+
 use larp_gpu::object::{HRESULT, Iid, Object};
 
 type Callback = extern "C" fn();
@@ -87,8 +101,29 @@ mod text_of_tests {
 
 unsafe fn path_of(wide: *const u16, len: usize) -> std::path::PathBuf {
     use std::os::windows::ffi::OsStringExt;
+    if wide.is_null() {
+        return std::path::PathBuf::new();
+    }
     // SAFETY: the caller gave `len` UTF-16 units at `wide`.
     std::ffi::OsString::from_wide(unsafe { std::slice::from_raw_parts(wide, len) }).into()
+}
+
+#[cfg(test)]
+mod path_of_tests {
+    use super::path_of;
+    use std::path::PathBuf;
+
+    #[test]
+    fn null_path_pointer_is_an_empty_path() {
+        assert_eq!(unsafe { path_of(std::ptr::null(), 0) }, PathBuf::new());
+        assert_eq!(unsafe { path_of(std::ptr::null(), 4) }, PathBuf::new());
+    }
+
+    #[test]
+    fn path_pointer_decodes_utf16() {
+        let path = [b'C' as u16, b':' as u16, b'\\' as u16, b'x' as u16];
+        assert_eq!(unsafe { path_of(path.as_ptr(), path.len()) }, PathBuf::from(r"C:\x"));
+    }
 }
 
 // ---------------------------------------------------------------- set-up
@@ -276,6 +311,9 @@ pub struct D3d12xExports {
 /// the allocator and the failure report first, as `larp-hle` d3d12x does.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_d3d12x_exports(out: *mut D3d12xExports) {
+    if out.is_null() {
+        return;
+    }
     use larp_gpu::{device, root};
     let exports = D3d12xExports {
         configure_virtual_memory: device::configure_virtual_memory as *const () as usize,
@@ -286,6 +324,27 @@ pub unsafe extern "C" fn larp_rs_d3d12x_exports(out: *mut D3d12xExports) {
         iid_device: (&raw const device::IID) as usize,
     };
     unsafe { out.write(exports) };
+}
+
+#[cfg(test)]
+mod d3d12x_exports_tests {
+    #[test]
+    fn null_output_is_ignored() {
+        unsafe { super::larp_rs_d3d12x_exports(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn fills_export_table() {
+        let mut exports = std::mem::MaybeUninit::<super::D3d12xExports>::zeroed();
+        unsafe { super::larp_rs_d3d12x_exports(exports.as_mut_ptr()) };
+        let exports = unsafe { exports.assume_init() };
+        assert!(exports.configure_virtual_memory != 0);
+        assert!(exports.create_device != 0);
+        assert!(exports.serialize_root_signature != 0);
+        assert!(exports.serialize_versioned_root_signature != 0);
+        assert!(exports.create_root_signature_deserializer != 0);
+        assert!(exports.iid_device != 0);
+    }
 }
 
 /// `device::create` (`D3D12XboxCreateDevice` without the set-up).
@@ -764,12 +823,29 @@ pub extern "C" fn larp_rs_pager_not_reserved(len: usize) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_pager_alloc_map(map: *mut u8) -> bool {
+    if map.is_null() {
+        return false;
+    }
     unsafe { larp_gpu::pager::alloc_map(map) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_pager_free_map(map: *mut u8) {
+    if map.is_null() {
+        return;
+    }
     unsafe { larp_gpu::pager::free_map(map) }
+}
+
+#[cfg(test)]
+mod pager_map_tests {
+    #[test]
+    fn null_map_is_refused_before_the_pager_is_entered() {
+        // The lower-level Rust pager requires installation, so this checks
+        // that the FFI boundary rejects null before entering that state.
+        assert!(!unsafe { super::larp_rs_pager_alloc_map(std::ptr::null_mut()) });
+        unsafe { super::larp_rs_pager_free_map(std::ptr::null_mut()) };
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -897,6 +973,9 @@ pub extern "C" fn larp_rs_tablefill_persistent_tables(
 /// order prebuild, build, rehydrate, copy.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_bvh_functions(out: *mut [usize; 4]) {
+    if out.is_null() {
+        return;
+    }
     use larp_gpu::bvh;
     let f = [
         bvh::prebuild as *const () as usize,
@@ -905,6 +984,21 @@ pub unsafe extern "C" fn larp_rs_bvh_functions(out: *mut [usize; 4]) {
         bvh::copy as *const () as usize,
     ];
     unsafe { out.write(f) };
+}
+
+#[cfg(test)]
+mod bvh_functions_tests {
+    #[test]
+    fn null_output_is_ignored() {
+        unsafe { super::larp_rs_bvh_functions(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn fills_all_function_slots() {
+        let mut functions = [0usize; 4];
+        unsafe { super::larp_rs_bvh_functions(&mut functions) };
+        assert!(functions.iter().all(|function| *function != 0));
+    }
 }
 
 /// `bvh::structure_block`: `title(ctx, size)` is the function as it was.
@@ -995,8 +1089,26 @@ pub extern "C" fn larp_rs_dlss_answers() -> bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_dlss_render_size(width: i32, height: i32, out: *mut [i32; 2]) {
+    if out.is_null() {
+        return;
+    }
     let (w, h) = larp_gpu::dlss::render_size(width, height);
     unsafe { out.write([w, h]) };
+}
+
+#[cfg(test)]
+mod dlss_render_size_tests {
+    #[test]
+    fn null_output_is_ignored() {
+        unsafe { super::larp_rs_dlss_render_size(1920, 1080, std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn writes_both_dimensions() {
+        let mut size = [0, 0];
+        unsafe { super::larp_rs_dlss_render_size(1920, 1080, &mut size) };
+        assert!(size[0] > 0 && size[1] > 0);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1009,6 +1121,9 @@ pub extern "C" fn larp_rs_dlss_mode_picked(picked: u32, answered: u32) {
 /// dispatch.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_dlss_ffx_functions(out: *mut [usize; 4]) {
+    if out.is_null() {
+        return;
+    }
     use larp_gpu::dlss;
     let f = [
         dlss::create_context as *const () as usize,
@@ -1017,6 +1132,21 @@ pub unsafe extern "C" fn larp_rs_dlss_ffx_functions(out: *mut [usize; 4]) {
         dlss::dispatch as *const () as usize,
     ];
     unsafe { out.write(f) };
+}
+
+#[cfg(test)]
+mod dlss_ffx_functions_tests {
+    #[test]
+    fn null_output_is_ignored() {
+        unsafe { super::larp_rs_dlss_ffx_functions(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn fills_all_export_slots() {
+        let mut functions = [0usize; 4];
+        unsafe { super::larp_rs_dlss_ffx_functions(&mut functions) };
+        assert!(functions.iter().all(|function| *function != 0));
+    }
 }
 
 /// `dlss::prepare` (`which` 0), `fsr::prepare` (1) or `ffx::prepare` (2):
@@ -1346,14 +1476,31 @@ pub extern "C" fn larp_rs_wcheap_buffer_releasing(resource: WcheapResource) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_wcheap_locked(lock: *const WcheapLock) {
+    if lock.is_null() {
+        return;
+    }
     // SAFETY: the caller's structure, read once.
     larp_gpu::wcheap::locked(unsafe { *lock }.rust());
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_wcheap_unlocking(lock: *const WcheapLock) {
+    if lock.is_null() {
+        return;
+    }
     // SAFETY: the caller's structure, read once.
     larp_gpu::wcheap::unlocking(unsafe { *lock }.rust());
+}
+
+#[cfg(test)]
+mod wcheap_lock_tests {
+    #[test]
+    fn null_lock_records_are_ignored() {
+        unsafe {
+            super::larp_rs_wcheap_locked(std::ptr::null());
+            super::larp_rs_wcheap_unlocking(std::ptr::null());
+        }
+    }
 }
 
 /// `texevents::video_skipped`: 0 NoTextures, 1 NotPlaying, 2 SetIndex.

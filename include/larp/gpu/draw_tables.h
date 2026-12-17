@@ -203,7 +203,8 @@ template <class A>
     const usize len = b.words.size();
     // The entries named by their bytes' place that the stage reads and whose
     // word its program takes as a slot alone: each with its class.
-    std::vector<std::pair<u32, ViewKind>> viewed;
+    std::vector<std::pair<u32, ViewKind>>& viewed = st.scratch.viewed;
+    viewed.clear();
     if (tp.every_slot || !tp.slot_bits.empty()) {
       for (const TableSlot k : b.bytes) {
         const bool slot_bit = usize{k} / 64 < tp.slot_bits.size() && (tp.slot_bits[k / 64] & u64{1} << (k % 64)) != 0;
@@ -222,7 +223,8 @@ template <class A>
     words.resize(start + std::max<usize>(len, reach), a.title_null(*host));
     // Each twin made readable as the kind the layout names its entry as; a
     // place the layout does not name reads the null slot.
-    std::vector<std::optional<ViewKind>> kinds;
+    std::vector<std::optional<ViewKind>>& kinds = st.scratch.kinds;
+    kinds.clear();
     kinds.reserve(twins.size());
     for (const auto& twin : twins) {
       std::optional<ViewKind> kind;

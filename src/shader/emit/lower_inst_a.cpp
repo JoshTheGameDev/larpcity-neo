@@ -417,11 +417,36 @@ void Lower::sop(const ir::Inst& inst) {
   if (inst.write(ir::Reg::s(ir::kExec)) || is_mask(lo)) {
     fail(kLaneMask);
   }
-  if (one_of(name, {"s_setreg_imm32_b32", "s_setreg_b32", "s_swappc_b64", "s_version"}) ||
-      name.starts_with("s_waitcnt")) {
-    // shortcut: of the float MODE register only the round mode of 16-bit results
-    // is followed (`round16`); s_swappc_b64 is the vertex fetch call, whose
-    // results arrive as inputs.
+  if (one_of(name, {"s_setreg_imm32_b32", "s_setreg_b32"})) {
+    const std::optional<ir::Value> mode = inst.write(ir::Reg::mode_ieee());
+    if (!mode) return;
+    if (!ieee_.runtime.contains(*mode)) return;
+    if (!imm) fail("a MODE operand");
+    const std::optional<gfx10::ModeBits> bits = gfx10::mode_bits(*imm);
+    if (!bits) fail("a MODE operand");
+    const u32 shift = gfx10::kModeIeee - bits->start;
+    if (src.empty()) fail("a missing MODE operand");
+    const gfx10::Operand& source = src.front();
+    V bit;
+    if (source.kind == gfx10::Operand::Literal) {
+      bit = s_.m.i32_const(source.literal >> shift & 1);
+    } else {
+      const V value = operand(inst, source);
+      const V shifted = shift == 0 ? value : s_.m.bin(cur_, Bin::LShr, value, s_.m.i32_const(shift));
+      const V one = s_.m.i32_const(1);
+      bit = s_.m.bin(cur_, Bin::And, shifted, one);
+    }
+    set(*mode, Val::i32(bit));
+    return;
+  }
+  if (name == "s_getreg_b32" && inst.read(ir::Reg::mode_ieee())) {
+    if (!lo || !readers_.has_read(*lo)) return;
+    const V mode = ieee_mode_value(inst);
+    set(lo, Val::i32(mode));
+    return;
+  }
+  if (one_of(name, {"s_swappc_b64", "s_version"}) || name.starts_with("s_waitcnt")) {
+    // s_swappc_b64 is the vertex fetch call, whose results arrive as inputs.
     fail("a register the emitter does not model");
   }
   if (name == "s_getpc_b64") {

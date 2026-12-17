@@ -279,6 +279,7 @@ void one_case() {
   made.generator = fg::kAllGenerators[g];
   made.picture = fg::PictureKey{size_of(w), size_of(h), format_of(fm)};
   made.render = {size_of(rw), size_of(rh)};
+  made.vectors_size = made.render;
   made.flags = flags;
   const u32 lid = r(16);
   auto* list = reinterpret_cast<ID3D12GraphicsCommandList*>(0x100 + usize{lid});

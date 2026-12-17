@@ -9,7 +9,9 @@
 // out among programs, so the budget falls less far while another program
 // takes memory. `1`: the layer's own target, as far as the system lets a
 // program reserve; a number: that many MB. Set again when the budget moved by
-// 256 MB or more. It asks for nothing the layer would not use and changes no
+// 256 MB or more; a failed query or set is tried again after a second, or at
+// once when the budget moved by 256 MB or more from it. It asks for nothing
+// the layer would not use and changes no
 // decision of the layer's: the figures it goes by are the system's as before.
 // cardmem's look calls looked().
 //
@@ -93,9 +95,11 @@ namespace detail {
 }
 // Reserve as the Rust's Debug says it: Off, Target, Bytes(<n>).
 [[nodiscard]] std::string reserve_name(Reserve r);
-// Forgets the switches read, the budget of the last reservation and the trim
-// count (tests, refdiff).
+// Forgets the switches read, the budget of the last reservation, failed tries
+// and the trim count (tests, refdiff).
 void reset() noexcept;
+// Tests: the clock failed retries are timed with; null: steady_clock.
+void set_now_ms(u64 (*now_ms)()) noexcept;
 }  // namespace detail
 
 }  // namespace larp::gpu::neo::card

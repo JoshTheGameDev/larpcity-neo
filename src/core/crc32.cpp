@@ -27,7 +27,7 @@ LARP_CLMUL_TARGET u32 folded(u32 c, const u8* p, usize len) noexcept {
   const __m128i k3k4 = _mm_set_epi64x(0x00ccaa009e, 0x01751997d0);
   const __m128i k5 = _mm_set_epi64x(0, 0x0163cd6124);
   const __m128i poly = _mm_set_epi64x(0x01f7011641, 0x01db710641);
-  const auto fold = [](__m128i x, __m128i k, __m128i next) {
+  const auto fold = [](__m128i x, __m128i k, __m128i next) LARP_CLMUL_TARGET {
     return _mm_xor_si128(_mm_xor_si128(_mm_clmulepi64_si128(x, k, 0x00), _mm_clmulepi64_si128(x, k, 0x11)), next);
   };
   __m128i x1 = _mm_xor_si128(load(p), _mm_cvtsi32_si128(static_cast<int>(c)));

@@ -210,10 +210,16 @@ void NTAPI on_thread(void*, DWORD reason, void*) {
 // Windows calls every pointer between the CRT's markers `.CRT$XLA` and
 // `.CRT$XLZ`; `XLAV` sorts ahead of the usual `XLB`, so ours runs before any
 // other callback linked into the exe.
+#if defined(_MSC_VER)
 #pragma section(".CRT$XLAV", long, read)
 extern "C" __declspec(allocate(".CRT$XLAV")) const PIMAGE_TLS_CALLBACK larp_on_thread_callback = &on_thread;
 #pragma comment(linker, "/INCLUDE:_tls_used")
 #pragma comment(linker, "/INCLUDE:larp_on_thread_callback")
+#else
+// MinGW-w64: its CRT always links the TLS directory (tlssup), and its linker
+// script sorts the .CRT$XL* sections by name as MSVC's linker does.
+extern "C" __attribute__((section(".CRT$XLAV"), used)) const PIMAGE_TLS_CALLBACK larp_on_thread_callback = &on_thread;
+#endif
 
 void mapped(const loader::LoadedImage& image) noexcept {
   // Reads our own static, so the linker keeps it (and its section).

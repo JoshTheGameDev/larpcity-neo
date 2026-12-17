@@ -388,6 +388,41 @@ TEST(slfg_a_present_tags_the_inputs_and_switches_frame_generation) {
   sl::set_slfg_calls(before);
 }
 
+// A step down from 6x to 2x stays at 2x after generation is switched off and on again: the provider-load unlock
+// does not raise `most` back up.
+TEST(slfg_a_step_down_stays_after_generation_is_switched_off_and_on_again) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  sl::SlfgCalls c = present_stand_ins();
+  c.gate_patched = [] { return false; };
+  sl::set_slfg_calls(c);
+  live_streamline();
+  g_seen.clear();
+  g_asked = 6;
+  g_most = 5;
+  g_refuse_above = 1;
+  sl::before_present(1, {1920, 1080});
+  CK(contains("stepped down generated frames requested_times=6 fallback_times=2"));
+  CK(sl::status() == std::optional<std::string>("DLSS-G through Streamline: 2x (shown 1x)."));
+  // Off at a present without a Reflex frame number.
+  sl::before_present(0, {1920, 1080});
+  CK(contains("switched on=false"));
+  // On again once a run of 12 tagged presents (kSettledRun) settles.
+  g_seen.clear();
+  for (u64 f = 2; f < 14; ++f) sl::before_present(f, {1920, 1080});
+  CK(contains("switched on=true times=2"));
+  CK(!contains("Ada MFG gate unlocked"));
+  CK(sl::status() == std::optional<std::string>("DLSS-G through Streamline: 2x (shown 1x)."));
+  // The next present stays at 2x and asks for 2x, not 6x again.
+  g_seen.clear();
+  sl::before_present(14, {1920, 1080});
+  CK(!contains("stepped down"));
+  CK(!contains("times=6"));
+  CK(sl::status() == std::optional<std::string>("DLSS-G through Streamline: 2x (shown 1x)."));
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(before);
+}
+
 // Generation is switched on again only after a steady run of tagged presents: a tagged present or two between
 // untagged ones (a menu or a fade over the world) no longer switches it on and off again.
 TEST(slfg_generation_comes_back_on_only_after_a_run_of_tagged_presents) {

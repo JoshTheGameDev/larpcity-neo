@@ -11,6 +11,7 @@
 #include "larp/gpu/mips.h"
 #include "larp/gpu/neo_advisor.h"
 #include "larp/gpu/neo_card.h"
+#include "larp/gpu/system_pressure.h"
 #include "larp/gpu/texheap.h"
 
 namespace larp::gpu::cardmem {
@@ -37,6 +38,7 @@ struct Look {
 };
 std::mutex g_look_lock;
 Look g_look;
+detail::SystemPressure g_pressure;  // protected by g_look_lock, separate from copied Look
 
 std::atomic<u64> g_count[kCounts];
 
@@ -73,6 +75,7 @@ const Look& look_locked() {
   l.placed_since = 0;
   l.frame = frame;
   l.at = std::chrono::steady_clock::now();
+  g_pressure.observe(l.figures);
   add(kLooks, 1);
   if (l.figures && l.figures->used > l.figures->target()) add(kLooksOver, 1);
   return l;
@@ -242,10 +245,17 @@ std::string line_text(const std::optional<Figures>& figures, const hostmem::Acco
       mb(c[kPlacedSmallSaved]));
 }
 
+std::optional<SystemPressure> sampled_pressure() {
+  const std::unique_lock lock(g_look_lock, std::try_to_lock);
+  if (!lock) return std::nullopt;
+  return g_pressure;
+}
+
 void reset() {
   {
     const std::lock_guard lock(g_look_lock);
     g_look = Look{};
+    g_pressure = {};
   }
   g_by_budget.store(0, std::memory_order_release);
 }

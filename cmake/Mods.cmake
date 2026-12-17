@@ -58,8 +58,10 @@ if(TARGET larp)
     apps/larp/mods_layer_rust.cpp apps/larp/mods_hosts.cpp)
   target_include_directories(larp PRIVATE "${larp_mods_generated}")
 
-  target_link_options(larp PRIVATE /DELAYLOAD:winmm.dll /IGNORE:4199)
-  target_link_libraries(larp PRIVATE delayimp)
+  if(MSVC)  # MinGW: the delay-import library of cmake/MinGW.cmake
+    target_link_options(larp PRIVATE /DELAYLOAD:winmm.dll /IGNORE:4199)
+    target_link_libraries(larp PRIVATE delayimp)
+  endif()
 endif()
 
 if(TARGET larp_unit)

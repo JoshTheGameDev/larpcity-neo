@@ -38,14 +38,18 @@ pub struct HeapRange {
 /// `heapfeed::cards_own`: `count` ranges at `ranges`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_heapfeed_cards_own(ranges: *const HeapRange, count: usize) {
-    let ranges: &[HeapRange] = if ranges.is_null() || count == 0 {
-        &[]
-    } else {
-        // SAFETY: the caller gave `count` ranges at `ranges`.
-        unsafe { std::slice::from_raw_parts(ranges, count) }
-    };
+    forward_cards_own(ranges, count, heapfeed::cards_own);
+}
+
+fn forward_cards_own(
+    ranges: *const HeapRange,
+    count: usize,
+    set_ranges: impl FnOnce(&[(usize, usize)]),
+) {
+    // SAFETY: the caller supplies the readable range when its extent is representable.
+    let ranges = unsafe { crate::ffi_slice(ranges, count) }.unwrap_or(&[]);
     let own: Vec<(usize, usize)> = ranges.iter().map(|r| (r.from, r.to)).collect();
-    heapfeed::cards_own(&own);
+    set_ranges(&own);
 }
 
 /// A named part of the heap's title memory (`heapfeed::Region`). The name's
@@ -63,12 +67,8 @@ pub struct HeapRegion {
 /// `heapfeed::regions`: `count` regions at `regions`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_heapfeed_regions(regions: *const HeapRegion, count: usize) {
-    let regions: &[HeapRegion] = if regions.is_null() || count == 0 {
-        &[]
-    } else {
-        // SAFETY: the caller gave `count` regions at `regions`.
-        unsafe { std::slice::from_raw_parts(regions, count) }
-    };
+    // SAFETY: the caller supplies the readable region when its extent is representable.
+    let regions = unsafe { crate::ffi_slice(regions, count) }.unwrap_or(&[]);
     let named: Vec<heapfeed::Region> = regions
         .iter()
         .map(|r| {
@@ -77,7 +77,9 @@ pub unsafe extern "C" fn larp_rs_heapfeed_regions(regions: *const HeapRegion, co
             } else {
                 // SAFETY: by the contract, `name_len` bytes that are never
                 // freed; text that is not UTF-8 gets no name.
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(r.name, r.name_len) }).unwrap_or("")
+                unsafe { crate::ffi_slice(r.name, r.name_len) }
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                    .unwrap_or("")
             };
             heapfeed::Region { name, from: r.from, to: r.to }
         })
@@ -97,11 +99,34 @@ pub unsafe extern "C" fn larp_rs_tableslots_table(
     slots: *const u32,
     count: usize,
 ) {
-    let slots: &[u32] = if slots.is_null() || count == 0 {
-        &[]
-    } else {
-        // SAFETY: the caller gave `count` slots at `slots`.
-        unsafe { std::slice::from_raw_parts(slots, count) }
-    };
+    // SAFETY: the caller supplies the readable slots when their extent is representable.
+    let slots = unsafe { crate::ffi_slice(slots, count) }.unwrap_or(&[]);
     larp_gpu::tableslots::table(place, material, table, base, slots);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_slice_rejects_null_and_unrepresentable_ranges() {
+        assert!(unsafe { crate::ffi_slice::<HeapRange>(std::ptr::null(), 0) }.unwrap().is_empty());
+        assert!(unsafe { crate::ffi_slice::<HeapRange>(std::ptr::null(), 1) }.is_none());
+        assert!(unsafe {
+            crate::ffi_slice::<HeapRange>(std::ptr::NonNull::dangling().as_ptr(), usize::MAX)
+        }
+        .is_none());
+
+        let valid = [HeapRange { from: 4, to: 8 }];
+        let got = unsafe { crate::ffi_slice(valid.as_ptr(), valid.len()) }.unwrap();
+        assert_eq!(got[0].from, 4);
+        assert_eq!(got[0].to, 8);
+    }
+
+    #[test]
+    fn null_cards_own_ranges_with_nonzero_count_forward_an_empty_set() {
+        let mut forwarded = None;
+        forward_cards_own(std::ptr::null(), 1, |ranges| forwarded = Some(ranges.to_vec()));
+        assert_eq!(forwarded, Some(Vec::new()));
+    }
 }

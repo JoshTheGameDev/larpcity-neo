@@ -37,6 +37,9 @@ using Result = std::expected<T, std::string>;
 [[nodiscard]] bool same_text(std::string_view a, std::string_view b) noexcept;
 // The lines of a text, without their ends (\n or \r\n).
 [[nodiscard]] std::vector<std::string_view> lines_of(std::string_view text);
+// A text as launch.ps1's `Get-Content | Add-Content` adds it to a file: each line (ended by \r\n, \n or a lone
+// \r, as .NET's ReadLine reads them) then \r\n; nothing for an empty text.
+[[nodiscard]] std::string added_lines(std::string_view text);
 // A text without a UTF-8 signature at its start.
 [[nodiscard]] std::string_view without_bom(std::string_view text) noexcept;
 

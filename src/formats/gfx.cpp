@@ -225,7 +225,10 @@ std::optional<Movie> Movie::parse(std::span<const u8> bytes) {
   const usize field_width = static_cast<usize>(bytes[8] >> 3);
   const usize first = 8 + (5 + 4 * field_width + 7) / 8 + 4;
   std::optional<std::vector<Tag>> list = gfx::tags(bytes, first, bytes.size());
-  if (!list) return std::nullopt;
+  // A well-formed movie ends with an END tag. `tags()` also serves callers
+  // parsing bounded tag ranges, where EOF can be intentional; at the movie
+  // boundary, reaching EOF without END means the stream was truncated.
+  if (!list || list->empty() || list->back().code != END) return std::nullopt;
   Movie movie;
   movie.bytes_ = bytes;
   movie.first_ = first;
@@ -261,7 +264,7 @@ std::optional<std::vector<Sprite>> Movie::sprites() const {
     if (tag.code != DEFINE_SPRITE) continue;
     const std::span<const u8> body = body_of(bytes_, tag);
     const std::optional<std::vector<Tag>> own = gfx::tags(body, 4, body.size());
-    if (!own) return std::nullopt;
+    if (!own || own->empty() || own->back().code != END) return std::nullopt;
     const std::optional<u16> id = u16_at(body, 0);
     if (!id) return std::nullopt;
     std::optional<std::vector<Placement>> placed = placements(body, *own);

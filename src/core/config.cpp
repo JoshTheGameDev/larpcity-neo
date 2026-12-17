@@ -113,7 +113,13 @@ Result<Path> resolve_path(const Path& path) noexcept {
       return normalize(canon);
     }
     const Path parent = existing.parent_path();
-    if (parent == existing || existing.filename().empty()) return err(Errc::Io, ec.value());
+    if (parent == existing) return err(Errc::Io, ec.value());
+    // A trailing separator leaves an empty last component; skip it, so a new
+    // folder named with one still resolves (the root has no parent above).
+    if (existing.filename().empty()) {
+      existing = parent;
+      continue;
+    }
     rest.push_back(existing.filename());
     existing = parent;
   }

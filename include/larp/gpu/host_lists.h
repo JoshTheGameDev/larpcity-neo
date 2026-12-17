@@ -201,7 +201,7 @@ void keep_copy(u64 number, Small copy);
 // whose submission has finished, or a new one (none: said).
 [[nodiscard]] std::optional<Small> small_list(const Host& host);
 // Host::sync_list: a small list with the title's wait for earlier work recorded, closed and kept until submission
-// `number` has finished (a reference of the caller's; null: none).
+// `number` has finished (a reference of the caller's; null: none; a list whose Close failed is let go).
 [[nodiscard]] ID3D12CommandList* sync_list(const Host& host, u64 number);
 
 // Sets present's PresentCalls::new_list, list.rs's ListHooks host_new_list/host_new_closed_list/host_list_drop and

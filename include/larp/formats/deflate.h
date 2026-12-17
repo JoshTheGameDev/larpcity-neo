@@ -28,4 +28,9 @@ namespace larp::deflate {
 // for a bad or truncated stream or one that does not fit.
 [[nodiscard]] std::optional<usize> zlib_inflate(std::span<const u8> stream, std::span<u8> out);
 
+// Like zlib_inflate, but requires the stream to end at its Adler-32 trailer
+// and to produce exactly `expected` bytes. `out` may have one spare byte so
+// callers can detect output beyond the title's destination size.
+[[nodiscard]] std::optional<usize> zlib_inflate_exact(std::span<const u8> stream, std::span<u8> out, usize expected);
+
 }  // namespace larp::deflate

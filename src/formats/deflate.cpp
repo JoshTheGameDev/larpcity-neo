@@ -524,4 +524,19 @@ std::optional<usize> zlib_inflate(std::span<const u8> stream, std::span<u8> out)
   return bytes.size;
 }
 
+std::optional<usize> zlib_inflate_exact(std::span<const u8> stream, std::span<u8> out, usize expected) {
+  if (expected > out.size() || stream.size() < 6) return std::nullopt;
+  const u32 cmf = stream[0], flg = stream[1];
+  if ((cmf * 256 + flg) % 31 != 0 || (cmf & 15) != 8 || (cmf >> 4) > 7 || (flg & 0x20) != 0)
+    return std::nullopt;
+  Out bytes{out.data(), out.size()};
+  const auto used = raw(stream.subspan(2), bytes);
+  if (!used || bytes.size != expected) return std::nullopt;
+  const usize at = 2 + *used;
+  if (stream.size() - at != 4) return std::nullopt;
+  const u32 want = u32{stream[at]} << 24 | u32{stream[at + 1]} << 16 | u32{stream[at + 2]} << 8 | stream[at + 3];
+  if (adler32(out.first(bytes.size)) != want) return std::nullopt;
+  return bytes.size;
+}
+
 }  // namespace larp::deflate

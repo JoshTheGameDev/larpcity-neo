@@ -489,6 +489,8 @@ namespace detail {
 [[nodiscard]] std::vector<std::string> parse_skip_hashes(std::string_view value);
 // Tests: the hashes skipped, in place of the environment's (read once).
 void set_skip_hashes(std::vector<std::string> hashes);
+// Tests: holds the skip list's lock; hot-path reads must not wait on it.
+[[nodiscard]] std::unique_lock<std::mutex> lock_skip_hashes_for_tests();
 // Writes through a raw address also reach buffer memory.
 struct StoreAccess {
   bool buffer = false;

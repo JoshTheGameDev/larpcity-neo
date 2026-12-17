@@ -432,6 +432,22 @@ TEST(launcher_small_readers) {
   CHECK(input_of("KBM") == std::optional<Input>(Input::KeyboardMouse) && input_of("gamepad") && !input_of("wheel"));
 }
 
+TEST(launcher_adds_stderr_lines_as_add_content_does) {
+  // Each case as Windows PowerShell 5.1's `Get-Content in | Add-Content out` left it.
+  CHECK(added_lines("") == "");
+  CHECK(added_lines("a") == "a\r\n");
+  CHECK(added_lines("a\n") == "a\r\n");
+  CHECK(added_lines("a\nb") == "a\r\nb\r\n");
+  CHECK(added_lines("a\r\nb\r\n") == "a\r\nb\r\n");
+  CHECK(added_lines("a\rb\n") == "a\r\nb\r\n");
+  CHECK(added_lines("\n") == "\r\n");
+  CHECK(added_lines("a\n\n") == "a\r\n\r\n");
+  CHECK(added_lines("\r\n\r\n") == "\r\n\r\n");
+  CHECK(added_lines("a\n\rb") == "a\r\n\r\nb\r\n");
+  // A line's bytes are kept (Windows PowerShell would read them in the ANSI code page instead).
+  CHECK(added_lines("caf\xC3\xA9 \xE6\xB8\xAC\n") == "caf\xC3\xA9 \xE6\xB8\xAC\r\n");
+}
+
 TEST(launcher_offers_only_the_tools_larp_exe_has) {
   // The help of a larp.exe without the two tools, and of one with them.
   const std::string_view without =

@@ -52,6 +52,20 @@ struct Instruction {
 
 [[nodiscard]] std::optional<std::string_view> name(Encoding encoding, u16 opcode) noexcept;
 
+// The half-open range of bits a SOPK hardware-register operand selects, when it names HW_REG_MODE.
+struct ModeBits {
+  u16 start = 0;
+  u16 end = 0;
+  [[nodiscard]] constexpr bool contains(u16 bit) const noexcept { return bit >= start && bit < end; }
+  friend constexpr bool operator==(const ModeBits&, const ModeBits&) = default;
+};
+[[nodiscard]] constexpr std::optional<ModeBits> mode_bits(u16 imm) noexcept {
+  const u16 first = imm >> 6 & 31;
+  if ((imm & 63) != 1) return std::nullopt;
+  return ModeBits{first, static_cast<u16>(first + (imm >> 11) + 1)};
+}
+inline constexpr u16 kModeIeee = 9;
+
 // Decodes every instruction reachable from offset 0, sorted by offset.
 [[nodiscard]] std::expected<std::vector<Instruction>, IsaError> decode(std::span<const u8> code);
 

@@ -36,6 +36,8 @@ struct RunArgs {
   std::optional<u64> stream_budget;
   // The budget of the card's memory the layer goes by, in MB.
   std::optional<u64> card_budget;
+  // `--imports-report <FILE>` (UTF-8): write the imports no module of ours binds, per DLL, as API names.
+  std::optional<std::string> imports_report;
   // Arguments for the title, after `--`.
   std::vector<std::string> title_args;
 

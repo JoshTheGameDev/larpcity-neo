@@ -8,6 +8,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 1
 finished 1
 op 2 2
@@ -2499,6 +2500,7 @@ free R27
 free R28
 op 6 0
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 2
 finished 2
 op 3 3
@@ -2701,6 +2703,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 7 7
 made copy list 0
 allocators::closed_list 1 -> L16
@@ -2918,6 +2921,7 @@ execute Q6 L16
 lease 16 closed
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 1 waited [2, 3]
 counts 16 640 23 1072 26 944 37 1440 35 15 waits 7 3 unsignalled 1 clock 0 0 0
 small: 3/-/L27,c18 7/22/L24,c19 2/35/L34,c19 copy: 7/17/L16 6/43/L42 4/16/L16
@@ -3137,6 +3141,7 @@ op 6 4
 Signal Q2 F8 1 -> ok
 op 6 5
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 0 0
 pieces::take 1
 owned_sends 0 1
@@ -4686,6 +4691,7 @@ failed
 left 0 0 0
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 3 waited [3, 2]
 counts 30 1248 33 1488 36 1328 63 2592 59 23 waits 11 4 unsignalled 1 clock 0 0 0
 small: 1/-/L24,c19 7/22/L24,c19 7/34/L27,c29 6/25/L24,c17 5/23/L34,c19 copy:
@@ -4711,6 +4717,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 1 5
 owned_sends 5 1
 made copy list 0
@@ -5575,6 +5582,7 @@ Close L23 -> ok
 castcl L23 -> ok
 execute Q2 L23
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R18
 lease 24 closed
 left 0 0 0
@@ -5617,7 +5625,7 @@ layer_close L55
 Close L55 -> ok
 castcl L55 -> ok
 execute Q2 L55
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 free R45
 lease 56 closed
 left 0 0 4
@@ -10781,6 +10789,7 @@ lease 17 back
 free L28
 op 6 1
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 2 1
 pieces::take 1
 sparse::send
@@ -12362,6 +12371,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 7 7
 lease 22 back
 allocators::open 1 L24 -> err 0x8ABC0050
@@ -14517,6 +14527,7 @@ free R28
 left 0 0 0
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 2 7
 pieces::take 3
 sparse::send
@@ -15108,6 +15119,7 @@ failed
 left 0 0 0
 op 6 6
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 3 waited [0, 0]
 counts 101 4128 108 4608 97 3904 220 9168 201 85 waits 53 21 unsignalled 0 clock 0 0 0
 small: 7/-/L27,c18,c21 4/-/L29,c17 3/-/L24,c16 4/-/L30,c19,c25 1/29/L26,c22 copy: 4/-/L40 6/-/L24 6/-/L29 3/24/L23
@@ -21454,6 +21466,7 @@ retire_release 64
 left 0 0 0
 op 6 6
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 2 2
 pieces::take 0
 left 0 3 0
@@ -23660,6 +23673,7 @@ Close L30 -> ok
 castcl L30 -> ok
 execute Q2 L30
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 lease 31 closed
 left 3 0 0
@@ -26030,10 +26044,11 @@ lease 44 back
 free L43
 op 6 7
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 4 1
 Signal Q6 F7 3 -> ok
 op 6 4
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 sent 3 waited [2, 0]
 counts 182 7344 187 8048 178 7168 389 16016 357 150 waits 89 39 unsignalled 0 clock 0 0 0
 small: 4/25/L24,c17 6/37/L36,c26 copy:
@@ -26150,6 +26165,7 @@ free R30
 free R31
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 7 3
 made copy list 0
 allocators::closed_list 1 -> err 0x8ABC0043
@@ -26235,6 +26251,7 @@ copy_list L28 lease 25
 lease 25 closed
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 3 7
 lease 25 back
 allocators::open 1 L28 -> lease 26
@@ -26642,6 +26659,7 @@ op 8 1
 finished 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 0 waited [0, 0]
 counts 185 7456 194 8368 182 7328 400 16416 366 153 waits 90 39 unsignalled 1 clock 0 0 0
 small: 7/33/L32,c28 6/-/L36,c26 copy: 7/31/L22 7/41/L40
@@ -27082,6 +27100,7 @@ op 6 2
 Signal Q2 F8 1 -> ok
 op 6 7
 Signal Q3 F9 2 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B2)
 op 1 2
 left 2 0 4
 free R16
@@ -28394,6 +28413,7 @@ fail copies could not be sent on the copy queue (0x8ABC0071)
 failed
 op 6 7
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 2 1
 pieces::take 1
 sparse::send
@@ -28555,6 +28575,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 6
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 7
 finished 7
 op 5 3
@@ -28564,6 +28585,7 @@ Wait Q3 F7 3 -> ok
 cardzones::behind 1 1
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B2)
 sent 3 waited [2, 3]
 counts 196 7888 207 8768 195 7984 421 17264 392 163 waits 92 40 unsignalled 0 clock 0 0 0
 small: 2/-/L32,c19,c25 6/25/L36,c22 copy: 4/-/L34 7/-/L16 5/-/L18 6/30/L26
@@ -30807,6 +30829,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 5 7
 Signal Q6 F7 1 -> err 0x8ABC00B1
 fail the copy queue's fence could not be signalled (0x8ABC00B1)
@@ -32166,6 +32189,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 1 3
 owned_sends 3 1
 graphics_send 0 0
@@ -32987,6 +33011,7 @@ Close L33 -> ok
 castcl L33 -> ok
 execute Q2 L33
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 lease 34 closed
 left 0 0 0
@@ -34107,6 +34132,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 1 waited [2, 1]
 counts 241 9808 241 10192 232 9424 493 20304 460 188 waits 101 43 unsignalled 0 clock 0 0 0
 small: 7/-/L32,c16 7/34/L33,c30 copy: 6/-/L16 6/-/L32 6/17/L16
@@ -36054,6 +36080,7 @@ clock 1
 op 4 2
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 6 3
 Signal Q3 F9 1 -> ok
 sent 1 waited [1, 3]
@@ -37023,6 +37050,7 @@ Close L26 -> ok
 castcl L26 -> ok
 execute Q2 L26
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R19
 lease 28 closed
 left 0 0 0
@@ -37360,6 +37388,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 1 waited [0, 1]
 counts 260 10624 273 11600 264 10864 547 22336 507 199 waits 106 44 unsignalled 1 clock 0 0 0
 small: 3/-/L33,c16 7/-/L33,c29 5/-/L20,c14 4/38/L26,c31 copy: 6/-/L34 4/37/L32 3/40/L39
@@ -37489,6 +37518,7 @@ Close L26 -> ok
 castcl L26 -> ok
 execute Q2 L26
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire_release 32
 lease 27 closed
 left 0 0 0
@@ -38078,6 +38108,7 @@ Close L27 -> ok
 castcl L27 -> ok
 execute Q2 L27
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire_release 32
 lease 28 closed
 left 0 0 0
@@ -38562,6 +38593,7 @@ op 5 4
 Signal Q6 F7 2 -> ok
 op 6 0
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 sent 2 waited [3, 1]
 counts 266 10928 280 11952 269 11072 555 22656 516 203 waits 110 46 unsignalled 0 clock 0 0 0
 small: copy:
@@ -38686,6 +38718,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 0 waited [1, 1]
 counts 266 10928 280 11952 269 11072 555 22656 516 203 waits 111 46 unsignalled 0 clock 0 0 0
 small: copy:
@@ -38843,6 +38876,7 @@ op 6 4
 Signal Q3 F9 1 -> ok
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 sent 0 waited [3, 1]
 counts 266 10928 280 11952 269 11072 555 22656 516 203 waits 111 46 unsignalled 0 clock 0 0 0
 small: copy:
@@ -39432,6 +39466,7 @@ op 8 5
 finished 5
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 6 3
 Signal Q2 F8 1 -> ok
 op 7 6
@@ -39621,6 +39656,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 3 2
 allocators::open 1 L23 -> err 0x8ABC0050
 WARN copy queue: no list error=0x8ABC0050
@@ -40266,6 +40302,7 @@ free L16
 copy_list none
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 3 waited [2, 0]
 counts 277 11328 286 12256 273 11248 576 23536 531 209 waits 115 47 unsignalled 0 clock 0 0 0
 small: copy:
@@ -41469,6 +41506,7 @@ failed
 left 0 0 0
 op 6 1
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 op 0 6
 pieces::take 0
 owned_sends 6 3
@@ -41632,6 +41670,7 @@ op 8 3
 finished 3
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 op 6 1
 Signal Q2 F8 1 -> ok
 sent 4 waited [2, 3]
@@ -42088,6 +42127,7 @@ Close L33 -> ok
 castcl L33 -> ok
 execute Q2 L33
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R24
 lease 34 closed
 left 3 0 4
@@ -43174,6 +43214,7 @@ Close L26 -> ok
 castcl L26 -> ok
 execute Q2 L26
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 free R21
 lease 27 closed
 left 0 0 0
@@ -44006,6 +44047,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 2
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 3 1
 made copy list 0
 allocators::closed_list 1 -> L16
@@ -44042,6 +44084,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 1 1
 owned_sends 1 1
 graphics_send 0 1
@@ -44056,7 +44099,7 @@ layer_close L31
 Close L31 -> ok
 castcl L31 -> ok
 execute Q2 L31
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 free R21
 lease 24 closed
 left 3 0 2
@@ -44490,6 +44533,7 @@ pieces::take 0
 left 0 0 0
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 3 3
 allocators::open 1 L16 -> lease 16
 copy L16 R11@32 <- R14@0 64
@@ -46348,6 +46392,7 @@ op 6 0
 Signal Q3 F9 1 -> ok
 op 6 3
 Signal Q3 F9 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 sent 3 waited [0, 3]
 counts 320 12992 342 14448 321 13200 684 28000 624 242 waits 129 52 unsignalled 1 clock 0 0 0
 small: 7/-/L33,c19 1/29/L48,c23 copy: 7/19/L25 1/27/L26
@@ -47780,6 +47825,7 @@ copy_list L16 lease 18
 lease 18 closed
 op 6 6
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 1 7
 owned_sends 7 1
 graphics_send 0 0
@@ -48721,12 +48767,14 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 6
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 2
 finished 2
 op 6 0
 Signal Q3 F9 1 -> ok
 op 6 2
-Signal Q2 F8 2 -> err 0x8ABC00B2
+Signal Q2 F8 1 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 op 4 6
 Signal Q6 F7 2 -> err 0x8ABC00B3
 fail the copy queue's fence could not be signalled (0x8ABC00B3)
@@ -50306,6 +50354,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 6 1
 Signal Q2 F8 1 -> ok
 op 8 7
@@ -51480,6 +51529,7 @@ op 6 5
 Signal Q2 F8 1 -> ok
 op 6 5
 Signal Q2 F8 2 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 7 1
 made copy list 0
 allocators::closed_list 1 -> L16
@@ -51958,6 +52008,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 1
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 4 3
 Signal Q6 F7 2 -> ok
 op 6 1
@@ -54195,6 +54246,7 @@ copy_list L29 lease 16
 lease 16 closed
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 6 0
 Signal Q3 F9 1 -> ok
 sent 3 waited [1, 0]
@@ -55152,6 +55204,7 @@ Close L40 -> ok
 castcl L40 -> ok
 execute Q2 L40
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 lease 41 closed
 left 2 0 0
@@ -55272,6 +55325,7 @@ failed
 left 0 0 0
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 3 6
 lease 41 back
 allocators::open 1 L40 -> lease 43
@@ -55844,6 +55898,7 @@ failed
 left 0 0 0
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 5 1
 sent 1 waited [0, 1]
 counts 382 15808 410 17408 390 16208 819 33872 754 298 waits 157 61 unsignalled 0 clock 0 0 0
@@ -55958,6 +56013,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 0
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 5 1
 Signal Q6 F7 4 -> ok
 completed F7 1
@@ -60287,6 +60343,7 @@ fail no list for the copy queue
 failed
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 0
 finished 0
 sent 1 waited [2, 2]
@@ -60524,6 +60581,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 0 waited [2, 1]
 counts 419 17280 446 19024 425 17600 885 36464 819 324 waits 169 69 unsignalled 0 clock 0 0 0
 small: 5/-/L22,c17 6/28/L31,c18 7/38/L37,c25,c28 7/45/L44,c40 3/42/L41,c36 copy:
@@ -61681,6 +61739,7 @@ Wait Q3 F7 3 -> ok
 cardzones::behind 1 1
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 sent 3 waited [1, 3]
 counts 421 17360 452 19328 428 17696 900 37008 830 331 waits 175 72 unsignalled 0 clock 0 0 0
 small: 3/-/L41,c36 6/-/L31,c18 7/-/L37,c25,c28 7/-/L44,c40 7/30/L29,c21 copy: 7/-/L27 7/-/L45
@@ -62538,6 +62597,7 @@ Close L27 -> ok
 castcl L27 -> ok
 execute Q2 L27
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R20
 retire
 lease 28 closed
@@ -65277,6 +65337,7 @@ fail copies could not be sent on the copy queue (0x8ABC0020)
 failed
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 2 1
 pieces::take 0
 left 0 1 0
@@ -65329,6 +65390,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 0 3
 pieces::take 2
 owned_sends 3 2
@@ -66473,6 +66535,7 @@ Close L25 -> ok
 castcl L25 -> ok
 execute Q2 L25
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire_release 16
 lease 31 closed
 left 0 0 0
@@ -67037,10 +67100,12 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 4 2
 Signal Q6 F7 2 -> ok
 op 6 4
-Signal Q2 F8 2 -> err 0x8ABC00B2
+Signal Q2 F8 1 -> err 0x8ABC00B2
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B2)
 op 3 7
 made copy list 0
 allocators::closed_list 1 -> err 0x8ABC0040
@@ -68048,6 +68113,7 @@ failed
 left 0 0 0
 op 6 1
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 0 waited [1, 2]
 counts 471 19312 483 20480 470 19632 992 40704 910 355 waits 185 74 unsignalled 0 clock 0 0 0
 small: 6/-/L32,c20,c23 7/-/L45,c40 7/23/L22,c19 7/37/L36,c28 4/25/L24,c19 copy: 4/23/L22
@@ -68264,6 +68330,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 1
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 3 waited [1, 3]
 counts 471 19312 483 20480 470 19632 992 40704 910 355 waits 186 75 unsignalled 0 clock 0 0 0
 small: 6/-/L32,c20,c23 7/-/L45,c40 7/23/L22,c19 7/37/L36,c28 4/25/L24,c19 copy:
@@ -68674,6 +68741,7 @@ clock 1
 op 4 6
 op 6 4
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 7 1
 made copy list 0
 allocators::closed_list 1 -> L16
@@ -69962,6 +70030,7 @@ Wait Q3 F7 3 -> ok
 cardzones::behind 1 1
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 sent 3 waited [2, 3]
 counts 486 19920 494 20928 478 20000 1014 41664 932 365 waits 192 79 unsignalled 0 clock 0 0 0
 small: 7/37/L36,c28 7/-/L45,c40 7/23/L22,c19 5/24/L24,c16 6/25/L24,c16 copy: 2/17/L16
@@ -70397,6 +70466,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 8 6
 finished 6
 op 0 5
@@ -70572,6 +70642,7 @@ completed F7 5
 op 4 6
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 sent 4 waited [4, 2]
 counts 493 20256 501 21200 482 20240 1023 41984 946 371 waits 195 81 unsignalled 0 clock 0 0 0
 small: 7/37/L36,c28 7/-/L45,c40 7/23/L22,c19 6/-/L24,c16 copy: 5/30/L16 6/-/L17 2/-/L29 3/-/L16 4/16/L23
@@ -72526,6 +72597,7 @@ Wait Q3 F7 3 -> ok
 cardzones::behind 1 1
 op 6 2
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 0 3
 pieces::take 3
 owned_sends 3 2
@@ -73004,6 +73076,7 @@ copy_list L16 lease 16
 lease 16 closed
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 7 3
 lease 16 back
 allocators::open 1 L16 -> err 0x8ABC0051
@@ -73516,6 +73589,7 @@ Close L28 -> ok
 castcl L28 -> ok
 execute Q2 L28
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R35
 lease 40 closed
 left 1 0 0
@@ -73747,6 +73821,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 3 waited [2, 2]
 counts 509 20800 528 22320 504 21024 1067 43856 993 386 waits 201 84 unsignalled 1 clock 0 0 0
 small: 1/-/L36,c28 1/-/L41,c30 1/40/L28,c33 copy: 5/-/L27 2/33/L32
@@ -74198,6 +74273,7 @@ Close L36 -> ok
 castcl L36 -> ok
 execute Q2 L36
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire
 lease 22 closed
 left 3 0 0
@@ -76228,6 +76304,7 @@ Signal Q6 F7 2 -> ok
 completed F7 5
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 sent 2 waited [2, 1]
 counts 523 21328 548 23088 516 21648 1100 45152 1026 405 waits 208 87 unsignalled 0 clock 0 0 0
 small: 6/25/L28,c17,c20 1/-/L41,c30 4/31/L36,c26 copy: 6/-/L23 7/-/L21 6/24/L23
@@ -76275,6 +76352,7 @@ op 8 6
 finished 6
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 3 0
 lease 24 back
 allocators::open 1 L23 -> err 0x8ABC0051
@@ -76466,6 +76544,7 @@ free R18
 free R19
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 4 4
 sent 3 waited [3, 1]
 counts 523 21328 548 23088 516 21648 1100 45152 1026 405 waits 209 88 unsignalled 0 clock 0 0 0
@@ -77003,6 +77082,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 0
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 2 waited [2, 1]
 counts 526 21456 549 23152 517 21712 1108 45504 1032 408 waits 211 89 unsignalled 0 clock 0 0 0
 small: 6/25/L28,c17,c20 4/31/L36,c26 7/27/L41,c19,c22 copy: 7/23/L22
@@ -77366,6 +77446,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 6
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 7 6
 made copy list 0
 allocators::closed_list 1 -> L16
@@ -78086,6 +78167,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 8 4
 finished 4
 sent 0 waited [1, 1]
@@ -78681,6 +78763,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 2 waited [1, 1]
 counts 533 21776 564 23792 537 22512 1134 46512 1057 417 waits 218 90 unsignalled 1 clock 0 0 0
 small: 6/25/L28,c17,c20 7/27/L41,c19,c22 6/31/L30,c19 copy: 7/-/L16 7/-/L18 2/19/L16
@@ -78906,6 +78989,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 2 1
 pieces::take 2
 sparse::send
@@ -79863,6 +79947,7 @@ Close L32 -> ok
 castcl L32 -> ok
 execute Q2 L32
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R19
 lease 25 closed
 left 0 0 0
@@ -83176,6 +83261,7 @@ op 8 7
 finished 7
 op 6 2
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 4 4
 Signal Q6 F7 3 -> ok
 op 5 0
@@ -84747,6 +84833,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 2
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 5 6
 Signal Q6 F7 4 -> ok
 completed F7 2
@@ -85245,6 +85332,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 3
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 4 3
 op 1 4
 owned_sends 4 1
@@ -85262,7 +85350,7 @@ layer_close L52
 Close L52 -> ok
 castcl L52 -> ok
 execute Q2 L52
-Signal Q2 F8 2 -> ok
+Signal Q2 F8 1 -> ok
 free R19
 lease 22 closed
 left 1 0 2
@@ -85283,7 +85371,7 @@ layer_close L29
 Close L29 -> ok
 castcl L29 -> ok
 execute Q2 L29
-Signal Q2 F8 3 -> ok
+Signal Q2 F8 2 -> ok
 retire
 lease 26 closed
 left 0 0 0
@@ -86208,6 +86296,7 @@ op 6 0
 Signal Q3 F9 1 -> ok
 op 6 7
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 1 5
 owned_sends 5 1
 lease 20 back
@@ -88911,6 +89000,7 @@ lease 19 closed
 left 0 0 0
 op 6 3
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 sent 2 waited [0, 2]
 counts 580 23584 628 26176 603 25184 1245 51184 1173 469 waits 242 105 unsignalled 0 clock 0 0 0
 small: 0/-/L42,c31 3/-/L33,c31,c34 6/19/L39,c16 copy: 7/44/L43
@@ -89396,6 +89486,7 @@ fail the copy queue's fence could not be signalled (0x8ABC00B0)
 failed
 op 6 0
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 op 6 2
 Signal Q3 F9 1 -> ok
 sent 1 waited [3, 1]
@@ -91288,6 +91379,7 @@ Close L38 -> ok
 castcl L38 -> ok
 execute Q2 L38
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R29
 lease 39 closed
 left 0 0 0
@@ -92370,6 +92462,7 @@ Close L25 -> ok
 castcl L25 -> ok
 execute Q2 L25
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 retire
 lease 44 closed
 left 0 0 4
@@ -94171,6 +94264,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 4
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 sent 1 waited [2, 3]
 counts 609 24800 652 27248 642 26864 1300 53504 1230 497 waits 256 112 unsignalled 0 clock 0 0 0
 small: 5/27/L26,c16,c19 2/18/L17,c14 copy: 3/-/L33 3/-/L31 7/17/L16
@@ -95047,6 +95141,7 @@ Close L17 -> ok
 castcl L17 -> ok
 execute Q2 L17
 Signal Q2 F8 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B1)
 retire_release 64
 lease 23 closed
 left 0 0 0
@@ -95315,6 +95410,7 @@ Close L17 -> ok
 castcl L17 -> ok
 execute Q2 L17
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 free R18
 lease 23 closed
 left 0 0 0
@@ -95543,6 +95639,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 5
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 8 0
 finished 0
 sent 0 waited [2, 3]
@@ -96291,6 +96388,7 @@ fail copies could not be sent on the copy queue (0x8ABC0072)
 failed
 op 6 2
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 sent 2 waited [3, 3]
 counts 628 25584 665 27824 654 27472 1325 54432 1254 505 waits 263 115 unsignalled 0 clock 0 0 0
 small: copy: 7/35/L16 7/19/L18
@@ -96349,6 +96447,7 @@ op 6 5
 Signal Q2 F8 1 -> ok
 op 6 4
 Signal Q3 F9 1 -> err 0x8ABC00B1
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B1)
 op 5 6
 op 3 2
 made copy list 0
@@ -97515,6 +97614,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 1
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 sent 1 waited [2, 2]
 counts 632 25744 674 28192 660 27616 1343 55152 1273 511 waits 266 115 unsignalled 1 clock 0 0 0
 small: 2/25/L31,c21 copy: 5/38/L37 0/46/L45
@@ -97852,6 +97952,7 @@ op 8 5
 finished 5
 op 6 7
 Signal Q3 F9 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the compute queue (0x8ABC00B0)
 op 8 4
 finished 4
 op 4 6
@@ -98169,6 +98270,7 @@ clock 1
 op 4 6
 op 6 5
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 4 1
 op 2 2
 pieces::take 1
@@ -98309,6 +98411,7 @@ spawn larp-card-clock-compute-held -> ok
 clock 1
 op 6 6
 Signal Q2 F8 1 -> err 0x8ABC00B0
+WARN the card's clock fence could not be signalled on the graphics queue (0x8ABC00B0)
 op 3 4
 lease 32 back
 allocators::open 1 L24 -> lease 16

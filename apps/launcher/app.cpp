@@ -125,11 +125,13 @@ void option_row(Build& b, const State& s, std::string_view key, std::string_view
       for (std::string& v : shown)
         if (v != "default") v += " MB";
     b.pick(kind, std::format("opt:{}", key), label, shown, index_in(values, option_of(s, key)), note,
-           s.options_error.empty());
+           s.options_error.empty() && s.copy != Busy::Yes);
   }
 }
 
 void page_play(Build& b, const State& s, const Result<LaunchPlan>& plan) {
+  // A copy replaces data\ and game-dir.txt on a thread of its own: nothing on this page runs meanwhile.
+  const bool copying = s.copy == Busy::Yes;
   // At the top: what starts, and the one large button that starts it.
   static constexpr std::string_view kInputNames[] = {"Automatic input", "Gamepad", "Keyboard + mouse"};
   const std::string mode = option_of(s, "graphics_mode");
@@ -142,7 +144,8 @@ void page_play(Build& b, const State& s, const Result<LaunchPlan>& plan) {
                   wide(s.console == Console::SeriesS ? "Series S" : "Series X"),
                   wide(std::format("Graphics mode: {}", mode.empty() ? std::string("default") : mode)),
                   wide(kInputNames[static_cast<usize>(s.input)])};
-  b.button("play:go", s.run == Run::Running ? "Running…" : "Play", plan.has_value() && s.run != Run::Running, true)
+  b.button("play:go", s.run == Run::Running ? "Running…" : "Play",
+           plan.has_value() && s.run != Run::Running && !copying, true)
       .big = true;
   if (!plan && s.run != Run::Running) b.banner(plan.error(), Tone::Warn);
   if (!s.choices_error.empty()) b.banner(s.choices_error, Tone::Warn);
@@ -176,8 +179,8 @@ void page_play(Build& b, const State& s, const Result<LaunchPlan>& plan) {
                        "is kept in game-dir.txt in this folder, which series-x.cmd and series-s.cmd read too.",
                        utf8(s.title->program)));
   if (!s.folder_said.empty()) b.banner(s.folder_said, s.folder_failed ? Tone::Warn : Tone::Good);
-  b.button("play:folder", s.game_dir ? "Choose another game folder…" : "Choose game folder…", s.run != Run::Running,
-           !s.game_dir);
+  b.button("play:folder", s.game_dir ? "Choose another game folder…" : "Choose game folder…",
+           s.run != Run::Running && !copying, !s.game_dir);
   // The system check's advice, in a card.
   if (s.report) {
     const std::string recommended = recommended_mode(*s.report);
@@ -200,15 +203,15 @@ void page_play(Build& b, const State& s, const Result<LaunchPlan>& plan) {
   b.group("Options");
   b.pick(Kind::Segments, "play:console", "Console the game sees", {"Series X", "Series S"},
          s.console == Console::SeriesS ? 1 : 0,
-         "Series S renders less and is the one for cards with 6 to 12 GB of memory.");
+         "Series S renders less and is the one for cards with 6 to 12 GB of memory.", !copying);
   static constexpr std::string_view kInputNotes[] = {
       "Automatic, as series-x.cmd and series-s.cmd: a connected pad is used, else keyboard and mouse.",
       "Pad only. The mouse pointer stays free.",
       "Keyboard and mouse, with key caps as prompts, the direct mouse camera and keyboard driving. Your own keys: "
       "controls.ini in this folder."};
   b.pick(Kind::Segments, "play:input", "Input", {"Automatic", "Gamepad", "Keyboard + mouse"},
-         static_cast<int>(s.input), kInputNotes[static_cast<usize>(s.input)]);
-  b.check("play:intro", "Keep the game's intro video", s.intro);
+         static_cast<int>(s.input), kInputNotes[static_cast<usize>(s.input)], !copying);
+  b.check("play:intro", "Keep the game's intro video", s.intro, {}, !copying);
   b.dim("Play starts bin\\larp.exe exactly as series-x.cmd and series-s.cmd do: the same options.ini, the same "
         "variables, the same log (logs\\play.log). Those launchers keep working without this program.");
 }
@@ -223,6 +226,7 @@ std::string_view where_name(Where where) {
 }
 
 void page_this_pc(Build& b, const State& s) {
+  const bool copying = s.copy == Busy::Yes;
   b.heading("This PC");
   if (!s.applied.empty()) b.banner(s.applied, Tone::Good);
   bool any_change = false;
@@ -252,7 +256,7 @@ void page_this_pc(Build& b, const State& s) {
              std::format("{} = {}  ({})\n{}.{}", item.key, item.value, yours, item.why,
                          item.by_mode ? " The graphics mode gives this by itself." : ""));
     }
-    b.button("apply:open", "Apply recommended…", any_change && s.run != Run::Running);
+    b.button("apply:open", "Apply recommended…", any_change && s.run != Run::Running && !copying);
     if (live_check_built())
       b.button("pc:check", s.live == Busy::Yes ? "Checking…" : "Check this PC now", s.live != Busy::Yes);
     b.dim("Nothing is written until you confirm: the exact lines are shown first, a value you chose stays unless "
@@ -318,6 +322,7 @@ constexpr AdvancedOption kAdvanced[] = {
 void page_settings(Build& b, const State& s) {
   b.heading("Settings");
   const bool running = s.run == Run::Running;
+  const bool copying = s.copy == Busy::Yes;
   if (!s.options_error.empty()) b.banner(s.options_error, Tone::Warn);
   if (!s.edit_error.empty()) b.banner(s.edit_error, Tone::Warn);
   b.group("At start (options.ini)");
@@ -337,7 +342,7 @@ void page_settings(Build& b, const State& s) {
   for (const auto& option : kAdvanced) {
     if (!option.available(s.flavor)) continue;
     b.pick(Kind::Choice, std::format("advanced:{}", option.key), option.label,
-           {"default", std::string(option.enabled)}, option.selected(s.launcher_ini) ? 1 : 0, option.note);
+           {"default", std::string(option.enabled)}, option.selected(s.launcher_ini) ? 1 : 0, option.note, !copying);
   }
   if (!s.have_settings) {
     b.group("The title's settings (settings.ini)");
@@ -377,13 +382,14 @@ void page_settings(Build& b, const State& s) {
       else if (def->key == "frame_rate" && option_of(s, "graphics_mode") == "default")
         note += " options.ini's cap (60) wins over this one.";
       b.pick(Kind::Choice, std::format("set:{}", def->key),
-             def->at_start ? std::format("{} (next start)", def->label) : def->label, shown, selected, note, !running);
+             def->at_start ? std::format("{} (next start)", def->label) : def->label, shown, selected, note,
+             !running && !copying);
     }
     b.dim("(next start): takes effect when the game is started again; the rest at once. Every other key and every "
           "comment of settings.ini is kept, and the file as it was stays as settings.ini.bak.");
   }
-  b.button("set:open", "Open settings.ini", s.have_settings);
-  b.button("opt:open", "Open options.ini", s.have_options);
+  b.button("set:open", "Open settings.ini", s.have_settings && !copying);
+  b.button("opt:open", "Open options.ini", s.have_options && !copying);
 }
 
 void page_tools(Build& b, const State& s) {
@@ -496,7 +502,7 @@ ui::Sheet sheet_apply(const State& s) {
     any = any || (c.ticked && c.possible);
   }
   b.add(Kind::Gap, {});
-  b.button("apply:go", "Apply", any, true);
+  b.button("apply:go", "Apply", any && s.copy != Busy::Yes, true);
   b.button("sheet:cancel", "Cancel");
   return sheet;
 }
@@ -526,7 +532,8 @@ ui::Sheet sheet_copy(const State& s) {
             "data-before-copy\\ first.");
   b.dim("The Larp folder is only read.");
   const bool anything = s.copy_plan.game_dir || s.copy_plan.data || s.copy_plan.controls || !s.copy_plan.cache_parts.empty();
-  b.button("copy:go", "Copy", s.copy_plan.error.empty() && anything, true);
+  b.button("copy:go", "Copy", s.copy_plan.error.empty() && anything && s.copy != Busy::Yes && s.run != Run::Running,
+           true);
   b.button("sheet:cancel", "Cancel");
   return sheet;
 }
@@ -685,6 +692,7 @@ std::map<std::wstring, std::wstring> App::tool_env() const {
 }
 
 void App::save_choices() {
+  if (s.copy == Busy::Yes) return;
   const Path file = s.root / L"launcher.ini";
   s.choices_error.clear();
   Result<Ini> ini = ini_for_edit(file, kLauncherHeader);
@@ -702,6 +710,7 @@ void App::save_choices() {
 }
 
 void App::set_option(std::string_view key, std::string_view value) {
+  if (s.copy == Busy::Yes) return;
   if (!option_valid(s.flavor, key, value)) return;
   const Path file = s.root / L"options.ini";
   Result<Ini> ini = ini_for_edit(file, "");
@@ -719,7 +728,7 @@ void App::set_option(std::string_view key, std::string_view value) {
 }
 
 void App::set_setting(std::string_view key, std::string_view value) {
-  if (s.run == Run::Running) return;
+  if (s.run == Run::Running || s.copy == Busy::Yes) return;
   const Path file = settings_path(s.root);
   Result<std::string> text = read_file(file);
   if (!text) {
@@ -744,6 +753,11 @@ void App::set_setting(std::string_view key, std::string_view value) {
 }
 
 void App::choose_game_folder() {
+  if (s.copy == Busy::Yes) {
+    s.folder_failed = true;
+    s.folder_said = "A copy is running. The game folder can be changed when it has ended.";
+    return;
+  }
   if (!s.title) {
     s.folder_failed = true;
     s.folder_said = s.title_error;
@@ -761,6 +775,8 @@ Result<Path> App::use_game_folder(const Path& picked) {
     s.folder_said = why;
     return fail(std::move(why));
   };
+  if (s.copy == Busy::Yes)
+    return refused("A copy is running. The game folder can be changed when it has ended.");
   if (!s.title) return refused(s.title_error);
   const std::wstring& program = s.title->program;
   // The folder picked, or the one meant when the picker was left a level off (a folder inside the game's, or
@@ -784,7 +800,7 @@ Result<Path> App::use_game_folder(const Path& picked) {
 }
 
 void App::start_game() {
-  if (s.run == Run::Running) return;
+  if (s.run == Run::Running || s.copy == Busy::Yes) return;
   Result<LaunchPlan> p = plan();
   if (!p) {
     s.run = Run::Failed;
@@ -834,7 +850,7 @@ void App::start_live_check() {
 }
 
 void App::open_apply() {
-  if (!s.report) return;
+  if (!s.report || s.copy == Busy::Yes) return;
   // Against the files as they are now.
   load();
   if (!s.report) return;
@@ -844,6 +860,7 @@ void App::open_apply() {
 }
 
 void App::pick_copy_source() {
+  if (s.copy == Busy::Yes || s.run == Run::Running) return;
   const std::optional<Path> picked =
       pick_folder(window, L"Your regular Larp folder (the one with bin\\larp.exe, cache and data in it)");
   if (!picked) return;
@@ -851,6 +868,7 @@ void App::pick_copy_source() {
 }
 
 void App::use_copy_source(const Path& picked) {
+  if (s.copy == Busy::Yes || s.run == Run::Running) return;
   s.copy = Busy::Yes;
   s.copy_said.clear();
   background([picked, here = s.root, reusable = s.cache_reusable]() -> std::function<void(App&)> {
@@ -869,6 +887,7 @@ void App::use_copy_source(const Path& picked) {
 }
 
 void App::start_copy() {
+  if (s.copy == Busy::Yes || s.run == Run::Running) return;
   s.sheet = SheetKind::None;
   s.copy = Busy::Yes;
   s.copy_said = {"Copying …"};
@@ -998,14 +1017,17 @@ void App::act(const ui::Action& action) {
   if (id == "play:pc") return act(ui::Action{"nav", static_cast<int>(Page::ThisPc)});
   if (id == "play:folder") return choose_game_folder();
   if (id == "play:console") {
+    if (s.copy == Busy::Yes) return;
     s.console = action.index == 1 ? Console::SeriesS : Console::SeriesX;
     return save_choices();
   }
   if (id == "play:input") {
+    if (s.copy == Busy::Yes) return;
     if (action.index >= 0 && action.index <= 2) s.input = static_cast<Input>(action.index);
     return save_choices();
   }
   if (id == "play:intro") {
+    if (s.copy == Busy::Yes) return;
     s.intro = action.index == 1;
     return save_choices();
   }
@@ -1022,6 +1044,7 @@ void App::act(const ui::Action& action) {
     return;
   }
   if (id == "apply:go") {
+    if (s.copy == Busy::Yes) return;
     s.sheet = SheetKind::None;
     const Result<std::vector<Path>> written = apply(s.changes, s.root / L"options.ini", settings_path(s.root));
     if (!written) {
@@ -1036,9 +1059,16 @@ void App::act(const ui::Action& action) {
     load();
     return;
   }
-  if (id == "opt:open") return open_path(s.root / L"options.ini");
-  if (id == "set:open") return open_path(settings_path(s.root));
+  if (id == "opt:open") {
+    if (s.copy == Busy::Yes) return;
+    return open_path(s.root / L"options.ini");
+  }
+  if (id == "set:open") {
+    if (s.copy == Busy::Yes) return;
+    return open_path(settings_path(s.root));
+  }
   if (id.starts_with("advanced:")) {
+    if (s.copy == Busy::Yes) return;
     if (action.index != 0 && action.index != 1) return;
     for (const auto& option : kAdvanced) {
       if (!option.available(s.flavor) || id.substr(9) != option.key) continue;
@@ -1078,6 +1108,7 @@ void App::act(const ui::Action& action) {
   }
   if (id == "copy:pick") return pick_copy_source();
   if (id == "copy:cache" || id == "copy:data") {
+    if (s.copy == Busy::Yes) return;
     (id == "copy:cache" ? s.copy_with_cache : s.copy_replace_data) = action.index == 1;
     s.copy_plan = plan_copy(s.copy_facts, s.cache_reusable, s.copy_with_cache, s.copy_replace_data);
     return;

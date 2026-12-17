@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <format>
 #include <mutex>
 
@@ -35,6 +36,22 @@ Reserve reserve() {
 
 // The system's budget when the reservation was last set; 0: never.
 std::atomic<u64> g_reserved_at{0};
+
+// The failed try's budget and time (milliseconds): tried again after a
+// second, or at once when the budget moved by 256 MB or more.
+constexpr u64 kRetryMs = 1000;
+std::atomic<bool> g_failed{false};
+std::atomic<u64> g_failed_budget{0};
+std::atomic<u64> g_failed_at{0};
+
+// Tests: the clock failed retries are timed with; null: steady_clock.
+u64 (*g_now_ms)() = nullptr;
+u64 now_ms() {
+  if (g_now_ms != nullptr) return g_now_ms();
+  return static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count());
+}
 
 Switch g_trim_on{0};
 bool trim_on() {
@@ -76,15 +93,36 @@ void looked(u64 system_budget, u64 target) {
   const Reserve asked = reserve();
   if (asked.kind == ReserveKind::Off || !sets_again(g_reserved_at.load(std::memory_order_relaxed), system_budget))
     return;
-  g_reserved_at.store(system_budget > 1 ? system_budget : 1, std::memory_order_relaxed);
-  if (g_calls.query == nullptr) return;
+  if (g_failed.load(std::memory_order_relaxed)) {
+    const u64 failed_budget = g_failed_budget.load(std::memory_order_relaxed);
+    const u64 moved = failed_budget > system_budget ? failed_budget - system_budget : system_budget - failed_budget;
+    if (moved < (u64{256} << 20) && now_ms() - g_failed_at.load(std::memory_order_relaxed) < kRetryMs) return;
+  }
+  const auto failed = [&] {
+    g_failed_budget.store(system_budget, std::memory_order_relaxed);
+    g_failed_at.store(now_ms(), std::memory_order_relaxed);
+    g_failed.store(true, std::memory_order_relaxed);
+  };
+  if (g_calls.query == nullptr) {
+    failed();
+    return;
+  }
   VideoMemoryInfo info;
-  if (!g_calls.query(&info)) return;
+  if (!g_calls.query(&info)) {
+    failed();
+    return;
+  }
   // What may be reserved in all: what still can be, and what is already.
   const u64 may = info.available_for_reservation > info.current_reservation ? info.available_for_reservation
                                                                              : info.current_reservation;
   const u64 bytes = reserve_bytes(asked, target, may);
   const bool set = g_calls.set_reservation != nullptr && g_calls.set_reservation(bytes);
+  if (set) {
+    g_reserved_at.store(system_budget > 1 ? system_budget : 1, std::memory_order_relaxed);
+    g_failed.store(false, std::memory_order_relaxed);
+  } else {
+    failed();
+  }
   VideoMemoryInfo after;
   (void)g_calls.query(&after);
   say(Level::Info, kModule,
@@ -123,9 +161,15 @@ void reset() noexcept {
     g_reserve.reset();
   }
   g_reserved_at.store(0, std::memory_order_relaxed);
+  g_failed.store(false, std::memory_order_relaxed);
+  g_failed_budget.store(0, std::memory_order_relaxed);
+  g_failed_at.store(0, std::memory_order_relaxed);
+  g_now_ms = nullptr;
   g_trim_on.store(0, std::memory_order_relaxed);
   g_trimmed.store(0, std::memory_order_relaxed);
 }
+
+void set_now_ms(u64 (*clock)()) noexcept { g_now_ms = clock; }
 
 }  // namespace detail
 

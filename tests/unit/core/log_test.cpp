@@ -54,6 +54,43 @@ TEST(log_rate_limit_and_suppressed_count) {
   CHECK(stats.written == 4);
 }
 
+TEST(log_rate_limit_never_overdraws_under_contention) {
+  // A no-refill site with one token: no matter how producers race, only one
+  // can pass in a round. Before the fix, overlapping failed decrements drove
+  // the count to -1 (the uninitialised sentinel), and a later producer in
+  // the same round reset the bucket to its burst and passed as well.
+  LogSite site{"unit", "", Level::Info, 1, 0xFFFF};
+  constexpr int kThreads = 8, kRounds = 2000;
+  std::atomic<int> ready{0}, go{0}, done{0}, passed{0};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&] {
+      for (int round = 1; round <= kRounds; ++round) {
+        ready.fetch_add(1, std::memory_order_acq_rel);
+        while (go.load(std::memory_order_acquire) < round) {
+        }
+        if (log_pass(site)) passed.fetch_add(1, std::memory_order_relaxed);
+        done.fetch_add(1, std::memory_order_acq_rel);
+      }
+    });
+  }
+  int bad_rounds = 0;
+  for (int round = 1; round <= kRounds; ++round) {
+    site.tokens.store(1, std::memory_order_relaxed);
+    site.refill_ns.store(0, std::memory_order_relaxed);
+    site.suppressed.store(0, std::memory_order_relaxed);
+    while (ready.load(std::memory_order_acquire) < round * kThreads) {
+    }
+    passed.store(0, std::memory_order_relaxed);
+    go.store(round, std::memory_order_release);
+    while (done.load(std::memory_order_acquire) < round * kThreads) {
+    }
+    if (passed.load(std::memory_order_relaxed) != 1) ++bad_rounds;
+  }
+  for (auto& t : threads) t.join();
+  CHECK(bad_rounds == 0);
+}
+
 TEST(log_json_escapes_and_types) {
   const Path p = fresh("json.log");
   log_init({.file = p, .cap = Level::Info, .json = true, .echo_stderr = false});
@@ -218,6 +255,36 @@ bool ring_line_whole(std::string_view line, unsigned& thread, unsigned& i) {
   return line == ring_line(thread, i);
 }
 
+std::atomic<bool> g_ring_read_paused{false};
+std::atomic<bool> g_ring_read_go{false};
+
+// A reader that has seen a whole line claims the slot while it copies the
+// line out, so a writer reaching that slot meanwhile lets its line go rather
+// than changing the text under the reader.
+TEST(log_ring_reader_claims_a_slot_while_copying) {
+  static LogRing ring;
+  ring.note("first");
+  g_ring_read_paused.store(false);
+  g_ring_read_go.store(false);
+  LogRing::read_claim_for_tests = [](u64) {
+    g_ring_read_paused.store(true, std::memory_order_release);
+    while (!g_ring_read_go.load(std::memory_order_acquire)) std::this_thread::yield();
+  };
+  std::vector<std::string> got;
+  std::thread reader([&] {
+    ring.read([&](u64, std::string_view line) { got.emplace_back(line); });
+  });
+  while (!g_ring_read_paused.load(std::memory_order_acquire)) std::this_thread::yield();
+  // These take numbers 1 through kLines; the last one maps back to the slot
+  // the reader holds.
+  for (unsigned i = 0; i < LogRing::kLines; ++i) ring.note("filler");
+  g_ring_read_go.store(true, std::memory_order_release);
+  reader.join();
+  LogRing::read_claim_for_tests = nullptr;
+  REQUIRE(got.size() == 1);
+  CHECK(got[0] == "first");
+}
+
 #if defined(_DEBUG)
 std::atomic<u32> g_ring_test_thread{0};
 std::atomic<u64> g_ring_test_allocations{0};
@@ -272,6 +339,26 @@ TEST(log_ring_keeps_the_last_lines_in_order) {
   // 256 lines in 128 KiB.
   static_assert(LogRing::kLines == 256);
   static_assert(sizeof(LogRing) <= 129 * 1024);
+}
+
+namespace larp::log_ring_detail {
+struct TestAccess {
+  static u64 reserve(LogRing& ring) noexcept { return ring.next_.fetch_add(1, std::memory_order_relaxed); }
+  static void write(LogRing& ring, u64 number, std::string_view line) noexcept { ring.write_number(number, line); }
+};
+}  // namespace larp::log_ring_detail
+
+TEST(log_ring_delayed_line_does_not_overwrite_a_newer_one) {
+  static LogRing ring;
+  const u64 delayed = log_ring_detail::TestAccess::reserve(ring);
+  // A whole ring of newer lines goes by while the first writer is off its
+  // processor; the last one takes the delayed writer's slot.
+  for (usize i = 0; i < LogRing::kLines; ++i) ring.note(ring_line(1, static_cast<unsigned>(i)));
+  log_ring_detail::TestAccess::write(ring, delayed, "delayed");
+  std::vector<std::string> got;
+  CHECK(ring.read([&](u64, std::string_view line) { got.emplace_back(line); }) == LogRing::kLines);
+  REQUIRE(!got.empty());
+  CHECK(got.back() == ring_line(1, static_cast<unsigned>(LogRing::kLines - 1)));
 }
 
 TEST(log_ring_many_writers_and_a_reader) {

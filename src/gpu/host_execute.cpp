@@ -12,6 +12,7 @@
 #include <new>
 #include <tuple>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_cardwork.h"
 #include "larp/gpu/host_plan.h"
 #include "larp/gpu/host_pure.h"
@@ -115,6 +116,7 @@ std::optional<SweepGuard> try_enter_sweep(std::atomic<bool>& flag) noexcept {
 }
 
 void execute(Host& host, std::span<const list::HostList* const> runs) {
+  LARP_ZONE("host execute");
   (void)table().submit(host, runs, false, false, queues::kGraphics, {});
 }
 
@@ -274,7 +276,7 @@ std::expected<void, WinError> run_own(Host& host, ID3D12GraphicsCommandList* lis
   std::unique_ptr<ID3D12CommandList, decltype(k.let_go)> acquired(*cast, k.let_go);
   ID3D12CommandList* const one[] = {acquired.get()};
   if (progress) progress->submitted = true;  // Execute can throw after the list reaches the queue.
-  k.execute(host.queues[queues::kGraphics], one);
+  k.execute(host.queues[queues::kGraphics], std::span<ID3D12CommandList* const>(one, 1));
   acquired.reset();
   if (auto r = k.signal(host.queues[queues::kGraphics], fence, value); !r) return r;
   // This list already has a working completion marker. A failure of the
@@ -309,7 +311,7 @@ u64 execute_own(Host& host, const list::HostList& list, std::span<const usize> t
   k.submit_zone([&] {
     const auto cast = k.cast(k.list_of(list));
     ID3D12CommandList* const one[] = {cast ? *cast : nullptr};
-    fence = k.send_lists(host, host.submitted.value, queues::kGraphics, one);
+    fence = k.send_lists(host, host.submitted.value, queues::kGraphics, std::span<ID3D12CommandList* const>(one, 1));
     if (cast) k.let_go(*cast);
   });
   k.card_sent(host, queues::kGraphics);

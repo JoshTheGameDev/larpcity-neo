@@ -8,6 +8,7 @@
 #include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <expected>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -250,6 +251,44 @@ TEST(emit_table_cbv_fixed_and_computed) {
     REQUIRE(validator->validate(bytes).has_value());
   }
 #endif
+}
+
+TEST(emit_typed_buffer_store_rejects_a_displacement) {
+  // s_mov_b32 s5, 0; s_load_dwordx4 s[8:11], s[4:5], 0;
+  // s_mov_b32 s6, 16; buffer_store_format_xyzw v[1:4], v0, s[8:11], soffset:s6; s_endpgm.
+  const auto lower = [](u32 soffset) -> std::expected<em::lower::Lowered, shader::ShaderError> {
+    const u32 words[] = {
+        0xBE85'0380, 0xF408'0202, 0xFA00'0000, 0xBE86'0390,
+        0xE01C'0000, soffset << 24 | 0x0002'0100, 0xBF81'0000,
+    };
+    shader::NativeProgram n;
+    n.stage = shader::HwStage::Cs;
+    n.vgprs = 8;
+    n.io = shader::ComputeIo{5u << 1, {64, 1, 1}};
+    n.layout = {{shader::RootType::Constants, 0, 4, 0, 0, 0}, {shader::RootType::Table, 0, 1, 0, 4, 1}};
+    n.used = {{shader::ResourceType::Uav, shader::RootType::Table, 0, 0, 0, 4, 4, 1}};
+    n.code.resize(sizeof(words));
+    std::memcpy(n.code.data(), words, sizeof(words));
+    const auto p = ir::build(n.code, false, n.vgprs);
+    if (!p) return std::unexpected(p.error());
+    const auto st = shader::structure::structure(*p);
+    if (!st) return std::unexpected(st.error());
+    const auto io = shader::io::raise(*p, n);
+    if (!io) return std::unexpected(io.error());
+    const auto res = shader::resource::track(*p, n.layout, n.stage, &*st);
+    if (!res) return std::unexpected(res.error());
+    return em::lower::lower({n, *p, *st, *io, *res, {}, {}, {}});
+  };
+  // A null soffset leaves the element index as the address.
+  const auto plain = lower(125);
+  REQUIRE(plain.has_value());
+  CHECK(!plain->dxil.empty());
+  // A non-null scalar displacement reaches `off` as an instruction; the
+  // store does not add it to the element index, so it is refused.
+  const auto displaced = lower(6);
+  REQUIRE(!displaced.has_value());
+  CHECK(displaced.error() ==
+        shader::ShaderError::unsupported(0x10, "a typed buffer store of some channels or at an offset"));
 }
 
 TEST(emit_committed_guard_follows_the_adapter_unless_overridden) {

@@ -160,11 +160,11 @@ Result<RunEnd> run_game(const LaunchPlan& plan, const std::function<void(u32)>& 
   CloseHandle(process->hThread);
   CloseHandle(process->hProcess);
 
-  // stderr after stdout in the one log, as the script leaves it; then one line of the launcher's own with
-  // how the run ended. An end that leaves no crash file (a fail-fast, a kill from outside) is in the log so.
+  // stderr after stdout in the one log, as the script leaves it (its lines end in \r\n there, as Add-Content
+  // writes them; stdout's stay as larp.exe wrote them); then one line of the launcher's own with how the run
+  // ended. An end that leaves no crash file (a fail-fast, a kill from outside) is in the log so.
   std::string tail;
-  if (Result<std::string> said = read_file(err_log, 256u << 20)) tail = std::move(*said);
-  if (!tail.empty() && tail.back() != '\n') tail += "\r\n";
+  if (Result<std::string> said = read_file(err_log, 256u << 20)) tail = added_lines(*said);
   tail += std::format("launcher: larp.exe exited 0x{:08X} after {} s\r\n", end.exit_code, seconds);
   const HANDLE log = CreateFileW(plan.log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);

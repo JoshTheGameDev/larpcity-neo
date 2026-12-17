@@ -7,6 +7,7 @@
 
 #include <string>
 
+#include "larp/core/prof.h"
 #include "larp/gpu/host_report.h"
 #include "larp/gpu/host_retire.h"
 #include "larp/gpu/pipeline.h"
@@ -129,7 +130,10 @@ void card_clock_watch(CardClock& clock, usize queue) {
       clock.sent[queue].wait(lock, [&] { return clock.state.sent[queue] != seen; });
       target = clock.state.sent[queue];
     }
-    if (SUCCEEDED(clock.fences[queue]->SetEventOnCompletion(target, event))) WaitForSingleObject(event, INFINITE);
+    {
+      LARP_ZONE("card clock fence wait");
+      if (SUCCEEDED(clock.fences[queue]->SetEventOnCompletion(target, event))) WaitForSingleObject(event, INFINITE);
+    }
     seen = target;
     const std::scoped_lock lock(clock.lock);
     card_clock_reached(clock.state, queue, target, clock_now());
@@ -140,6 +144,7 @@ void card_clock_held(CardClock& clock, usize queue) {
   const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   if (event == nullptr) return;
   const auto reached = [&](ID3D12Fence* fence, u64 value) {
+    LARP_ZONE("card clock fence wait");
     if (fence->GetCompletedValue() < value && SUCCEEDED(fence->SetEventOnCompletion(value, event))) {
       WaitForSingleObject(event, INFINITE);
     }

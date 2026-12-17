@@ -132,6 +132,11 @@ class Switch {
 inline Switch audio_decode_thread{"LARP_AUDIO_DECODE_THREAD",
                                   "audio decode and reverb convolution on a worker, off the title's mixer thread",
                                   false};
+// LARP_OPT_DSP_FMA, off: chad.dll's reverb convolution multiplies and adds
+// its partitions' spectra with AVX2 and FMA, eight bins at a time, where the
+// processor has both (the sums round once per bin instead of twice, so the
+// samples differ from the scalar path's in the last bits).
+inline Switch dsp_fma{"LARP_OPT_DSP_FMA", "reverb convolution's spectrum multiply-add with AVX2 and FMA", false};
 inline Switch dstorage_worker_handles{
     "LARP_DSTORAGE_WORKER_HANDLES", "a file handle of its own for each storage read on drives that do not seek", false};
 inline Switch dstorage_store_zlib{"LARP_DSTORAGE_STORE_ZLIB", "zlib-only results kept in the decoded-result store",

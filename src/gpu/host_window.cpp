@@ -215,7 +215,7 @@ void switch_borderless(void* hwnd) {
     was = std::exchange(g_windowed, std::nullopt);
   }
   if (was && was->hwnd == reinterpret_cast<usize>(hwnd)) {
-    c.set_long(hwnd, kGwlStyle, was->style);
+    c.set_long(hwnd, kGwlStyle, restored_style(was->style, c.get_long(hwnd, kGwlStyle)));
     c.set_long(hwnd, kGwlExStyle, was->ex_style);
     (void)c.set_placement(hwnd, was->placement);
     // The frame put back is drawn; also HWND_TOPMOST dropped where composed borderless set it.
@@ -240,9 +240,8 @@ void switch_borderless(void* hwnd) {
   }
   const iptr style = c.get_long(hwnd, kGwlStyle);
   const iptr ex_style = c.get_long(hwnd, kGwlExStyle);
-  const iptr frame = static_cast<iptr>(kWsOverlappedWindow);
   const iptr edges = static_cast<iptr>(kWsExDlgModalFrame | kWsExWindowEdge | kWsExClientEdge | kWsExStaticEdge);
-  c.set_long(hwnd, kGwlStyle, style & ~frame);
+  c.set_long(hwnd, kGwlStyle, borderless_style(style, wine()));
   c.set_long(hwnd, kGwlExStyle, ex_style & ~edges);
   const Rect m = monitor.monitor;
   // A pixel off the height only where the swap chain is larger than the monitor (or LARP_NO_TEARING /

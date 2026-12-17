@@ -9,6 +9,7 @@
 #include <mutex>
 #include <utility>
 
+#include "larp/core/containers/flat_map.h"
 #include "larp/core/log.h"
 #include "larp/gpu/cardzones.h"
 
@@ -53,6 +54,26 @@ u64 u64_at(u64 at) {
 
 // The thread's last fill no bind has taken: the table's address and its layout (0: none).
 thread_local std::pair<u64, u64> t_note{0, 0};
+
+struct CachedLayout {
+  u64 header = 0;          // bytes +8..+15 (count + run lengths)
+  std::vector<u32> words;  // every word the parse read from +24 on, those it left out included
+  u32 count = 0;
+  std::vector<u32> entries;
+};
+
+// Thread-local cache of parsed tablefill layouts keyed by (layout << 1) | is_persistent.
+// Nothing tells us when the title frees or reuses a layout's memory, so a hit needs the header
+// and every word the parse read to be unchanged: the answer is then the parse's, whatever the
+// memory's lifetime.
+thread_local FlatMap<u64, CachedLayout> t_layout_cache;
+std::atomic<u64> g_layout_cache_epoch{0};
+thread_local u64 t_layout_cache_epoch = 0;
+std::atomic<bool> g_layout_cache_off{false};  // tests: the uncached parse
+// Layouts of fewer words are parsed each time: a hit compares every word, which costs about what parsing does
+// below this (measured 10.9 ns parsed vs 15.6 ns a hit at 3 words, 15.9 vs 13.9 at 8, 76.6 vs 17.7 at 64).
+constexpr u32 kLayoutCacheMinWords = 8;
+std::atomic<u32> g_layout_cache_min_words{kLayoutCacheMinWords};
 
 std::atomic<bool> g_said_odd{false};
 std::atomic<bool> g_said_past{false};
@@ -243,8 +264,30 @@ std::optional<u32> entries(const Described& described, std::vector<u32>& out) {
   } else {
     runs = {{{kSrv, byte(11)}, {kUav, byte(13)}, {kCbv, byte(15)}}};
   }
+  const u32 words = runs[0].second + runs[1].second + runs[2].second;
+  // Below the cutoff the parse is as cheap as the hit's compare of every word.
+  const bool cache = !g_layout_cache_off.load(kRelaxed) && words >= g_layout_cache_min_words.load(kRelaxed);
+  const u64 key = (layout << 1) | (is_persistent ? u64{1} : u64{0});
+  const u64 header = u64_at(layout + 8);
+  if (cache) {
+    const u64 epoch = g_layout_cache_epoch.load(kRelaxed);
+    if (t_layout_cache_epoch != epoch) {
+      t_layout_cache.clear();
+      t_layout_cache_epoch = epoch;
+    }
+    if (const CachedLayout* cached = t_layout_cache.find(key)) {
+      // The same header reads the same number of words.
+      if (cached->header == header &&
+          std::memcmp(cached->words.data(), reinterpret_cast<const void*>(static_cast<usize>(layout + 24)),
+                      cached->words.size() * sizeof(u32)) == 0) {
+        out.insert(out.end(), cached->entries.begin(), cached->entries.end());
+        return cached->count;
+      }
+    }
+  }
   u64 at = layout + 24;
-  out.reserve(out.size() + runs[0].second + runs[1].second + runs[2].second);
+  const usize start_size = out.size();
+  out.reserve(start_size + runs[0].second + runs[1].second + runs[2].second);
   for (const auto& [cls, n] : runs) {
     for (u32 j = 0; j < n; ++j) {
       const u32 word = u32_at(at);
@@ -261,6 +304,16 @@ std::optional<u32> entries(const Described& described, std::vector<u32>& out) {
       out.push_back(k | cls << kClassShift);
     }
   }
+  if (!cache) return count;
+  if (t_layout_cache.size() >= 2048) t_layout_cache.clear();
+  CachedLayout entry;
+  entry.header = header;
+  entry.words.resize(static_cast<usize>((at - (layout + 24)) / 4));
+  std::memcpy(entry.words.data(), reinterpret_cast<const void*>(static_cast<usize>(layout + 24)),
+              entry.words.size() * sizeof(u32));
+  entry.count = count;
+  entry.entries.assign(out.begin() + static_cast<std::ptrdiff_t>(start_size), out.end());
+  t_layout_cache.insert_or_assign(key, std::move(entry));
   return count;
 }
 
@@ -318,7 +371,17 @@ void report(f64 frames) {
 
 namespace detail {
 
-void forget_persistent() { delete g_persistent.exchange(nullptr); }
+void forget_persistent() {
+  delete g_persistent.exchange(nullptr);
+  g_layout_cache_epoch.fetch_add(1, kRelaxed);
+}
+
+void cache_layouts(bool on, u32 min_words) {
+  g_layout_cache_off.store(!on, kRelaxed);
+  g_layout_cache_min_words.store(min_words, kRelaxed);
+}
+
+u32 cache_min_words() { return kLayoutCacheMinWords; }
 
 std::array<u64, kCounts> totals() {
   std::array<u64, kCounts> out{};

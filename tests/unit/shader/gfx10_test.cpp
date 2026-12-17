@@ -174,3 +174,17 @@ TEST(gfx10_consteval_dispatch_and_traits) {
   const auto vop3_movrel = bytes({0xD400'0000u | ((0x180u + 0x42u) << 16), 256u, kEnd});
   CHECK(g::scan_features(vop3_movrel) == (g::CodeFeatures{false, true, false}));
 }
+
+TEST(gfx10_mode_bits) {
+  // hwreg(HW_REG_MODE, offset, size) as a SOPK operand: id 1, offset in bits 10:6, size - 1 in bits 15:11.
+  const auto bits = [](u32 offset, u32 size) { return static_cast<u16>(1u | offset << 6 | (size - 1) << 11); };
+  CHECK(g::mode_bits(bits(9, 1)) == (g::ModeBits{9, 10}));
+  CHECK(g::mode_bits(bits(2, 2)) == (g::ModeBits{2, 4}));
+  CHECK(g::mode_bits(bits(0, 32)) == (g::ModeBits{0, 32}));
+  CHECK(g::mode_bits(bits(31, 32)) == (g::ModeBits{31, 63}));
+  CHECK(!g::mode_bits(static_cast<u16>(2u | 9u << 6)));
+  CHECK(g::mode_bits(bits(9, 1))->contains(g::kModeIeee));
+  CHECK(!g::mode_bits(bits(0, 9))->contains(g::kModeIeee));
+  CHECK(g::mode_bits(bits(8, 2))->contains(g::kModeIeee));
+  CHECK(!g::mode_bits(bits(10, 3))->contains(g::kModeIeee));
+}

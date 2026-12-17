@@ -301,7 +301,7 @@
 300 io in[8=ba1.0,9=ba1.1] it[0.7=I(G:0.0,1,0.6),0.9=I(G:0.1,1,0.8),0.11=I(G:0.2,1,0.10)] ex[0.17:c0(-;28;30;23),0.18:d(24;-;-;-)D] init=- | lower dxil 2460 f936553d46e90bc2 cmp 0 cbv [] srv [] uav [] hv [] ha 0 cr [] sv [] lds 0.0 ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.1.263.0,6.1.264.0] smp [] ws -
 301 io in[9=t0,10=t1,11=t2] it[] ex[] init=8 | lower err GFX10 code at 0x5c: SCC on entry is not supported
 302 program malformed shader: XBCH stream does not inflate to its stated size
-303 io in[9=ba5.0,10=ba5.1] it[0.8=I(G:0.0,5,0.7),0.10=I(G:0.1,5,0.9),0.12=I(G:0.2,5,0.11),0.14=I(G:0.3,5,0.13),0.16=I(G:1.0,5,0.15),0.18=I(G:1.1,5,0.17),0.20=I(G:1.2,5,0.19),0.22=I(G:1.3,5,0.21)] ex[6.2:c0(150;85;152;153)D] init=- | lower err GFX10 code at 0x114: a join of mismatched values is not supported
+303 io in[9=ba5.0,10=ba5.1] it[0.8=I(G:0.0,5,0.7),0.10=I(G:0.1,5,0.9),0.12=I(G:0.2,5,0.11),0.14=I(G:0.3,5,0.13),0.16=I(G:1.0,5,0.15),0.18=I(G:1.1,5,0.17),0.20=I(G:1.2,5,0.19),0.22=I(G:1.3,5,0.21)] ex[6.2:c0(149;84;151;152)D] init=- | lower err GFX10 code at 0xd4: v_frexp_mant_f64 is not supported
 304 io in[] it[] ex[] init=8 | lower dxil 1460 50bc3c496e7254fc cmp 0 cbv [] srv [] uav [] hv [] ha 0 cr [] sv [] lds 0.0 ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,5.1.263.0,6.1.264.0] smp [] ws -
 305 io in[7=t0] it[] ex[] init=8 | lower dxil 2696 42ab3f3b4e9fc6e8 cmp 0 cbv [] srv [252,253] uav [] hv [] ha 0 cr [] sv [1.0] lds 0.0 ud [0.0.0.0,1.0.0.1,2.0.0.2,3.0.0.3,4.1.2.0] smp [] ws -
 306 io in[6=ba0.0,7=ba0.1,8=pos0] it[0.6=I(G:0.0,0,0.5),0.8=I(G:1.0,0,0.7),0.10=I(G:1.1,0,0.9)] ex[0.13:c0(25;21;27;29)D] init=- | lower dxil 2632 5a581a6c206b633e cmp 0 cbv [] srv [] uav [] hv [] ha 0 cr [] sv [] lds 0.0 ud [0.0.0.0,2.0.0.2,3.0.0.3,5.1.263.0,6.1.264.0] smp [] ws -

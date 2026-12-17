@@ -69,10 +69,32 @@ void Built::reuse() {
   reuse_built_vec(found);
 }
 
+std::unique_ptr<Built> SlotTable::take_layout(u64 layout) noexcept {
+  for (CachedLayout& c : layout_cache) {
+    if (c.layout == layout) {
+      c.layout = 0;
+      return std::move(c.built);
+    }
+  }
+  return nullptr;
+}
+
+void SlotTable::reset_built() {
+  active_layout = 0;
+  layout_cache_next = 0;
+  built->reuse();
+  for (CachedLayout& c : layout_cache) {
+    if (c.layout != 0) {
+      c.layout = 0;
+      c.built->reuse();
+    }
+  }
+}
+
 void SlotTable::forget() {
   table = 0;
   described = Described{};
-  built->reuse();
+  reset_built();
 }
 
 // ---- Bits, Seen ----

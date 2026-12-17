@@ -406,6 +406,8 @@ TEST(gpu_resource_committed_and_the_title_allocator) {
   CHECK(g_seen.mapped == std::vector{tex} && g_seen.unmapped == std::vector{tex});
   // No host: its copy waits until asked for, is refused, and is not asked for again.
   CHECK(rs::host_waits(tex) && !rs::host_copy_made(tex) && !rs::host_copy_stated(tex));
+  const rs::HostResources refused = rs::host_resources(tex);
+  CHECK(refused.host == nullptr && refused.twin == nullptr && refused.plane == nullptr);
   CHECK(rs::host_resource(tex) == nullptr && !rs::host_side(tex) && !rs::host_copy(tex));
   CHECK(!rs::host_waits(tex) && !rs::view_format(tex) && !rs::stands_in(tex));
   CHECK(rs::twin_resource(tex) == nullptr && rs::twin_plane_resource(tex) == nullptr);
@@ -659,6 +661,43 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   rs::set_resource_hooks(hooks);
   CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, D1(t), 0, nullptr, &rs::kResourceIids[0], &none) ==
         ob::kOutOfMemory);
+  rs::set_resource_hooks({});
+}
+
+TEST(gpu_resource_same_address_writers_keep_previous) {
+  const ob::This dev = gpu::device::device();
+  auto hooks = seeing();
+  hooks.formatviews_pair = [](u32 written, u32 read) { return written == 41 && read == 67; };
+  rs::set_resource_hooks(hooks);
+  const u64 here = reinterpret_cast<u64>(title_memory(1));
+  const auto written = tex2d(32, 32, 41, 1, 4);  // R32_FLOAT, unordered access
+  const rs::Words read = words(tex2d(32, 32, 67, 1));  // R9G9B9E5
+  const ob::This alias = rs::texture_at(here, read);
+  REQUIRE(alias != nullptr);
+
+  // Two live writers at the same address: the newer answers until it is released.
+  ob::This older = nullptr, newer = nullptr;
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, D1(written), 0, nullptr, &rs::kResourceIids[0], &older) == ob::kOk);
+  REQUIRE(older != nullptr);
+  CHECK(rs::object_at(here) == rs::ObjectAt::HostWritten && rs::alias_of(alias) == older);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, D1(written), 0, nullptr, &rs::kResourceIids[0], &newer) == ob::kOk);
+  REQUIRE(newer != nullptr && newer != older);
+  CHECK(rs::object_at(here) == rs::ObjectAt::HostWritten && rs::alias_of(alias) == newer);
+  CHECK(drop(newer) == 0);
+  CHECK(rs::object_at(here) == rs::ObjectAt::HostWritten && rs::alias_of(alias) == older);
+
+  // Releasing an older writer leaves the newer one; a creation probe at the
+  // address registers and deletes a temporary writer, restoring the live one.
+  ob::This third = nullptr;
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, D1(written), 0, nullptr, &rs::kResourceIids[0], &third) == ob::kOk);
+  REQUIRE(third != nullptr);
+  CHECK(drop(older) == 0);
+  CHECK(rs::object_at(here) == rs::ObjectAt::HostWritten && rs::alias_of(alias) == third);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, D1(written), 0, nullptr, &rs::kResourceIids[0], nullptr) ==
+        ob::kFalse);
+  CHECK(rs::object_at(here) == rs::ObjectAt::HostWritten && rs::alias_of(alias) == third);
+  CHECK(drop(third) == 0);
+  CHECK(!rs::object_at(here) && rs::alias_of(alias) == nullptr);
   rs::set_resource_hooks({});
 }
 
@@ -962,6 +1001,70 @@ TEST(gpu_resource_host_copies_through_host_d3d12) {
   rs::set_resource_hooks({});
   g_device10->Release();
   CHECK(g_device->Release() == held_at_start - 2);  // nothing this test made of the host's is left alive
+  g_device = nullptr;
+  g_device10 = nullptr;
+}
+
+// Borrowed host lookups return the pointers the resource holds, without
+// copying shared ownership; one lookup names the copy, the colour twin and
+// the depth plane's twin.
+TEST(gpu_resource_borrowed_host_resources) {
+  if (!host_device()) {
+    std::printf("  (no host D3D12 device with enhanced barriers: borrowed host resources not tested)\n");
+    return;
+  }
+  const ob::This dev = gpu::device::device();
+  rs::ResourceHooks hooks{};
+  hooks.host_device = [] { return g_device; };
+  hooks.host_device10 = [] { return g_device10; };
+  hooks.host_uav_buffer = &uav_buffer;
+  rs::set_resource_hooks(hooks);
+
+  // A plain texture: its host copy alone.
+  const auto t = tex2d(32, 32, 28, 1);
+  ob::This tex = nullptr;
+  CHECK(at<CreateCommitted>(dev, 27)(dev, &kDefault, 0, &t, 0, nullptr, &rs::kResourceIids[0], &tex) == ob::kOk);
+  REQUIRE(tex != nullptr);
+  const rs::HostResources plain = rs::host_resources(tex);
+  REQUIRE(plain.host != nullptr);
+  CHECK(plain.twin == nullptr && plain.plane == nullptr && plain.host == rs::host_resource(tex));
+
+  // A depth texture shaders also write, with a stencil plane: its host
+  // copy, its colour twin and the twin of its depth plane, in one lookup.
+  const u64 copies = rs::g_copies_made.load();
+  const u64 twins = rs::g_twins[0].load();
+  const auto stencil = tex2d(64, 64, 118, 1, 2 | 4);
+  ob::This depth = nullptr;
+  CHECK(at<CreateCommitted>(dev, 27)(dev, &kDefault, 0, &stencil, 0x10, nullptr, &rs::kResourceIids[0], &depth) ==
+        ob::kOk);
+  REQUIRE(depth != nullptr);
+  const rs::HostResources all = rs::host_resources(depth);
+  REQUIRE(all.host != nullptr && all.twin != nullptr && all.plane != nullptr);
+  CHECK(all.host == rs::host_resource(depth) && all.twin == rs::twin_resource(depth) &&
+        all.plane == rs::twin_plane_resource(depth));
+  CHECK(rs::g_copies_made.load() == copies + 1 && rs::g_twins[0].load() == twins + 1);
+  // Borrowed lookups keep the pointers the host side holds: asking again
+  // gives the same resources with no copy, twin or plane made again.
+  const rs::HostResources again = rs::host_resources(depth);
+  CHECK(again.host == all.host && again.twin == all.twin && again.plane == all.plane);
+  CHECK(rs::g_copies_made.load() == copies + 1 && rs::g_twins[0].load() == twins + 1);
+
+  // A buffer and no resource have no host side at all.
+  const auto b = buffer(64);
+  ob::This buf = nullptr;
+  CHECK(at<CreateCommitted>(dev, 27)(dev, &kDefault, 0, &b, 0, nullptr, &rs::kResourceIids[0], &buf) == ob::kOk);
+  REQUIRE(buf != nullptr);
+  const rs::HostResources none = rs::host_resources(buf);
+  CHECK(none.host == nullptr && none.twin == nullptr && none.plane == nullptr);
+  const rs::HostResources null = rs::host_resources(nullptr);
+  CHECK(null.host == nullptr && null.twin == nullptr && null.plane == nullptr);
+
+  CHECK(drop(depth) == 0);
+  CHECK(drop(tex) == 0);
+  CHECK(drop(buf) == 0);
+  rs::set_resource_hooks({});
+  g_device10->Release();
+  g_device->Release();
   g_device = nullptr;
   g_device10 = nullptr;
 }

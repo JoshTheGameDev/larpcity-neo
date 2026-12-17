@@ -167,6 +167,13 @@ TEST(gpu_byteviews_by_bytes) {
   CK(big.offset == (u64{1} << 44) && big.size == u64{0xffff'ffff} * 16 && big.stride == 16);
 }
 
+TEST(gpu_byteviews_reject_wrapped_ranges) {
+  constexpr u64 max = ~u64{0};
+  CK(!bv::try_by_bytes(bv::BufferView{0, 0, max / 2 + 1, 1, 0, 0}, 2));
+  CK(!bv::try_by_bytes(bv::BufferView{0, 0, 0, 0xffff'ffff, 0, 0}, max / 0xffff'ffff + 1));
+  CK(!bv::try_by_bytes(bv::BufferView{0, 0, max / 2, 1, 0, 0}, 2));
+}
+
 TEST(gpu_byteviews_switch) {
   CK(!bv::off_by(std::nullopt) && bv::off_by("0") && bv::off_by("off") && bv::off_by(" \t0\r\n"));
   CK(!bv::off_by("OFF") && !bv::off_by("1") && !bv::off_by("") && !bv::off_by("0 0"));

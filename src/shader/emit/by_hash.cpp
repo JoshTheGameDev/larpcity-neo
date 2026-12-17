@@ -173,6 +173,8 @@ void Feed::reg(ir::Reg r) noexcept {
     u8_(r.n());
   } else if (r.is_scc()) {
     u64_(1);
+  } else if (r.is_mode_ieee()) {
+    u64_(3);
   } else {
     u64_(2);
     u8_(r.n());

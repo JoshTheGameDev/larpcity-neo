@@ -1409,7 +1409,8 @@ std::optional<MadeView> make(const View& v, usize at, BufferCopy* owner) {
   }
   if (const auto* const u = std::get_if<Unordered>(&v)) {
     const This named = object_of(u->resource);
-    ID3D12Resource* texture = resource::host_resource(named);
+    const resource::HostResources side = resource::host_resources(named);
+    ID3D12Resource* texture = side.host;
     if (texture == nullptr) {
       const auto bytes = resource::buffer_bytes(named);
       if (bytes && u->desc)
@@ -1434,13 +1435,13 @@ std::optional<MadeView> make(const View& v, usize at, BufferCopy* owner) {
     if (u->desc) desc = uav_desc(*u->desc);
     // A depth texture's unordered access is its colour twin's: the host
     // gives a depth texture none.
-    ID3D12Resource* twin = resource::twin_resource(named);
+    ID3D12Resource* twin = side.twin;
     std::optional<D3D12_UNORDERED_ACCESS_VIEW_DESC> twin_view;
     if (twin != nullptr) twin_view = twin_uav(twin, desc ? &*desc : nullptr);
     if (!twin_view) {
       // A view of the depth plane of a texture with a stencil plane: of
       // that plane's own twin.
-      twin = resource::twin_plane_resource(named);
+      twin = side.plane;
       if (twin != nullptr) twin_view = twin_uav(twin, desc ? &*desc : nullptr);
     }
     if (twin_view) {
@@ -2006,35 +2007,16 @@ void HostHeap::fill_null(i32 kind_number, u32 total) const {
 
 std::optional<u32> HostHeap::dynamic(u32 n) const {
   if (sampler_ || n == 0 || n > dynamic_) return std::nullopt;
-  std::lock_guard lock(next_mu_);
-  const bool enough =
-      free_.load(std::memory_order_relaxed) >= n && n < too_long_.load(std::memory_order_relaxed);
-  // Search from `next` on, then from the start.
-  u32 run = 0;
-  std::optional<u32> found;
-  if (enough) {
-    u32 last = ~u32{0};
-    for (u32 k = 0; k < dynamic_; ++k) {
-      const u32 at = next_ + k < dynamic_ ? next_ + k : next_ + k - dynamic_;
-      // A run cannot wrap past the end.
-      if (at != last + 1) run = 0;
-      last = at;
-      run = taken_[at] ? 0 : run + 1;
-      if (run == n) {
-        found = at + 1 - n;
-        break;
-      }
-    }
-  }
+  // The device clears of released slots run outside next_mu_, after the slots
+  // are marked taken and before they are handed out.
+  const std::optional<u32> found = take_dynamic(
+      next_mu_, taken_, next_, free_, too_long_, null_kind_.get(), count_, n,
+      [&](u32 local, u8 kind) { clear_dynamic(kind, cpu(dynamic_base_ + local)); });
   if (!found) {
-    if (enough && n < too_long_.load(std::memory_order_relaxed)) too_long_.store(n, std::memory_order_relaxed);
     LARP_LOG_ONCE(Warn, "gpu", "dynamic descriptor slots: no free run, what asked for it is not made",
                   log_arg("n", n));
     return std::nullopt;
   }
-  for (u32 i = *found; i < *found + n; ++i) taken_[i] = true;
-  free_.fetch_sub(n, std::memory_order_relaxed);
-  next_ = (*found + n) % dynamic_;
   return dynamic_base_ + *found;
 }
 
@@ -2315,16 +2297,13 @@ void HostHeap::release(u32 first, u32 n) const {
   const std::vector<ID3D12Resource*> old = give_back<ID3D12Resource*>(
       next_mu_, taken_, kept_count_, dynamic_base_, dynamic_, at, n,
       [&](usize index) {
-        // The list has finished. Clear before reuse, while the slot or list
-        // still owns the resource. Skip untouched slots in a batched run and
-        // implicit views whose descriptor kind is unknown.
+        // The list has finished. Leave the slot's null kind marked: dynamic()
+        // clears it outside next_mu_ before the slot is handed out again.
+        // Skip untouched slots in a batched run and implicit views whose
+        // descriptor kind is unknown.
         const u32 i = static_cast<u32>(index);
         auto& marker = null_kind_[count_ + (i - dynamic_base_)];
-        if (const u8 kind = marker.load(std::memory_order_relaxed); kind != kNullKindOther) {
-          clear_dynamic(kind, cpu(i));
-          set_shift(i, 0);
-          marker.store(kNullKindOther, std::memory_order_relaxed);
-        }
+        if (marker.load(std::memory_order_relaxed) != kNullKindOther) set_shift(i, 0);
         const SlotLock slot(kept_[index].lock);
         return std::exchange(kept_[index].resource, nullptr);
       },

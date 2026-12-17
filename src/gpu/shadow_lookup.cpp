@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <map>
 #include <mutex>
@@ -12,13 +13,16 @@
 
 #include "larp/gpu/bufobj.h"
 #include "larp/gpu/cardmem.h"
+#include "larp/gpu/copy_same.h"
 #include "larp/gpu/descriptor_host.h"
 #include "larp/gpu/descriptor_stage.h"
 #include "larp/gpu/draw.h"
 #include "larp/gpu/frame.h"
 #include "larp/gpu/heapfeed.h"
+#include "larp/gpu/host_lists.h"
 #include "larp/gpu/list.h"
 #include "larp/gpu/ownedslab.h"
+#include "larp/gpu/perf_flags.h"
 #include "larp/gpu/poolheap.h"
 #include "larp/gpu/regions.h"
 
@@ -263,7 +267,14 @@ bool read_title(u64 start, std::span<u8> into) { return g_hooks.read_title && g_
 // `owned_upload` with the sends' lock held and the piece cut in that section.
 void owned_upload_held(std::unique_lock<std::mutex> held, staging::Piece piece, const ShadowRef& s, Upload why) {
   const u64 len = s->len;
-  std::span<u8> into(piece.data, static_cast<usize>(len));
+  // With LARP_COPY_SAME a watched piece's bytes are read and hashed in cached memory, then copied up (see
+  // copy_same::scratch).
+  const bool same_on = !s->readback && perf_flags::copy_same();
+  const usize dst = reinterpret_cast<usize>(s->buffer.get());
+  const usize cls = static_cast<usize>(s->uploaded ? host::CopyClass::Object : host::CopyClass::Taken);
+  const bool watched = same_on && copy_same::watched(dst, 0);
+  const std::span<u8> up(piece.data, static_cast<usize>(len));
+  std::span<u8> into = watched ? copy_same::scratch(static_cast<usize>(len)) : up;
   if (s->uploaded) {
     if (!read_title(s->start, into)) std::fill(into.begin(), into.end(), u8{0});
     if (g_hooks.object_sent) g_hooks.object_sent(*s->uploaded, why == Upload::First, into);
@@ -282,9 +293,18 @@ void owned_upload_held(std::unique_lock<std::mutex> held, staging::Piece piece, 
       g_owned_uploads[i + 1].fetch_add(len, kRelaxed);
     }
   }
+  // The bytes are staged into the piece and queued in one section of the sends
+  // lock, so hash here before that lock is released and a submission can take
+  // the piece and let its arena be reused.
+  const u64 hash = watched ? copy_same::hash_bytes(into) : 0;
+  if (watched) std::memcpy(up.data(), into.data(), into.size());
   g_sends.sends.push_back(OwnedSend{s, std::move(piece.buffer), piece.offset, len, piece.arena});
   g_owned_waiting.store(true, std::memory_order_release);
   held.unlock();
+  if (same_on) {
+    copy_same::count(cls, len);
+    if (watched) copy_same::record(dst, 0, len, cls, hash);
+  }
 }
 
 ShadowRef loose(u64 address, u64 end, bool unsized_ask);

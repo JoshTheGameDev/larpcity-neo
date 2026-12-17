@@ -1,19 +1,27 @@
 // Port of larp-gpu pipeline/manifest.rs: the warm manifest.
 //
 // A blob's name is a hash of the host description, which follows from the
-// title pipeline's key only for one build of everything between them: the
-// executable (translator, root signatures, the host's description of the
-// state), the translation's settings, the shader replacements, the driver,
+// title pipeline's key only for one combination of everything that shapes it:
+// the shader translator's build identity (embedded translator sources, target
+// and settings via shader_cache::TranslatorHooks::build), the embedded host
+// pipeline description sources (description_sources: host pipeline setup, root
+// signatures, graphics state, format tables, static sampler places and blob
+// naming), the translation's settings, the shader replacements, the driver,
 // the static samplers' places, the host's D3D12 runtime and the environment's
-// switches. The file holds a hash of all of them (Parts); a file of another
-// identity is not read, and the next save writes it anew. A name with this
-// run's own sampler places is never kept (note). A pipeline passed over by
-// the manifest still has its blob checked on disk (blobs::on_disk), so a
-// missing or deleted blob is made as before.
+// switches. The whole executable is intentionally omitted so unrelated Neo
+// rebuilds keep the manifest instead of re-describing every pipeline at start.
+// A stale entry can only skip warming a pipeline (it is made at first use),
+// never bind a wrong one, because HostPipeline::make recomputes the blob name
+// from content when a pipeline is made. The file holds a hash of all of them
+// (Parts); a file of another identity is not read, and the next save writes it
+// anew. A name with this run's own sampler places is never kept (note). A
+// pipeline passed over by the manifest still has its blob checked on disk
+// (blobs::on_disk), so a missing or deleted blob is made as before.
 #include <windows.h>
 #include <intrin.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -57,7 +65,9 @@ constexpr std::array<std::string_view, 2> kRuntimeOnlyPrefixes = {"LARP_PRELOAD_
 // launchers and larp.exe's start set more LARP_ variables than the release's launchers did: the data folder, the
 // frame-rate cap, and the choices of the layer's menu put in the environment at each start. None of them reaches
 // a pipeline's description: they are input, display, logging and Neo's own runtime switches.
-constexpr std::array<std::string_view, 49> kNeoRuntimeNames = {
+// Sized by the compiler (std::to_array): a change that adds a name touches only its own line, so two such
+// changes merge into a list that still compiles.
+constexpr auto kNeoRuntimeNames = std::to_array<std::string_view>({
     "LARP_DATA_DIR",
     "LARP_FRAME_RATE",
     // Pacing diagnostics change only the records written to the log.
@@ -95,6 +105,7 @@ constexpr std::array<std::string_view, 49> kNeoRuntimeNames = {
     "LARP_PROFILE_WARMUP",
     "LARP_PIPELINE_NEIGHBORS",
     "LARP_PIPELINE_SEED",
+    "LARP_PIPELINE_HOT",
     "LARP_TEXTURE_PACK",
     "LARP_COMPACT_TEXHEAPS",
     "LARP_BUFFER_HEAP_MB",
@@ -104,6 +115,7 @@ constexpr std::array<std::string_view, 49> kNeoRuntimeNames = {
     "LARP_OPT_RECORD_PRIORITY",
     "LARP_OPT_COPY_BATCH",
     "LARP_OPT_COPY_FEEDER",
+<<<<<<< HEAD
     // The fork's copy batching and GPU-timeline descriptor copies change how bytes are moved, not a PSO
     // description; its RR, UI texture and emit-rule diagnostics only write log lines. (LARP_EMIT_FORM_LOG,
     // LARP_AGILITY_EXPERIMENTAL and LARP_NATIVE_DEPTH_UAV stay keyed: they can change a translation or a view.)
@@ -117,7 +129,12 @@ constexpr std::array<std::string_view, 49> kNeoRuntimeNames = {
     "LARP_RR_SHADOW_PATCH_EARLY",
     // Dropping compute dispatches at command-list recording time changes no pipeline description.
     "LARP_SKIP_COMPUTE",
-};
+    // The reverb multiply-add path changes audio math, not a PSO description.
+    "LARP_OPT_DSP_FMA",
+    // The copy-volume diagnostic changes only what the meter logs.
+    "LARP_COPY_SAME",
+    "LARP_COPY_SAME_EVERY",
+});
 // Prefixes: the pad's triggers, light bar and haptics, the panel's place and looks, and Neo's own switches.
 constexpr std::array<std::string_view, 3> kNeoRuntimePrefixes = {"LARP_DS_", "LARP_PANEL_", "LARP_NEO_"};
 
@@ -175,8 +192,8 @@ void append_le(std::vector<u8>& out, T v) {
 // title's slots there, whether the host runs waves of 32, the selected
 // adapter vendor and wave profile, the clean-up passes, enabled Intel forms
 // and every switch a translation reads, by name whatever their prefix; the
-// sources are in the executable's hash (the package version is not part of
-// the shader cache's identity since Neo patch upstream/0106). An input
+// translator's sources are in its build digest (the package version is not
+// part of the shader cache's identity since Neo patch upstream/0106). An input
 // added to the shader cache's `build` is to be added here.
 std::array<u8, 32> translation_settings() {
   Blake3 hash;
@@ -222,32 +239,24 @@ std::array<u8, 32> translation_settings() {
   return hash.finish256();
 }
 
-std::expected<std::array<u8, 32>, std::string> exe_hash() {
-  std::wstring path(32'768, L'\0');
-  const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-  if (length == 0 || length >= path.size()) return std::unexpected(os_error(GetLastError()));
-  path.resize(length);
-  const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return std::unexpected(os_error(GetLastError()));
-  Blake3 hash;
-  std::vector<u8> chunk(usize{1} << 16);
-  for (;;) {
-    DWORD got = 0;
-    if (ReadFile(file, chunk.data(), static_cast<DWORD>(chunk.size()), &got, nullptr) == 0) {
-      const DWORD why = GetLastError();
-      CloseHandle(file);
-      return std::unexpected(os_error(why));
+// BLAKE3 of the embedded host pipeline description sources, computed once per
+// run.
+std::array<u8, 32> description_digest() {
+  static const std::array<u8, 32> digest = [] {
+    Blake3 hash;
+    for (const DescriptionSource& source : description_sources()) {
+      hash.pod(u64{source.path.size()});
+      hash.update(bytes_of(source.path));
+      hash.pod(u64{source.text.size()});
+      hash.update(bytes_of(source.text));
     }
-    if (got == 0) break;
-    hash.update(std::span<const u8>(chunk).first(got));
-  }
-  CloseHandle(file);
-  return hash.finish256();
+    return hash.finish256();
+  }();
+  return digest;
 }
 
-// The loaded module `name`: its path, size and modification time, or that it
-// is not loaded.
+// The loaded module `name`: its path, size and content digest (or write time
+// when the contents cannot be read), or that it is not loaded.
 std::vector<u8> module(std::string_view name) {
   constexpr usize kRoom = 32'768;
   std::vector<u8> out(name.begin(), name.end());
@@ -266,38 +275,26 @@ std::vector<u8> module(std::string_view name) {
     return out;
   }
   path.resize(length);
-  append(out, ": ");
-  append(out, utf8(path));
-  WIN32_FILE_ATTRIBUTE_DATA data{};
-  if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0) {
-    append_le(out, u64{data.nFileSizeHigh} << 32 | data.nFileSizeLow);
-    // Nanoseconds since the Unix epoch, 16 bytes (0 for a time before it).
-    const u64 ticks = u64{data.ftLastWriteTime.dwHighDateTime} << 32 | data.ftLastWriteTime.dwLowDateTime;
-    constexpr u64 kEpoch = 116'444'736'000'000'000;
-    const u64 since = ticks >= kEpoch ? ticks - kEpoch : 0;
-    // since * 100 as a 128-bit value.
-    u64 high = 0;
-    const u64 low = _umul128(since, 100, &high);
-    append_le(out, low);
-    append_le(out, high);
-  } else {
-    append(out, " unreadable " + std::to_string(GetLastError()));
-  }
+  const std::vector<u8> file = detail::module_file(Path(path));
+  out.insert(out.end(), file.begin(), file.end());
   return out;
 }
 
-// This run's identity, none (no manifest) if the executable cannot be read.
+// This run's identity, none (no manifest) if the translator does not report
+// its build identity.
 std::optional<std::array<u8, kIdentity>> identity_now(const Path& dir) {
-  const auto exe = exe_hash();
-  if (!exe) {
-    LARP_LOG(Warn, "gpu", "pipeline warm manifest: off, the executable cannot be read", log_arg("error", exe.error()));
+  const auto& translator = shader_cache::translator_hooks();
+  std::array<u8, 32> translator_id{};
+  if (translator.build == nullptr || !translator.build(&translator_id)) {
+    LARP_LOG(Warn, "gpu", "pipeline warm manifest: off, the translator does not say what it is");
     return std::nullopt;
   }
   const PipelineHooks& hooks = pipeline_hooks();
   detail::Parts parts;
   const std::string folder = utf8(dir.native());
   parts.dir.assign(folder.begin(), folder.end());
-  parts.exe = *exe;
+  parts.translator = translator_id;
+  parts.description = description_digest();
   parts.translation = translation_settings();
   parts.diagnostics = false;
   if (hooks.replace_identity != nullptr) parts.replacements = hooks.replace_identity();
@@ -339,7 +336,7 @@ bool note_into(Entries& entries, std::string_view key, std::string_view name) {
 // Writes `bytes` to a temporary name beside `path`, renamed over it when
 // whole: the file under `path` is always a whole one.
 std::expected<void, std::string> write_whole_file(const Path& path, std::span<const u8> bytes) {
-  const Path tmp = path.parent_path() / ("warm-manifest-v1." + std::to_string(GetCurrentProcessId()) + ".tmp");
+  const Path tmp = path.parent_path() / ("warm-manifest-v2." + std::to_string(GetCurrentProcessId()) + ".tmp");
   const HANDLE file = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   DWORD why = ERROR_SUCCESS;
   bool ok = file != INVALID_HANDLE_VALUE;
@@ -364,6 +361,8 @@ std::expected<void, std::string> write_whole_file(const Path& path, std::span<co
     DeleteFileW(tmp.c_str());
     return std::unexpected(os_error(why));
   }
+  // The version 1 file beside it is never read again; a failed delete leaves it for the next save.
+  DeleteFileW((path.parent_path() / "warm-manifest-v1.bin").c_str());
   return {};
 }
 
@@ -511,6 +510,37 @@ void count_skipped() noexcept { g_skipped.fetch_add(1, std::memory_order_relaxed
 
 namespace detail {
 
+// The identity bytes of the module file at `path`: its path, size and a
+// BLAKE3 digest of its contents; its write time when the contents cannot be
+// read.
+std::vector<u8> module_file(const Path& path) {
+  std::vector<u8> out;
+  append(out, ": ");
+  append(out, utf8(path.native()));
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) == 0) {
+    append(out, " unreadable " + std::to_string(GetLastError()));
+    return out;
+  }
+  append_le(out, u64{data.nFileSizeHigh} << 32 | data.nFileSizeLow);
+  if (const auto contents = pipeline::detail::read_file(path)) {
+    const std::array<u8, 32> digest = blake3_256(*contents);
+    out.insert(out.end(), digest.begin(), digest.end());
+    return out;
+  }
+  append(out, " contents unreadable; write time ");
+  // Nanoseconds since the Unix epoch, 16 bytes (0 for a time before it).
+  const u64 ticks = u64{data.ftLastWriteTime.dwHighDateTime} << 32 | data.ftLastWriteTime.dwLowDateTime;
+  constexpr u64 kEpoch = 116'444'736'000'000'000;
+  const u64 since = ticks >= kEpoch ? ticks - kEpoch : 0;
+  // since * 100 as a 128-bit value.
+  u64 high = 0;
+  const u64 low = _umul128(since, 100, &high);
+  append_le(out, low);
+  append_le(out, high);
+  return out;
+}
+
 void detach_loaded() noexcept {
   // The worker fixture installs one process-lifetime manifest. Detach it
   // without freeing storage a background writer might still reference.
@@ -590,7 +620,8 @@ std::array<u8, kIdentity> Parts::identity() const {
   };
   part(bytes_of(kVersion));
   part(dir);
-  part(exe);
+  part(translator);
+  part(description);
   part(translation);
   const u8 diag = diagnostics ? 1 : 0;
   part({&diag, 1});

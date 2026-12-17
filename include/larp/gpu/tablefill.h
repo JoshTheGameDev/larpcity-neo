@@ -119,6 +119,11 @@ void install();
 namespace detail {
 // Tests: the persistent tables and where they are forgotten (read again at the next ask).
 void forget_persistent();
+// Tests: whether entries() uses its cache of parsed layouts (on unless turned off), and for layouts of at least how
+// many words (cache_min_words() unless changed). Off, it neither reads nor fills the cache, which keeps what it
+// held; forget_persistent() empties it.
+void cache_layouts(bool on, u32 min_words);
+[[nodiscard]] u32 cache_min_words();
 // The totals (this thread's counts not yet in them left out).
 [[nodiscard]] std::array<u64, kCounts> totals();
 // The persistent tables as read (none: not yet): each table's start, end and index by start; the layouts and the

@@ -27,6 +27,15 @@ namespace {
 
 std::string g_log;
 bool g_timing = false;
+usize g_barrier_count = 0;
+bool g_barriers_on_stack = false;
+
+bool stack_address(const void* p) {
+  ULONG_PTR low = 0, high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  const auto at = reinterpret_cast<ULONG_PTR>(p);
+  return at >= low && at < high;
+}
 
 template <class T>
 T* fake(usize v) {
@@ -82,6 +91,8 @@ ho::RelayCalls recording() {
   };
   k.transitions = [](ID3D12GraphicsCommandList*, std::span<const ho::Transition> b) {
     g_log += "barriers" + std::to_string(b.size()) + ";";
+    g_barrier_count = b.size();
+    g_barriers_on_stack = !b.empty() && stack_address(b.data());
   };
   k.uav_barrier = [](ID3D12GraphicsCommandList*) { g_log += "uav;"; };
   k.set_root_signature = [](ID3D12GraphicsCommandList*, ID3D12RootSignature*) {};
@@ -236,6 +247,49 @@ TEST(gpu_host_relay_send_up_compare_and_done) {
   g_log.clear();
   CHECK(!ho::card_before(host, {}, false).has_value());
   CHECK(g_log == "fail no host list to bring host copies in the card's memory up to date;");
+  s_copy.reset();
+  shadow->card.reset();
+}
+
+TEST(gpu_host_relay_single_transition_stays_on_stack) {
+  const Saved saved;
+  stand_flights_and_plan(false);  // late
+  ho::RelayCalls r = recording();
+  auto shadow = std::make_shared<sh::Shadow>();
+  shadow->buffer = ref(0x52);
+  shadow->start = 0x10000;
+  shadow->len = 0x30000;
+  shadow->card = std::make_unique<sh::Card>();
+  shadow->card->staging = ref(0x50);
+  shadow->card->before = ref(0x51);
+  shadow->card->size = 0x30000;
+  static sh::ShadowRef s_copy;
+  s_copy = shadow;
+  r.card_dirty = [](u64) {
+    return std::vector<std::pair<sh::ShadowRef, std::vector<sh::Range>>>{{s_copy, {{0x100, 0x200}}}};
+  };
+  ho::set_relay_calls(r);
+  {
+    ho::CardWork w;
+    w.sync.push_back(prelude(0x10, 0x11));
+    w.root = ho::Held<ID3D12RootSignature>(fake<ID3D12RootSignature>(0x30));
+    w.pso = ho::Held<ID3D12PipelineState>(fake<ID3D12PipelineState>(0x31));
+    w.differs = ho::Mapped{ho::Held<ID3D12Resource>(fake<ID3D12Resource>(0x40)), 0, u64{1} << 20};
+    ho::CardWorkSlot& slot = ho::card_work();
+    const std::lock_guard lock(slot.mu);
+    slot.work = std::move(w);
+  }
+  ho::late_plan().card_copies.clear();
+  ho::Host host;
+  host.queues = {reinterpret_cast<void*>(usize{7}), reinterpret_cast<void*>(usize{8})};
+  g_barrier_count = 0;
+  g_barriers_on_stack = false;
+  std::optional<ho::CardPlan> plan = ho::card_before(host, {}, false);
+  host.queues = {};  // numbers, not the Host's to let go
+  REQUIRE(plan.has_value());
+  CHECK(g_barrier_count == 1);
+  CHECK(g_barriers_on_stack);
+  ho::card_done(std::move(*plan));
   s_copy.reset();
   shadow->card.reset();
 }

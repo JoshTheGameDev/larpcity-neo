@@ -232,6 +232,24 @@ TEST(gpu_host_lists_card_clock) {
   });
 }
 
+TEST(gpu_host_lists_sync_close_failure_discards_list) {
+  with_stand([](ho::Host& host) {
+    g_fail_close = true;
+    CK(ho::sync_list(host, 6) == nullptr);
+    CK(ho::list_pools().small_lists.empty());
+    bool freed = false;
+    bool back = false;
+    bool marked_closed = false;
+    for (const std::string& line : g_said) {
+      if (line.starts_with("free L")) freed = true;
+      if (line.starts_with("back ")) back = true;
+      if (line.starts_with("closed ")) marked_closed = true;
+    }
+    CK(freed && back && !marked_closed);
+    CK(said("layer") && said("layer_close"));
+  });
+}
+
 TEST(gpu_host_lists_sync_and_real) {
   with_stand([](ho::Host& host) {
     ID3D12CommandList* l = ho::sync_list(host, 4);

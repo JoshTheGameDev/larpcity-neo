@@ -1,9 +1,64 @@
 // Neo patch common/0006 in the warm manifest's identity (pipeline_manifest_win.cpp): the Rust's own tests of
 // pipeline/manifest/neo_runtime.rs. The refdiff mode gpu-manifest-neo runs affects_blobs against the Rust's lines.
+#include <windows.h>
+
+#include <filesystem>
+#include <span>
+#include <vector>
+
 #include "check.h"
 #include "larp/gpu/pipeline_parts.h"
 
 namespace mf = larp::gpu::pipeline::manifest;
+
+TEST(gpu_manifest_module_identity_uses_contents_not_write_time) {
+  const std::filesystem::path path = check::temp_dir() / L"module-identity-d3d12.dll";
+  std::vector<larp::u8> contents(4096);
+  for (larp::usize i = 0; i < contents.size(); ++i)
+    contents[i] = static_cast<larp::u8>((i * 31 + 7) & 0xff);
+
+  const auto write = [&](std::span<const larp::u8> bytes) {
+    const HANDLE file =
+        CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    DWORD wrote = 0;
+    const BOOL ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr);
+    CloseHandle(file);
+    CHECK(ok != 0 && wrote == static_cast<DWORD>(bytes.size()));
+  };
+  const auto set_time = [&](const FILETIME& time) {
+    const HANDLE file = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    const BOOL ok = SetFileTime(file, nullptr, nullptr, &time);
+    CloseHandle(file);
+    CHECK(ok != 0);
+  };
+  const auto file_time = [](WORD year, WORD month, WORD day) {
+    SYSTEMTIME st{};
+    st.wYear = year;
+    st.wMonth = month;
+    st.wDay = day;
+    st.wHour = 3;
+    FILETIME ft{};
+    CHECK(SystemTimeToFileTime(&st, &ft) != 0);
+    return ft;
+  };
+
+  write(contents);
+  set_time(file_time(2020, 1, 2));
+  const std::vector<larp::u8> first = mf::detail::module_file(path);
+  set_time(file_time(2021, 6, 7));
+  const std::vector<larp::u8> retimed = mf::detail::module_file(path);
+  CHECK(first == retimed);
+
+  std::vector<larp::u8> changed = contents;
+  changed[contents.size() / 2] ^= 1;
+  write(changed);
+  set_time(file_time(2021, 6, 7));
+  const std::vector<larp::u8> edited = mf::detail::module_file(path);
+  CHECK(edited != first);
+}
 
 TEST(gpu_manifest_pacing_diagnostics_keep_the_same_warmup) {
   const std::vector<std::pair<std::string, std::string>> base = {{"LARP_SHADER_OPT", "1"}};
@@ -35,14 +90,18 @@ TEST(gpu_manifest_reuses_driver_work_across_placement_and_scheduling_changes) {
   changed.emplace_back("LARP_PROFILE_WARMUP", "1");
   changed.emplace_back("LARP_PIPELINE_NEIGHBORS", "family");
   changed.emplace_back("LARP_PIPELINE_SEED", "history");
+  changed.emplace_back("LARP_PIPELINE_HOT", "0");
   changed.emplace_back("LARP_TEXTURE_PACK", "1");
   changed.emplace_back("larp_compact_texheaps", "shared");
   changed.emplace_back("LARP_COLD_SCRATCH", "1");
   changed.emplace_back("LARP_BUFFER_HEAP_MB", "32");
+  changed.emplace_back("LARP_COPY_SAME", "1");
+  changed.emplace_back("LARP_COPY_SAME_EVERY", "8");
   CHECK(mf::detail::blob_env(changed) == baseline);
   changed.front().second = "other";
   CHECK(mf::detail::blob_env(changed) != baseline);
   CHECK(mf::detail::affects_blobs("LARP_PROFILE_WARMUP_EXTRA"));
+  CHECK(mf::detail::affects_blobs("LARP_PIPELINE_HOT_EXTRA"));
   CHECK(mf::detail::affects_blobs("LARP_COMPACT_TEXHEAPS_EXTRA"));
   CHECK(mf::detail::affects_blobs("LARP_BUFFER_HEAP_MB_EXTRA"));
 }

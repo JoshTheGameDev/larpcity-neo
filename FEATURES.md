@@ -165,6 +165,26 @@ LARP_PERF_OVERLAY=mini
 LARP_PANEL_CORNER=top-right
 ```
 
+### Test 15 switches this fork has in `bin\neo-switches.txt`
+
+| Switch | Effect |
+| --- | --- |
+| `LARP_PIPELINE_HOT=1` | The Test 15 hot list: the pipelines that waited longest on the last start are prepared first. Documented under "Pipeline preparation and memory" above. |
+| `LARP_COPY_SAME=1` (with `LARP_COPY_SAME_EVERY=64`) | Test 15 copy diagnostic: says when a copy writes a payload that is already at that identical range. Used for the `larp_gpu::regions` aliasing hunt; run it for one session, then comment it out. |
+| `LARP_OPT_DSP_FMA=1` | Test 15 audio: the reverb multiply-add path. Changes audio math, never a pipeline description. |
+| `LARP_DSTORAGE_ARC_ZLIB_RETRY=1` | Test 15 DirectStorage: retry the arc + zlib decode path before failing the request. |
+| `LARP_DSTORAGE_ZERO_READ_REPORT=1` | Test 15 DirectStorage: report requests that read zero bytes. |
+| `-DLARP_TRACY=ON` (build time) | Tracy zones in the submission and copy paths (`include/larp/core/prof.h`), for finding where the CPU submit path spends the frame. Off in shipped builds. |
+
+### Switches this fork adds on top of upstream
+
+`LARP_RR`, `LARP_RR_PRESET`, `LARP_RR_SKIP_HOLEFILL`, `LARP_RR_SHADOW_PATCH_EARLY`, `LARP_RR_DIAG`,
+`LARP_RT_ULTRA`, `LARP_RT_ULTRA_PROBES`, `LARP_RT_ULTRA_DIST_SCALE`, `LARP_RT_ULTRA_RTGI_BATCH`,
+`LARP_SHADER_REPLACE_EXCLUDE`, `LARP_EMIT_FORM_LOG`, `LARP_EMIT_RULES_LOG`, `LARP_SKIP_COMPUTE`,
+`LARP_UI_TEX_DIAG`, `LARP_OPT_COPY_COALESCE_GAP`, `LARP_ASYNC_COPY_BATCH`, `LARP_ASYNC_TEX_COPY_BATCH`,
+`LARP_NATIVE_DEPTH_UAV`, `LARP_GPU_COPY_DESCRIPTORS`, `LARP_RT_TLAS_FAST_BUILD`, `LARP_FENCE_BARRIERS`,
+`LARP_AGILITY_EXPERIMENTAL`. See [T15-MERGE.md](T15-MERGE.md) for what the Test 15 merge kept, changed and why.
+
 ### Display and overlay switches
 
 | Switch | Default and choices |

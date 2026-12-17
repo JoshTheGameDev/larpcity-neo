@@ -1446,7 +1446,7 @@ TEST(emit_shadow_classifier_and_rt_shadow_rules) {
   for (const u64 h : {0x9991'e29f'eaa2'6e3eull, 0x6735'3810'417f'6c19ull, 0x4e9b'58cc'637d'9272ull,
                       0x7b2c'3c1d'b229'8f44ull, 0xeae3'498e'6553'afa8ull, 0x1580'e5a7'2e54'fcdfull,
                       0x0c02'8454'b585'43f0ull, 0xeab9'6ed5'd168'4967ull, 0x804b'342c'b4b9'd1e9ull,
-                      0x65de'113e'23fa'4fddull}) {
+                      0x65de'113e'23fa'4fddull, 0xb8f3'f797'9d6b'bc50ull}) {
     CHECK(bh::lowering_of(h).uint_buffer == expected_uint_buffer);
     CHECK(bh::detail::rules_for_keyed(nullptr, std::nullopt, h) != bh::kNoRules);
   }

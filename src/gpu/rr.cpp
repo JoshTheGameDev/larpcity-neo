@@ -585,7 +585,8 @@ std::optional<View> View::of_constants(std::span<const u32> words) noexcept {
       inverse[3] != std::array<f32, 4>{0.0f, 0.0f, 0.0f, 1.0f}) {
     return std::nullopt;
   }
-  const std::array<f32, 3> pos{w(48), w(49), w(50)};
+  // Title CB words 48..50 store -camera_world_pos; negate to recover camera world coordinates.
+  const std::array<f32, 3> pos{-w(48), -w(49), -w(50)};
   for (const f32 p : pos) {
     if (!std::isfinite(p)) return std::nullopt;
   }
@@ -1169,9 +1170,10 @@ std::optional<Guides> gather(const list::HostList& list, const DispatchInputs& i
     std::array<usize, 1 + kMaxHitCandidates> candidates{};
     usize candidate_count = 0;
     usize primary_res = 0;
-    const auto push_candidate = [&](const HitSlot& slot) {
+    constexpr u64 kHitPrimaryFreshFrames = 8;
+    const auto push_candidate = [&](const HitSlot& slot, u64 max_age) {
       if (slot.resource == 0) return;
-      if (!(now <= slot.frame || (now - slot.frame) <= kFreshFrames)) return;
+      if (!(now <= slot.frame || (now - slot.frame) <= max_age)) return;
       for (usize i = 0; i < candidate_count; ++i) {
         if (candidates[i] == slot.resource) return;
       }
@@ -1181,9 +1183,9 @@ std::optional<Guides> gather(const list::HostList& list, const DispatchInputs& i
       std::lock_guard lock(g_hit_mu);
       if (g_hit_primary) {
         primary_res = g_hit_primary->resource;
-        push_candidate(*g_hit_primary);
+        push_candidate(*g_hit_primary, kHitPrimaryFreshFrames);
       }
-      for (usize i = 0; i < g_hit_fallback_count; ++i) push_candidate(g_hit_fallbacks[i]);
+      for (usize i = 0; i < g_hit_fallback_count; ++i) push_candidate(g_hit_fallbacks[i], kFreshFrames);
     }
     hit_noted = candidate_count > 0;
 
@@ -1197,7 +1199,7 @@ std::optional<Guides> gather(const list::HostList& list, const DispatchInputs& i
       if (auto tex = prepared_texture(list, candidates[i], "specular hit distance", try_held, {1u, 1u})) {
         const u32 fmt = detail::resource_format(*tex);
         const auto [w, h] = detail::resource_size(*tex);
-        const bool fmt_ok = fmt == 9u || fmt == 10u || fmt == 39u || fmt == 41u || fmt == 53u || fmt == 54u;
+        const bool fmt_ok = fmt == 39u || fmt == 41u || fmt == 53u || fmt == 54u;
         const bool size_ok =
             w >= u64{render[0] / 2u} && h >= u64{render[1] / 2u} && w <= u64{render[0]} && h <= u64{render[1]};
         if (fmt_ok && size_ok) {

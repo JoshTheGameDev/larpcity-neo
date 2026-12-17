@@ -9,6 +9,7 @@
 #include <winioctl.h>
 
 #include "larp/hle/modules/files.h"
+#include "larp/hle/modules/placement.h"
 
 #include "dstorage_io.h"
 
@@ -26,6 +27,7 @@ struct Start {
 DWORD WINAPI thread_main(void* p) {
   const Start start = *static_cast<Start*>(p);
   delete static_cast<Start*>(p);
+  placement::background_thread();
   start.run(start.arg);
   return 0;
 }

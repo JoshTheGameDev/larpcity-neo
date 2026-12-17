@@ -321,6 +321,33 @@ std::optional<uptr> bound_to() {
   return bound;
 }
 
+std::optional<uptr> compute_background_mask() {
+  if (const std::optional<std::string> env = environment("LARP_BG_CCD_PIN")) {
+    if (*env == "0" || *env == "off" || *env == "false") {
+      LARP_LOG(Info, "hle.placement", "thread placement: LARP_BG_CCD_PIN disabled; background workers unbound");
+      return std::nullopt;
+    }
+  }
+  const std::optional<uptr> game_mask = bound_to();
+  if (!game_mask) return std::nullopt;
+  void* const process = LARP_HLE_HOST("kernel32.dll", "GetCurrentProcess", void*())();
+  const auto get = LARP_HLE_HOST("kernel32.dll", "GetProcessAffinityMask", i32(void*, usize*, usize*));
+  usize allowed = 0;
+  usize system = 0;
+  if (get(process, &allowed, &system) == 0) return std::nullopt;
+  const uptr bg = static_cast<uptr>(allowed) & ~(*game_mask);
+  if (bg == 0) return std::nullopt;
+  LARP_LOG(Info, "hle.placement",
+           "thread placement: background I/O workers pinned off game cores (LARP_BG_CCD_PIN=0 to disable)",
+           log_arg("processors", listed(static_cast<u64>(bg))));
+  return bg;
+}
+
+std::optional<uptr> background_mask() {
+  static const std::optional<uptr> mask = compute_background_mask();
+  return mask;
+}
+
 // Whose a bound thread is.
 enum class Side : usize { Title = 0, Layer = 1 };
 
@@ -432,6 +459,19 @@ void start() {
 }
 
 void title_thread() { bind(current_thread(), Side::Title); }
+
+void background_thread() {
+  const std::optional<uptr> mask = background_mask();
+  if (!mask) return;
+  const auto set = LARP_HLE_HOST("kernel32.dll", "SetThreadAffinityMask", uptr(void*, uptr));
+  if (set(current_thread(), *mask) == 0) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true, std::memory_order_relaxed)) {
+      LARP_LOG(Warn, "hle.placement", "thread placement: host refused to pin background worker off game cores",
+               log_arg("error", static_cast<u32>(::GetLastError())));
+    }
+  }
+}
 
 void* CreateThread(const void* attributes, usize stack, const void* start_routine, void* parameter, u32 flags,
                    u32* id) {

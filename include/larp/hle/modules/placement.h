@@ -67,6 +67,11 @@ void start();
 // threads run. Called first by such a thread.
 void title_thread();
 
+// Binds the calling background I/O worker thread to the host processors outside
+// the title/frame core mask (e.g., CCD1 on dual-CCD X3D CPUs) so decompression
+// and file I/O do not contend with game or render threads.
+void background_thread();
+
 // The title's placement of a thread: not passed on, or translated from the
 // console's processors to the host's, by the mode.
 i32 SetThreadGroupAffinity(void* thread, const GroupAffinity* affinity, GroupAffinity* previous);

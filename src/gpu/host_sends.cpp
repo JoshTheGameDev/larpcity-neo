@@ -293,8 +293,9 @@ void small_and_heap_send(Host& host, u64 number) {
       c().sparse_send();
       c().copies_behind_tiles(host);
     }
-    std::vector<CopyRef> copies;
-    copies.reserve(total);
+    thread_local std::vector<CopyRef> copies;
+    copies.clear();
+    if (copies.capacity() < total) copies.reserve(total);
     for (const pieces::CopyUp& p : pieces) {
       copies.push_back(CopyRef{static_cast<CopyClass>(p.copy_class), res(p.to), res(p.from), p.offset, p.at, p.len});
     }

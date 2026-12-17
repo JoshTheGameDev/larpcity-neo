@@ -376,13 +376,14 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
     // Fills of this list to be done on the CPU once the flights that write their bytes have landed (fill_late):
     // waited for here, with no list's steps under way.
     if (any_waits) {
-      std::vector<Range> waits;
+      thread_local std::vector<Range> waits;
+      waits.clear();
       for (const auto& [step, p] : late_plan().planned) {
         if (p.kind == Planned::Kind::Wait && p.a == i) waits.emplace_back(p.b, p.c);
       }
       if (!waits.empty()) {
-        auto met = [&waits](const Line& line) {
-          return std::any_of(waits.begin(), waits.end(),
+        auto met = [begin = waits.data(), end = waits.data() + waits.size()](const Line& line) {
+          return std::any_of(begin, end,
                              [&](const Range& w) { return touches(line.written, w.first, w.second); });
         };
         bool meets = false;
@@ -500,15 +501,26 @@ Submitted submit(Host& host, std::span<const list::HostList* const> runs, bool l
   // recorded the use, and the close that would send them up has not come or comes later. Its bytes as they are now go
   // up ahead of this submission, as the console's GPU reads them when the list runs; each object once a submission
   // however many of its lists used it.
-  std::unordered_set<const bufobj::Object*> sent_objects;
+  thread_local std::vector<const bufobj::Object*> sent_small;
+  sent_small.clear();
+  std::unordered_set<const bufobj::Object*> sent_overflow;
+  constexpr usize kSmallSentCap = 64;
   for (const list::HostList* l : runs) {
     for (const bufobj::ObjectRef& object : k.take_open_uses(*l)) {
       if (!k.in_class(*object)) continue;
-      if (!sent_objects.insert(object.get()).second) continue;
+      const bufobj::Object* const ptr = object.get();
+      if (sent_small.size() < kSmallSentCap) {
+        if (std::find(sent_small.begin(), sent_small.end(), ptr) != sent_small.end()) continue;
+        sent_small.push_back(ptr);
+      } else {
+        if (sent_overflow.empty()) sent_overflow.insert(sent_small.begin(), sent_small.end());
+        if (!sent_overflow.insert(ptr).second) continue;
+      }
       k.lock_event(*object);
       if (k.object_written(object) == bufobj::Closed::Sent) k.sent_at_submission(object->len);
     }
   }
+  sent_small.clear();
   // Taken buffers' and buffer objects' bytes: up ahead of everything.
   if (time_phases) {
     const u64 now = k.now_us();

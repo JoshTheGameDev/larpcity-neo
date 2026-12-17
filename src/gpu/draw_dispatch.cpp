@@ -130,27 +130,23 @@ std::optional<descriptor::View> resolve_table_view(const State& state, bool comp
   return v;
 }
 
-std::vector<u32> probe_view_words(const State& state, bool compute, u8 slot, u32 table_offset_dwords, u64 byte_offset,
-                                  usize count) {
+bool probe_view_words(const State& state, bool compute, u8 slot, u32 table_offset_dwords, u64 byte_offset,
+                      std::span<u32> out) {
   const auto v = resolve_table_view(state, compute, slot, table_offset_dwords);
-  if (!v) return {};
-  const u64 want = u64{count} * 4ull;
+  if (!v) return false;
+  const u64 want = u64{out.size()} * 4ull;
   u64 addr = 0;
   if (const auto* c = std::get_if<descriptor::Constant>(&*v)) {
-    if (byte_offset + want > u64{c->size}) return {};
+    if (byte_offset + want > u64{c->size}) return false;
     addr = c->address;
   } else {
     const auto range = descriptor::host::buffer_range(*v);
-    if (!range || byte_offset + want > range->second) return {};
+    if (!range || byte_offset + want > range->second) return false;
     addr = range->first;
   }
   const auto& h = draw_hooks();
-  if (h.host_read_into == nullptr) return {};
-  std::vector<u8> bytes(count * 4);
-  if (!h.host_read_into(addr + byte_offset, bytes)) return {};
-  std::vector<u32> words(count);
-  std::memcpy(words.data(), bytes.data(), bytes.size());
-  return words;
+  if (h.host_read_into == nullptr) return false;
+  return h.host_read_into(addr + byte_offset, std::span<u8>(reinterpret_cast<u8*>(out.data()), out.size_bytes()));
 }
 
 std::optional<usize> resolve_table_resource(const State& state, bool compute, u8 slot, u32 offset_dwords) {
@@ -298,10 +294,15 @@ void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p) {
     const std::string_view hash = s.shader->hash;
     if (hash.size() != 16 || (hash[0] != '7' && hash[0] != '6' && hash[0] != 'f' && hash[0] != 'd')) continue;
     if (hash == "71883e40620a567a") {
-      const std::vector<u32> words = probe_view_words(state, true, 1, 152, 0, 120);
-      const bool has_cam = !words.empty() && rr::View::of_constants(words).has_value();
-      if (!words.empty()) rr::note_view(words);
-      const auto resource = resolve_table_resource(state, true, 1, 16);
+      std::array<u32, 120> words{};
+      const bool read_ok = probe_view_words(state, true, 1, 152, 0, words);
+      const std::span<const u32> view_words = read_ok ? std::span<const u32>(words) : std::span<const u32>{};
+      const bool has_cam = !view_words.empty() && rr::View::of_constants(view_words).has_value();
+      if (!view_words.empty()) rr::note_view(view_words);
+      const ProbedSlot hit_probe = probe_hit_texture_slot(state, 1, 16);
+      const std::optional<usize> resource =
+          (hit_probe.has_copy && is_hit_distance_format(hit_probe.fmt)) ? std::optional<usize>{hit_probe.resource}
+                                                                        : std::nullopt;
       if (resource) {
         rr::note_hit_distance_fallback(*resource);
       }
@@ -310,7 +311,7 @@ void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p) {
         const bool has_read = draw_hooks().host_read_into != nullptr;
         log_text(Level::Info, kModule,
                  std::format("rr observe {}: {} cam_slot=({}) words={} cam={} read_hook={} hit_slot=({}) hit_res={}",
-                             hash, summarize_compute_roots(state), inspect_table_slot(state, 1, 152), words.size(),
+                             hash, summarize_compute_roots(state), inspect_table_slot(state, 1, 152), view_words.size(),
                              has_cam, has_read, inspect_table_slot(state, 1, 16),
                              resource ? std::format("{:#x}", *resource) : std::string("none")));
       }
@@ -329,9 +330,11 @@ void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p) {
                              resource ? std::format("{:#x}", *resource) : std::string("none")));
       }
     } else if (hash == "6d7fe7745ab9c6d8") {
-      const std::vector<u32> words = probe_view_words(state, true, 1, 152, 0, 120);
-      const bool has_cam = !words.empty() && rr::View::of_constants(words).has_value();
-      if (has_cam) rr::note_view(words);
+      std::array<u32, 120> words{};
+      const bool read_ok = probe_view_words(state, true, 1, 152, 0, words);
+      const std::span<const u32> view_words = read_ok ? std::span<const u32>(words) : std::span<const u32>{};
+      const bool has_cam = !view_words.empty() && rr::View::of_constants(view_words).has_value();
+      if (has_cam) rr::note_view(view_words);
       static std::atomic<i32> hit_slot_6d7f{-1};
       const auto hit = probe_cached_or_scan_hit(state, hit_slot_6d7f, true);
       if (hit) rr::note_hit_distance_fallback(*hit);
@@ -341,7 +344,7 @@ void observe_rr_dispatch(const State& state, const pipeline::HostPipeline& p) {
         log_text(Level::Info, kModule,
                  std::format("rr observe {}: {} cam_slot=({}) words={} cam={} hit16=({}:res={:#x},hold={},copy={},"
                              "fmt={},size={}x{}) scanned_hit={} t0=[{}] t1=[{}]",
-                             hash, summarize_compute_roots(state), inspect_table_slot(state, 1, 152), words.size(),
+                             hash, summarize_compute_roots(state), inspect_table_slot(state, 1, 152), view_words.size(),
                              has_cam, p16.kind, p16.resource, p16.has_hold, p16.has_copy, p16.fmt, p16.w, p16.h,
                              hit ? std::format("{:#x}", *hit) : std::string("none"),
                              summarize_table_textures(state, 0, 120), summarize_table_textures(state, 1, 248)));

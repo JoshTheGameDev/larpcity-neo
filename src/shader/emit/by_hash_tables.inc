@@ -1938,4 +1938,5 @@ inline constexpr u64 kUintBuffer480[] = {
     0xb4b0'4272'3270'7598ull, // CS_ShadowRenderTiledMiscHairPPPC
     0xf133'e35e'fed2'a48aull, // CS_ShadowRenderTiledCascadesAlphaCBPPPC
     0x191e'caed'66ee'a3b1ull, // CS_ShadowRenderTiledCascades (by its family, as its LanePairs entry)
+    0xb8f3'f797'9d6b'bc50ull, // CS_WriteRasterClassificationResults
 };

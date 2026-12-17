@@ -187,6 +187,7 @@ std::atomic<u64> g_not_run{0};
 std::atomic<u64> g_refused{0};
 
 std::atomic<u64> g_presenting{0};
+std::atomic<u64> g_last_claimed{0};
 
 void mark(const Api& a, u64 frame, Kind kind) {
   if (a.streamline) {
@@ -292,6 +293,11 @@ void submit_begin() {
   u64 frame = 0;
   {
     const std::lock_guard guard(g_submitting_lock);
+    const u64 prev = g_last_claimed.load(kRelaxed);
+    while (!g_submitting.posted.empty() && g_submitting.posted.front().first <= prev) {
+      g_submitting.posted.pop_front();
+      g_not_run.fetch_add(1, kRelaxed);
+    }
     Frame next;
     if (g_submitting.posted.empty()) {
       next = Frame{number(), false};
@@ -311,12 +317,15 @@ u64 claim_present_frame() {
   Frame current;
   {
     const std::lock_guard guard(g_submitting_lock);
+    const u64 prev = g_last_claimed.load(kRelaxed);
     if (g_submitting.current) {
       current = *g_submitting.current;
       g_submitting.current.reset();
     } else {
       current = Frame{number(), false};
     }
+    if (current.first <= prev) current = Frame{number(), false};
+    g_last_claimed.store(current.first, kRelaxed);
   }
   (current.second ? g_of_a_tick : g_of_their_own).fetch_add(1, kRelaxed);
   g_presenting.store(current.first, kRelaxed);
@@ -417,7 +426,8 @@ void reset(std::optional<Api> api) {
   g_given.store(kNone, kRelaxed);
   g_active.store(false, kRelaxed);
   for (std::atomic<u64>* count : {&g_last, &g_tick, &g_flipped, &g_built, &g_sleeps, &g_slept_us, &g_longest_us,
-                                  &g_of_a_tick, &g_of_their_own, &g_not_begun, &g_not_run, &g_refused, &g_presenting})
+                                  &g_of_a_tick, &g_of_their_own, &g_not_begun, &g_not_run, &g_refused, &g_presenting,
+                                  &g_last_claimed})
     count->store(0, kRelaxed);
   const std::lock_guard guard(g_submitting_lock);
   g_submitting.posted.clear();

@@ -1,13 +1,14 @@
 # LarpCity Neo (Custom Fork)
 
-This repository is an official fork of [`larpcity/larpcity-neo`](https://git.larpcity.xyz/larpcity/larpcity-neo), branched from upstream tag `neo-t14` (`38a7071`).
+This repository is an official fork of [`larpcity/larpcity-neo`](https://git.larpcity.xyz/larpcity/larpcity-neo), branched from upstream tag `neo-t14` (`38a7071`) and carried onto `neo-t15` (`4124559`) on branch `neo-t15-custom`.
 
 - [Upstream Repository](https://git.larpcity.xyz/larpcity/larpcity-neo)
+- [Test 15 merge record (what was taken, conflicts, adaptations, follow-ups)](T15-MERGE.md)
 - [Controls](CONTROLS.md)
 - [Features & Settings](FEATURES.md)
 - [Proposed Upstream Pull Request Roadmap](#proposed-upstream-pull-request-roadmap)
 
-## Overview of Differences vs. Upstream (`neo-t14`)
+## Overview of Differences vs. Upstream (`neo-t14`, t15 merge in [T15-MERGE.md](T15-MERGE.md))
 
 Compared to `neo-t14` (`38a7071`), this fork spans **153 changed files (+13,751 / -1,084 lines)** across the C++ D3D12 renderer, GFX10-to-DXIL shader translator, resource upload pipeline, DLSS Ray Reconstruction / Frame Generation, F10 settings menu, and unit/refdiff test suites (verified at **2070/2070** passing `larp_unit.exe` unit tests).
 

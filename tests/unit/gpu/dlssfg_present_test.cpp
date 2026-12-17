@@ -533,9 +533,11 @@ TEST(dlssfg_present_mvfg_with_display_sized_vectors_is_refused_when_its_feature_
   {
     fg::detail::InputState& in = fg::detail::inputs_state();
     std::lock_guard held(in.submitted_lock);
-    REQUIRE(in.submitted.has_value());
-    in.submitted->vectors_size = {64, 32};
-    in.submitted->vectors_at_output = true;
+    // The fork keeps submitted inputs in a ring (multi-slot InputCopies, neo-t13-custom), not one optional:
+    // this test submits exactly one frame, so the newest entry is the one present will take.
+    REQUIRE(!in.submitted.empty());
+    in.submitted.back().vectors_size = {64, 32};
+    in.submitted.back().vectors_at_output = true;
   }
   g_said.clear();
   CK(present());

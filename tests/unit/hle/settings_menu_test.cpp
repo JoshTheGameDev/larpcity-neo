@@ -794,7 +794,9 @@ TEST(settings_menu_adjusts_mouse_sensitivity_live) {
   hle::gameinput::mouse::detail::reset_for_test(c);
   Loaded m("");
   (void)m.press(menu::TOGGLE);
-  (void)m.press(menu::NEXT_PAGE);
+  // The fork adds a Ray Tracing page between Picture and Controls, so Controls is two pages on (see
+  // settings_menu_identifies_the_builtin_neo_layout).
+  m.presses(menu::NEXT_PAGE, 2);
   m.presses(menu::DOWN, 2);
   REQUIRE(g_panel.has_value());
   CHECK(g_panel->rows[kFirstOption + 2].band == Band::Selected);

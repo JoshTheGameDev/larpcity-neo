@@ -115,7 +115,6 @@ constexpr auto kNeoRuntimeNames = std::to_array<std::string_view>({
     "LARP_OPT_RECORD_PRIORITY",
     "LARP_OPT_COPY_BATCH",
     "LARP_OPT_COPY_FEEDER",
-<<<<<<< HEAD
     // The fork's copy batching and GPU-timeline descriptor copies change how bytes are moved, not a PSO
     // description; its RR, UI texture and emit-rule diagnostics only write log lines. (LARP_EMIT_FORM_LOG,
     // LARP_AGILITY_EXPERIMENTAL and LARP_NATIVE_DEPTH_UAV stay keyed: they can change a translation or a view.)

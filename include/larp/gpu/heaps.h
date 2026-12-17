@@ -131,7 +131,8 @@ class Tiles {
 [[nodiscard]] u64 configure_block_size(u32 vendor, u64 dedicated) noexcept;
 
 // Sample idle blocks and release cold spares outside the pool lock.
-void trim_spares();
+// Returns the bytes retired by this sweep, excluding the retained block.
+u64 trim_spares();
 
 // For made's line: buffers placed and given back since the start, pieces
 // lost, heaps held, heaps released since the start.

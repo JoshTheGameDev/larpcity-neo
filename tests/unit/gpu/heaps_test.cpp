@@ -341,7 +341,8 @@ TEST(gpu_heaps_pieces_gather_and_heaps_go_back) {
   first.clear();
   const bool split = expected_block() < hp::kHeap;
   CHECK(hp::counts()[3] == (split ? 2u : 1u));
-  hp::trim_spares();
+  const u64 retired1 = hp::trim_spares();
+  CHECK(retired1 == 0);
   CHECK(hp::counts()[3] == (split ? 2u : 1u));
   if (split) {
     // Touch both blocks between samples. Neither may be removed while
@@ -351,13 +352,16 @@ TEST(gpu_heaps_pieces_gather_and_heaps_go_back) {
       REQUIRE(piece.has_value());
       first.push_back(std::move(*piece));
     }
-    hp::trim_spares();
+    const u64 retired2 = hp::trim_spares();
+    CHECK(retired2 == 0);
     CHECK(g_made == 2 && hp::counts()[3] == 2);
     first.clear();
-    hp::trim_spares();
+    const u64 retired3 = hp::trim_spares();
+    CHECK(retired3 == 0);
     CHECK(hp::counts()[3] == 2);
   }
-  hp::trim_spares();
+  const u64 retired4 = hp::trim_spares();
+  CHECK(retired4 == (split ? expected_block() : 0));
   CHECK(hp::counts()[3] == 1 && hp::counts()[4] == 1 && g_alive == 1 && g_heap_bytes[0] == expected_block());
   // The next heaps: the spare first, then one in the number that was freed.
   for (int i = 0; i < 5; ++i) {
@@ -367,8 +371,10 @@ TEST(gpu_heaps_pieces_gather_and_heaps_go_back) {
   }
   CHECK(g_made == 3 && hp::counts()[3] == 2 && first[0].heap() != first[4].heap());
   first.clear();
-  hp::trim_spares();
-  hp::trim_spares();
+  const u64 retired5 = hp::trim_spares();
+  CHECK(retired5 == 0);
+  const u64 retired6 = hp::trim_spares();
+  CHECK(retired6 == (split ? expected_block() : 0));
   CHECK(hp::counts()[3] == 1 && hp::counts()[4] == 2);
 
   // Kinds have heaps of their own, counted where they lie; a kind refused

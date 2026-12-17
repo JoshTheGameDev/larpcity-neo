@@ -22,6 +22,7 @@
 #include "larp/gpu/mips.h"
 #include "larp/gpu/ownedslab.h"
 #include "larp/gpu/resource.h"
+#include "larp/gpu/system_pressure.h"
 #include "larp/gpu/texheap.h"
 
 using namespace larp;
@@ -98,6 +99,74 @@ constexpr u64 kGib = u64{1} << 30;
 constexpr u64 kMib = u64{1} << 20;
 
 }  // namespace
+
+TEST(gpu_cardmem_system_pressure_tracks_fresh_system_samples_only) {
+  using cm::detail::SystemPressure;
+  const cm::Figures over{6500, 6897, 7104};
+  const cm::Figures capped{6500, 6897, 6800};
+  SystemPressure state;
+  for (int n = 1; n <= 80; ++n) {
+    state.observe(over);
+    CHECK(state.events == (n < 12 ? 0u : n < 43 ? 1u : n < 74 ? 2u : 3u));
+  }
+  CHECK(state.samples == 80 && state.peak == 80 && state.streak == 80);
+  state.observe(std::nullopt);
+  CHECK(state.streak == 0 && state.cooldown == 24 && state.missing == 1);
+  state.observe(cm::Figures{0, 0, 100});
+  CHECK(state.missing == 2 && state.cooldown == 24);
+  for (int i = 0; i < 80; ++i) state.observe(capped);
+  state.observe(cm::Figures{5000, 6897, 6897});
+  CHECK(state.streak == 0 && state.peak == 80 && state.cooldown == 0 && state.events == 3);
+
+  for (const auto gap : {std::optional<cm::Figures>{}, std::optional{capped}}) {
+    state = {};
+    for (int i = 0; i < 11; ++i) state.observe(over);
+    state.observe(gap);
+    for (int i = 0; i < 11; ++i) state.observe(over);
+    CHECK(state.events == 0);
+    state.observe(over);
+    CHECK(state.events == 1 && state.samples == 24 && state.streak == 12);
+    for (int i = 0; i < 5; ++i) state.observe(capped);
+    for (int i = 0; i < 36; ++i) state.observe(over);
+    CHECK(state.events == 1 && state.cooldown == 0);
+    state.observe(over);
+    CHECK(state.events == 2);
+  }
+}
+
+TEST(gpu_cardmem_pressure_snapshot_never_requeries_or_counts_cached_reads) {
+  const auto before = cm::cardmem_hooks();
+  card(8 * kGib, 9 * kGib);
+  static std::atomic<u32> calls{};
+  calls.store(0);
+  auto hooks = cm::cardmem_hooks();
+  hooks.host_video_memory = [](std::array<u64, 4>* out) {
+    calls.fetch_add(1);
+    *out = g_video;
+    return g_video_given;
+  };
+  cm::set_cardmem_hooks(hooks);
+  {
+    std::array<std::jthread, 4> workers;
+    for (auto& t : workers) t = std::jthread([] {
+      for (int n = 0; n < 64; ++n) {
+        (void)cm::figures();
+        (void)cm::detail::sampled_pressure();
+      }
+    });
+  }
+  const auto snap = cm::detail::sampled_pressure();
+  CHECK(snap && snap->samples == calls.load() && snap->streak == snap->samples && snap->samples > 0);
+  cm::detail::reset();
+  g_video_given = false;
+  (void)cm::figures();
+  const auto failed = cm::detail::sampled_pressure();
+  CHECK(failed && failed->samples == 1 && failed->missing == 1 && failed->streak == 0);
+  cm::set_cardmem_hooks(before);
+  cm::detail::reset();
+  const auto cleared = cm::detail::sampled_pressure();
+  CHECK(cleared && cleared->samples == 0 && cleared->events == 0);
+}
 
 TEST(gpu_cardmem_target_and_reserve_follow_the_budget) {
   // A sixteenth of the budget, at least 256 MiB, is the margin.

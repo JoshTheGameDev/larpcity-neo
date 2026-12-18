@@ -1,0 +1,7 @@
+# Leg: the card is the limit now. The 2026-12-18 14:54 session ran the card 84-88% busy with
+# 6,100 draws a frame, where every earlier session idled it at 3-4%.
+# Merges the fed heap's scattered heap copies into fewer, larger copy-queue blocks. Baseline is
+# 256, now set in bin/neo-switches.txt. The layer caps a merged block's dead bytes at 1 MiB
+# (kMaxCoalesceGapBytes), so widening cannot run away.
+# Watch in the report: copies/frame, copy MB/frame, the 'within 4096' counts, and card busy %.
+LARP_OPT_COPY_COALESCE_GAP=4096

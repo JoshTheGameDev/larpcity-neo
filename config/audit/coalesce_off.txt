@@ -1,0 +1,3 @@
+# Leg: coalescing off entirely, to size what the 4096 leg is worth and what it costs.
+# Same reads as gap_wide. If this beats both, the merge is spending more than it saves.
+LARP_OPT_COPY_COALESCE_GAP=0

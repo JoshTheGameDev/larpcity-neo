@@ -1,0 +1,11 @@
+# Leg: does the background copy feeder (larp-copy-feed) cost us the copy coalescing?
+# heapfeed_win.cpp:242 computes `effective_gap = (most == ~usize{0}) ? gap_limit : 0u`, so a drain
+# through take_for_send(number, most) - the feeder's path, kFeedMost = 4096 - cannot bridge gaps.
+# The 17:03 session's per-frame copies averaged 5.8 KB each with ~1050 of them sitting within 64
+# bytes of the copy before, so there is a lot to merge and, per cardzones, none of it is merging.
+# LARP_OPT_COPY_FEEDER defaults ON (perf_flags.cpp:105, read with default_on=true); it is not in
+# bin neo-switches.txt, so this leg is the only way to turn it off. Needs LARP_CARD_TIMES=1 to read
+# the result: the 'copies by where they lie' line should show far more 'at it'/'within 64 bytes'
+# turning into fewer, bigger blocks.
+LARP_OPT_COPY_FEEDER=0
+LARP_CARD_TIMES=1

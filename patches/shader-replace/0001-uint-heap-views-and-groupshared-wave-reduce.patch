@@ -1,0 +1,903 @@
+From 07402b49559ec1108d6296ebcb096b18cdc4c4e5 Mon Sep 17 00:00:00 2001
+From: Novus <Josh@JoshTheGameDev.com>
+Date: Sat, 19 Dec 2026 03:45:54 +1100
+Subject: [PATCH] fork(rt_ultra/shader-replace): uint-typed RW heap views and
+ groupshared wave reduce
+
+Hand-carried on top of the pinned submodule commit because the translator emits
+RWTexture2D<float> / RWBuffer<float4> views for slots whose real payload is a uint
+mask, and the float round-trip costs an asfloat/asuint pair per access on the hot
+wave path. Adds heap_rwtex2d_uint / heap_RWTexture2D_uint / heap_RWBuffer_uint
+helpers and groupshared reduce buffers.
+
+These sources are the ones compiled to G:\Recomps\LarpNeo\bin\shader-replace\*.dxil;
+the parent repo also keeps patches/shader-replace/ for a fresh clone.
+---
+ shaders/replace/002e93a6cc2aa355.compute.hlsl |  32 ++---
+ shaders/replace/07c93bfb77fecebb.compute.hlsl | 113 ++++++++++++------
+ shaders/replace/0e64f14fae060d04.compute.hlsl |  43 ++++---
+ shaders/replace/4e816e1ef600ddcf.compute.hlsl |  56 ++++++---
+ shaders/replace/51ada146938b49a2.compute.hlsl |   8 +-
+ shaders/replace/559d9f0184e15fe3.compute.hlsl |  15 +--
+ shaders/replace/96ccb14ef981fd85.compute.hlsl |  46 ++++---
+ shaders/replace/dbdbf36298727135.compute.hlsl |  33 ++---
+ shaders/replace/trace_shadow_rays.hlsli       |   1 +
+ 9 files changed, 201 insertions(+), 146 deletions(-)
+
+diff --git a/shaders/replace/002e93a6cc2aa355.compute.hlsl b/shaders/replace/002e93a6cc2aa355.compute.hlsl
+index 322fcda76..ad9704bc3 100644
+--- a/shaders/replace/002e93a6cc2aa355.compute.hlsl
++++ b/shaders/replace/002e93a6cc2aa355.compute.hlsl
+@@ -100,12 +100,12 @@ void comp_main()
+         float _288 = asfloat(heap_srv_raw(_171).Load<uint>(shifted(_171, (min(_215, 2147483584u) >> 2u) * 4 + 0)));
+         float _294 = asfloat(heap_srv_raw(_171).Load<uint>(shifted(_171, (min((_215 + 4u), 2147483584u) >> 2u) * 4 + 0)));
+         float _300 = asfloat(heap_srv_raw(_171).Load<uint>(shifted(_171, (min((_215 + 8u), 2147483584u) >> 2u) * 4 + 0)));
+-        float4 _301 = heap_rwtex2d_float(min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)].xxxx;
+-        uint _306 = WaveReadLaneFirst(asuint(_301.x));
++        uint _301 = heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)];
++        uint _306 = WaveReadLaneFirst(_301);
+         uint _312 = WaveReadLaneFirst(uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_119 >> 2u) * 4 + 0))), 12u)).y)));
+         uint _314 = (((_106 << 1u) & 2u) | (1u & _103)) + (2147483646u & _186);
+         uint _316 = ((_306 & 2u) == 0u) ? _312 : 0u;
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = 0.0f.xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = 0u;
+         uint _333 = min((((_112 + 4384u) >> 5u) << 2u), 2147483584u);
+         uint _343 = 63u & _196;
+         uint _347 = _314 << 1u;
+@@ -3450,10 +3450,10 @@ void comp_main()
+         bool _15428 = _15426 != 0u;
+         uint _15434 = min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT);
+         uint _15444 = min(asuint(asfloat(_54.Load<uint>((_165 >> 2u) * 4 + 0))), NULL_SLOT);
+-        heap_rwtex2d_float(_15434)[uint2(_270, _271)] = asfloat(_15428 ? 2u : 0u).x;
++        heap_rwtex2d_uint(_15434)[uint2(_270, _271)] = _15428 ? 2u : 0u;
+         uint _15460 = (asuint(asfloat(heap_srv_raw(_15444).Load<uint>(shifted(_15444, (min((_215 + 52u), 2147483584u) >> 2u) * 4 + 0)))) >> 16u) & 511u;
+         bool _15465 = ((_15376 >> 21u) & 1u) != 0u;
+-        heap_rwtex2d_float(_15434)[uint2(_270, _271)] = asfloat(WaveReadLaneFirst(asuint(heap_rwtex2d_float(_15434)[uint2(_270, _271)].xxxx.x)) | (_306 & 16u)).x;
++        heap_rwtex2d_uint(_15434)[uint2(_270, _271)] = WaveReadLaneFirst(heap_rwtex2d_uint(_15434)[uint2(_270, _271)]) | (_306 & 16u);
+         uint _15469 = _15428 ? 0u : 1065353216u;
+         uint _15472 = (WaveGetLaneIndex() & 3u) << 1u;
+         uint _15476 = WaveGetLaneIndex() & 4294967292u;
+@@ -4299,7 +4299,7 @@ void comp_main()
+         float _17606 = asfloat(_17605);
+         float _17607 = min(_17606, 0.0f);
+         uint _17616 = uint(((_17605 & 2147483647u) > 2139095040u) ? min(_17607, 64.0f) : max(_17607, min(max(_17606, 0.0f), 64.0f)));
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = asfloat(_17616).xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = _17616;
+         if (0u == ((_106 << 2u) + _103))
+         {
+             uint _17633 = min((((_108 + 384u) >> 5u) << 2u), 2147483584u);
+@@ -4426,7 +4426,7 @@ void comp_main()
+                             heap_uav_raw(_17780).Store<uint>(shifted(_17780, (_17796 + 1u) * 4 + 0), _17666);
+                             heap_uav_raw(_17780).Store<uint>(shifted(_17780, (_17796 + 2u) * 4 + 0), 0u);
+                             uint _17807 = min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), NULL_SLOT);
+-                            heap_rwtex2d_float(_17807)[uint2(_270, _271)] = asfloat(WaveReadLaneFirst(asuint(heap_rwtex2d_float(_17807)[uint2(_270, _271)].xxxx.x)) | 1u).x;
++                            heap_rwtex2d_uint(_17807)[uint2(_270, _271)] = WaveReadLaneFirst(heap_rwtex2d_uint(_17807)[uint2(_270, _271)]) | 1u;
+                         }
+                     }
+                     _18923 = _17718;
+@@ -4437,9 +4437,9 @@ void comp_main()
+             uint _17859 = 256u + _17819;
+             uint _17861 = _17858 ? _17859 : _17485;
+             _79[512u] = _17861;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = asfloat(_17861).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = asfloat(_17858 ? _17859 : _17483).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = asfloat(_240).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = _17861;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = _17858 ? _17859 : _17483;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_270, _271)] = _240;
+         }
+         float _17872 = float(_17485);
+         uint _17877 = min((((_108 + 576u) >> 5u) << 2u), 2147483584u);
+@@ -4463,9 +4463,9 @@ void comp_main()
+             uint _17948 = (_17912 <= WaveReadLaneFirst(_17940 ? (_17939 - _17912) : _17939)) ? (_17942 + 1u) : _17942;
+             uint _17951 = (_17948 << 3u) + _196;
+             uint _17954 = (((4u & (~(_134 << 2u))) + 4u) * (_17895 - (_17948 * _17912))) + _347;
+-            float _17955 = asfloat((((3u < _17890) ? 3u : _17890) << 6u) | uint(mad(63.0f, sqrt((_17872 == 0.0f) ? 0.0f : _17880), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_17954, _17951)] = _17955.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_17954, _17951)] = _17955.xxxx;
++            uint _17955 = (((3u < _17890) ? 3u : _17890) << 6u) | uint(mad(63.0f, sqrt((_17872 == 0.0f) ? 0.0f : _17880), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_17954, _17951)] = _17955;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_17954, _17951)] = _17955;
+         }
+         float _17976 = float(_17487);
+         precise float _17978 = 0.0039215688593685626983642578125f * _17976;
+@@ -4485,9 +4485,9 @@ void comp_main()
+             uint _18037 = (_18000 <= WaveReadLaneFirst(_18029 ? (_18028 - _18000) : _18028)) ? (_18031 + 1u) : _18031;
+             uint _18040 = (_18037 << 3u) + _196;
+             uint _18043 = (((4u & (~(_134 << 2u))) + 4u) * (_17895 - (_18037 * _18000))) + (1u | _347);
+-            float _18044 = asfloat((((3u < _17983) ? 3u : _17983) << 6u) | uint(mad(63.0f, sqrt((_17976 == 0.0f) ? 0.0f : _17978), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_18043, _18040)] = _18044.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_18043, _18040)] = _18044.xxxx;
++            uint _18044 = (((3u < _17983) ? 3u : _17983) << 6u) | uint(mad(63.0f, sqrt((_17976 == 0.0f) ? 0.0f : _17978), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_18043, _18040)] = _18044;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_18043, _18040)] = _18044;
+         }
+     }
+ }
+diff --git a/shaders/replace/07c93bfb77fecebb.compute.hlsl b/shaders/replace/07c93bfb77fecebb.compute.hlsl
+index 13cd4f187..35e6b205c 100644
+--- a/shaders/replace/07c93bfb77fecebb.compute.hlsl
++++ b/shaders/replace/07c93bfb77fecebb.compute.hlsl
+@@ -42,6 +42,15 @@ struct SPIRV_Cross_Input
+ };
+ 
+ groupshared uint _79[1155];
++groupshared uint g_w_flag[2];
++groupshared uint g_w_const_v[2];
++groupshared uint g_w_ref_v[2];
++groupshared uint g_w_const_c[2];
++groupshared uint g_w_ref_c[2];
++groupshared uint g_w_min_c[2];
++groupshared float g_w_sum[2];
++groupshared float g_w_sum2[2];
++groupshared float g_w_min_pen[2];
+ 
+ #include "trace_shadow_rays.hlsli"
+ 
+@@ -96,14 +105,19 @@ void comp_main()
+         uint _254 = min((((_116 + 672u) >> 5u) << 2u), 2147483584u);
+         uint _274 = uint(int(_242 + (uint(int(_242) >> int(31u)) >> 29u)) >> int(3u)) + _221;
+         uint _275 = uint(int(_249 + (uint(int(_249) >> int(31u)) >> 29u)) >> int(3u)) + _217;
+-        float4 _276 = heap_rwtex2d_float(min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)].xxxx;
++        uint _315_u = heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)];
+         float _302 = asfloat(heap_srv_raw(_186).Load<uint>(shifted(_186, (min(_219, 2147483584u) >> 2u) * 4 + 0)));
+         float _308 = asfloat(heap_srv_raw(_186).Load<uint>(shifted(_186, (min((_219 + 4u), 2147483584u) >> 2u) * 4 + 0)));
+         float _314 = asfloat(heap_srv_raw(_186).Load<uint>(shifted(_186, (min((_219 + 8u), 2147483584u) >> 2u) * 4 + 0)));
+-        uint _315 = WaveReadLaneFirst(asuint(_276.x));
++        uint _315 = WaveReadLaneFirst(_315_u);
+         uint _321 = WaveReadLaneFirst(uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 12u)).y)));
+         uint _324 = ((_315 & 2u) == 0u) ? _321 : 0u;
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = 0.0f.xxxx;
++        GroupMemoryBarrierWithGroupSync();
++        if (0u == _150)
++        {
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = 0u;
++        }
++        GroupMemoryBarrierWithGroupSync();
+         uint _338 = (_217 << 3u) + _200;
+         uint _340 = (_221 << 3u) + _197;
+         uint _341 = 63u & _200;
+@@ -3483,13 +3497,25 @@ void comp_main()
+         uint4 _13674 = WaveActiveBallot(4294967295u == _13667);
+         uint _13675 = _13674.x;
+         bool _13676 = _150 >= 32u;
+-        bool _13684 = uint((countbits(_13676 ? 0u : _13675) + countbits(_13676 ? _13675 : 0u)) != 0u) != 0u;
++        if (WaveGetLaneIndex() == 0u)
++        {
++            g_w_flag[_13676 ? 1u : 0u] = (_13675 != 0u) ? 1u : 0u;
++        }
++        GroupMemoryBarrierWithGroupSync();
++        bool _13684 = (g_w_flag[0] | g_w_flag[1]) != 0u;
+         uint _13690 = min(asuint(asfloat(_54.Load<uint>((_180 >> 2u) * 4 + 0))), NULL_SLOT);
+         uint _13697 = min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT);
+         uint _13703 = (_13636 >> 21u) & 1u;
+-        heap_rwtex2d_float(_13697)[uint2(_274, _275)] = asfloat(_13684 ? 2u : 0u).x;
++        if (0u == _150)
++        {
++            heap_rwtex2d_uint(_13697)[uint2(_274, _275)] = _13684 ? 2u : 0u;
++        }
+         uint _13721 = (asuint(asfloat(heap_srv_raw(_13690).Load<uint>(shifted(_13690, (min((_219 + 52u), 2147483584u) >> 2u) * 4 + 0)))) >> 16u) & 511u;
+-        heap_rwtex2d_float(_13697)[uint2(_274, _275)] = asfloat(WaveReadLaneFirst(asuint(heap_rwtex2d_float(_13697)[uint2(_274, _275)].xxxx.x)) | (_315 & 16u)).x;
++        if (0u == _150)
++        {
++            heap_rwtex2d_uint(_13697)[uint2(_274, _275)] = WaveReadLaneFirst(heap_rwtex2d_uint(_13697)[uint2(_274, _275)]) | (_315 & 16u);
++        }
++        GroupMemoryBarrierWithGroupSync();
+         uint _13733 = _13684 ? 0u : 1065353216u;
+         uint _13737 = (WaveGetLaneIndex() & 3u) << 1u;
+         uint _13741 = WaveGetLaneIndex() & 4294967292u;
+@@ -3908,44 +3934,53 @@ void comp_main()
+         }
+         float _14769 = asfloat(_14768);
+         precise float _14770 = 255.0f * _14769;
+-        uint4 _14775 = WaveActiveBallot(true);
+-        uint _14776 = _14775.x;
+-        uint _14777 = _13676 ? 0u : _14776;
+-        uint _14778 = _13676 ? _14776 : 0u;
+-        uint _14780 = firstbitlow(_14778);
+         precise float _14786 = _14769 * _14769;
+         precise float _14789 = 0.5f + _14770;
+         uint _14790 = uint(_14789);
+-        uint _14791 = ((_14777 != 0u) ? firstbitlow(_14777) : ((_14778 == 0u) ? _14780 : (_14780 + 32u))) & 31u;
+-        uint _14792 = WaveReadLaneAt(_14790, _14791);
+-        uint4 _14795 = WaveActiveBallot(!(_14792 == _14790));
+-        uint _14796 = _14795.x;
+-        uint _14803 = ((countbits(_13676 ? 0u : _14796) + countbits(_13676 ? _14796 : 0u)) != 0u) ? 0u : 1u;
+-        bool _14804 = _14803 != 0u;
+-        uint _14805 = WaveReadLaneAt(_14767, _14791);
+-        bool _14806 = _14805 == _14767;
+-        uint4 _14808 = WaveActiveBallot(!_14806);
+-        uint _14809 = _14808.x;
+-        bool _14818 = (((countbits(_13676 ? 0u : _14809) + countbits(_13676 ? _14809 : 0u)) != 0u) ? 0u : 1u) != 0u;
+-        uint _14819 = WaveActiveMin(_14767);
+-        float _14820 = WaveActiveSum(_14769);
+-        float _14821 = WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786);
++        uint _14792_w = WaveReadLaneFirst(_14790);
++        uint _14803_w = (WaveActiveBallot(_14792_w != _14790).x == 0u) ? 1u : 0u;
++        uint _14805_w = WaveReadLaneFirst(_14767);
++        bool _14818_w = WaveActiveBallot(_14805_w != _14767).x == 0u;
++        uint _14819_w = WaveActiveMin(_14767);
++        float _14820_w = WaveActiveSum(_14769);
++        float _14821_w = WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786);
+         precise float _14822 = 1.0f / _13642;
+         precise float _14827 = _13625 * _14822;
+-        float _14836 = WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u));
++        float _14836_w = WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u));
++        if (WaveGetLaneIndex() == 0u)
++        {
++            uint widx = _13676 ? 1u : 0u;
++            g_w_const_v[widx] = _14803_w;
++            g_w_ref_v[widx] = _14792_w;
++            g_w_const_c[widx] = _14818_w ? 1u : 0u;
++            g_w_ref_c[widx] = _14805_w;
++            g_w_min_c[widx] = _14819_w;
++            g_w_sum[widx] = _14820_w;
++            g_w_sum2[widx] = _14821_w;
++            g_w_min_pen[widx] = _14836_w;
++        }
++        GroupMemoryBarrierWithGroupSync();
++        uint _14803 = (g_w_const_v[0] != 0u && g_w_const_v[1] != 0u && g_w_ref_v[0] == g_w_ref_v[1]) ? 1u : 0u;
++        bool _14804 = _14803 != 0u;
++        bool _14818 = g_w_const_c[0] != 0u && g_w_const_c[1] != 0u && g_w_ref_c[0] == g_w_ref_c[1];
++        uint _14819 = min(g_w_min_c[0], g_w_min_c[1]);
++        float _14820 = g_w_sum[0] + g_w_sum[1];
++        float _14821 = g_w_sum2[0] + g_w_sum2[1];
++        float _14836 = min(g_w_min_pen[0], g_w_min_pen[1]);
+         uint _14842 = ((10000.0f < _14836) || (10000.0f > _14836)) ? asuint(_14836) : 0u;
+         float _14843 = asfloat(_14842);
+-        uint4 _14849 = WaveActiveBallot((_14803 == 0u) && (4.0f < float(uint(_14843))));
+-        uint _14850 = _14849.x;
+-        bool _14858 = uint((countbits(_13676 ? 0u : _14850) + countbits(_13676 ? _14850 : 0u)) != 0u) != 0u;
++        bool _14858 = (_14803 == 0u) && (4.0f < float(uint(_14843)));
+         precise float _14873 = 1.0f / float((_14819 > 1u) ? _14819 : 1u);
+         float _14874 = asfloat(_13684 ? asuint((((1069547520u | _14842) & 2147483647u) == 0u) ? asfloat(1069547520u & _14842) : max(1.5f, _14843)) : _14842);
+         precise float _14875 = _14873 * _14874;
+         uint _14881 = _14804 ? 0u : asuint(((_14873 == 0.0f) || (_14874 == 0.0f)) ? 0.0f : _14875);
+         float _14882 = asfloat(_14881);
+         float _14883 = min(_14882, 0.0f);
+-        uint _14893 = WaveReadLaneFirst(uint(((_14881 & 2147483647u) > 2139095040u) ? min(_14883, 64.0f) : max(_14883, min(max(_14882, 0.0f), 64.0f))));
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = asfloat(_14893).xxxx;
++        uint _14893 = uint(((_14881 & 2147483647u) > 2139095040u) ? min(_14883, 64.0f) : max(_14883, min(max(_14882, 0.0f), 64.0f)));
++        if (0u == ((_115 << 3u) + _110))
++        {
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = _14893;
++        }
+         GroupMemoryBarrierWithGroupSync();
+         if (0u == ((_115 << 3u) + _110))
+         {
+@@ -4046,12 +4081,12 @@ void comp_main()
+                         uint _15055 = _15054.x;
+                         uint _15067 = min(asuint(asfloat(_54.Load<uint>((min((((_116 + 448u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT);
+                         uint _15073 = min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT);
+-                        float4 _15085 = heap_rwtex2d_float(_15073)[uint2(_274, _275)].xxxx;
++                        uint _15085 = heap_rwtex2d_uint(_15073)[uint2(_274, _275)];
+                         uint _15094 = min(((WaveReadLaneFirst(_15053) + (countbits((_13676 ? _15055 : 0u) & _14975) + countbits((_13676 ? 0u : _15055) & _14955))) * 12u), 2147483584u) >> 2u;
+                         heap_uav_raw(_15067).Store<uint>(shifted(_15067, _15094 * 4 + 0), (_14948 | _14949) | _14947);
+                         heap_uav_raw(_15067).Store<uint>(shifted(_15067, (_15094 + 1u) * 4 + 0), _14941);
+                         heap_uav_raw(_15067).Store<uint>(shifted(_15067, (_15094 + 2u) * 4 + 0), 0u);
+-                        heap_rwtex2d_float(_15073)[uint2(_274, _275)] = asfloat(WaveReadLaneFirst(asuint(_15085.x)) | 1u).x;
++                        heap_rwtex2d_uint(_15073)[uint2(_274, _275)] = WaveReadLaneFirst(_15085) | 1u;
+                     }
+                     _15965 = _15012;
+                 }
+@@ -4065,9 +4100,9 @@ void comp_main()
+             uint _15144 = 256u + _15104;
+             uint _15146 = _15143 ? _15144 : _14790;
+             _79[1024u] = _15146;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = asfloat(_15146).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = asfloat(_15143 ? _15144 : _14767).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = asfloat(_235).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = _15146;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = _15143 ? _15144 : _14767;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_274, _275)] = _235;
+         }
+         GroupMemoryBarrierWithGroupSync();
+         float _15157 = float(_14790);
+@@ -4091,9 +4126,9 @@ void comp_main()
+             uint _15235 = (_15199 <= WaveReadLaneFirst(_15227 ? (_15226 - _15199) : _15226)) ? (_15231 + 1u) : _15231;
+             uint _15252 = (_15235 << 3u) + _200;
+             uint _15254 = (((4u & (~(_141 << 2u))) + 4u) * (_15168 - (_15235 * _15199))) + _197;
+-            float _15255 = asfloat((((3u < _15166) ? 3u : _15166) << 6u) | uint(mad(63.0f, sqrt((_15157 == 0.0f) ? 0.0f : _15161), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 576u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_15254, _15252)] = _15255.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 608u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_15254, _15252)] = _15255.xxxx;
++            uint _15255 = (((3u < _15166) ? 3u : _15166) << 6u) | uint(mad(63.0f, sqrt((_15157 == 0.0f) ? 0.0f : _15161), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 576u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_15254, _15252)] = _15255;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_116 + 608u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_15254, _15252)] = _15255;
+         }
+     }
+ }
+diff --git a/shaders/replace/0e64f14fae060d04.compute.hlsl b/shaders/replace/0e64f14fae060d04.compute.hlsl
+index d82dbad79..cc92870d8 100644
+--- a/shaders/replace/0e64f14fae060d04.compute.hlsl
++++ b/shaders/replace/0e64f14fae060d04.compute.hlsl
+@@ -108,14 +108,13 @@ void comp_main()
+         uint _291 = _285 ? _283 : (_262 ? _264 : ((1u == _261) ? _283 : _264));
+         uint _302 = uint(int(_275 + (uint(int(_275) >> int(31u)) >> 29u)) >> int(3u)) + _291;
+         uint _303 = uint(int(_282 + (uint(int(_282) >> int(31u)) >> 29u)) >> int(3u)) + _290;
+-        float4 _316 = heap_rwtex2d_float(min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)].xxxx;
+-        uint _320 = asuint(_316.x);
++        uint _320 = heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)];
+         uint _325 = min((((_119 + 768u) >> 5u) << 2u), 2147483584u);
+         uint _335 = min((((_119 + 1728u) >> 5u) << 2u), 2147483584u);
+         uint _345 = (_259 & 3u) | (_219 << 2u);
+         bool _346 = 1u == (1u & (_320 >> 4u));
+         uint _347 = (0u == (2u & _320)) ? uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 12u)).y)) : 0u;
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = 0.0f.xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = 0u;
+         uint _364 = min((((_119 + 4384u) >> 5u) << 2u), 2147483584u);
+         uint _393 = _291 << 3u;
+         uint _394 = _290 << 3u;
+@@ -4020,9 +4019,9 @@ void comp_main()
+         uint _15551 = min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), NULL_SLOT);
+         bool _15558 = ((_15493 >> 21u) & 1u) != 0u;
+         uint _15564 = min(asuint(asfloat(_54.Load<uint>((_181 >> 2u) * 4 + 0))), NULL_SLOT);
+-        heap_rwtex2d_float(_15551)[uint2(_302, _303)] = asfloat(_15545 ? 2u : 0u).x;
++        heap_rwtex2d_uint(_15551)[uint2(_302, _303)] = _15545 ? 2u : 0u;
+         uint _15580 = (asuint(asfloat(heap_srv_raw(_15564).Load<uint>(shifted(_15564, (min((_215 + 52u), 2147483584u) >> 2u) * 4 + 0)))) >> 16u) & 511u;
+-        heap_rwtex2d_float(_15551)[uint2(_302, _303)] = asfloat(asuint(heap_rwtex2d_float(_15551)[uint2(_302, _303)].xxxx.x) | (16u & _320)).x;
++        heap_rwtex2d_uint(_15551)[uint2(_302, _303)] = heap_rwtex2d_uint(_15551)[uint2(_302, _303)] | (16u & _320);
+         uint _15585 = _15545 ? 0u : 1065353216u;
+         uint _15588 = (WaveGetLaneIndex() & 3u) << 1u;
+         uint _15592 = WaveGetLaneIndex() & 4294967292u;
+@@ -5619,7 +5618,7 @@ void comp_main()
+         float _19303 = asfloat(_19302);
+         float _19304 = min(_19303, 0.0f);
+         uint _19313 = uint(((_19302 & 2147483647u) > 2139095040u) ? min(_19304, 64.0f) : max(_19304, min(max(_19303, 0.0f), 64.0f)));
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = asfloat(_19313).xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = _19313;
+         if (0u == _345)
+         {
+             uint _19330 = min((((_118 + 384u) >> 5u) << 2u), 2147483584u);
+@@ -5743,7 +5742,7 @@ void comp_main()
+                             heap_uav_raw(_19477).Store<uint>(shifted(_19477, _19501 * 4 + 0), (_19363 | _19364) | _19361);
+                             heap_uav_raw(_19477).Store<uint>(shifted(_19477, (_19501 + 1u) * 4 + 0), _19362);
+                             heap_uav_raw(_19477).Store<uint>(shifted(_19477, (_19501 + 2u) * 4 + 0), 0u);
+-                            heap_rwtex2d_float(_19483)[uint2(_302, _303)] = asfloat(1u | asuint(heap_rwtex2d_float(_19483)[uint2(_302, _303)].xxxx.x)).x;
++                            heap_rwtex2d_uint(_19483)[uint2(_302, _303)] = 1u | heap_rwtex2d_uint(_19483)[uint2(_302, _303)];
+                         }
+                     }
+                     _20949 = _19412;
+@@ -5753,10 +5752,10 @@ void comp_main()
+             bool _19541 = 4294967295u != _19515;
+             uint _19542 = 256u + _19515;
+             uint _19544 = _19541 ? _19542 : _19166;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = asfloat(_19544).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = asfloat(_19541 ? _19542 : _19165).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = _19544;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = _19541 ? _19542 : _19165;
+             _91[(_19174 + 2080u) >> 2u] = _19544;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = asfloat(_263).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_302, _303)] = _263;
+         }
+         float _19571 = float(_19166);
+         uint _19576 = min((((_118 + 576u) >> 5u) << 2u), 2147483584u);
+@@ -5783,9 +5782,9 @@ void comp_main()
+             uint _19651 = (_19595 && (_19598 && (_19613 <= (_19643 ? (_19640 - _19613) : _19640)))) ? (1u + _19644) : _19644;
+             uint _19654 = (_19651 << 3u) + _479;
+             uint _19657 = (((4u & (~(_141 << 2u))) + 4u) * (_19596 - (_19651 * _19613))) + _473;
+-            float _19658 = asfloat((((3u < _19591) ? 3u : _19591) << 6u) | uint(mad(63.0f, sqrt((_19571 == 0.0f) ? 0.0f : _19581), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19657, _19654)] = _19658.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19657, _19654)] = _19658.xxxx;
++            uint _19658 = (((3u < _19591) ? 3u : _19591) << 6u) | uint(mad(63.0f, sqrt((_19571 == 0.0f) ? 0.0f : _19581), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19657, _19654)] = _19658;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19657, _19654)] = _19658;
+         }
+         float _19679 = float(_19172);
+         precise float _19681 = 0.0039215688593685626983642578125f * _19679;
+@@ -5805,9 +5804,9 @@ void comp_main()
+             uint _19741 = (_19595 && (_19598 && (_19703 <= (_19733 ? (_19730 - _19703) : _19730)))) ? (1u + _19734) : _19734;
+             uint _19744 = (_19741 << 3u) + _479;
+             uint _19748 = ((((4u & (~(_141 << 2u))) + 4u) * (_19596 - (_19741 * _19703))) + _473) + 1u;
+-            float _19749 = asfloat((((3u < _19686) ? 3u : _19686) << 6u) | uint(mad(63.0f, sqrt((_19679 == 0.0f) ? 0.0f : _19681), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19748, _19744)] = _19749.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19748, _19744)] = _19749.xxxx;
++            uint _19749 = (((3u < _19686) ? 3u : _19686) << 6u) | uint(mad(63.0f, sqrt((_19679 == 0.0f) ? 0.0f : _19681), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19748, _19744)] = _19749;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19748, _19744)] = _19749;
+         }
+         float _19770 = float(_19171);
+         precise float _19772 = 0.0039215688593685626983642578125f * _19770;
+@@ -5827,9 +5826,9 @@ void comp_main()
+             uint _19832 = (_19595 && (_19598 && (_19794 <= (_19824 ? (_19821 - _19794) : _19821)))) ? (1u + _19825) : _19825;
+             uint _19836 = ((_19832 << 3u) + _479) + 1u;
+             uint _19839 = (((4u & (~(_141 << 2u))) + 4u) * (_19596 - (_19832 * _19794))) + _473;
+-            float _19840 = asfloat((((3u < _19777) ? 3u : _19777) << 6u) | uint(mad(63.0f, sqrt((_19770 == 0.0f) ? 0.0f : _19772), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19839, _19836)] = _19840.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19839, _19836)] = _19840.xxxx;
++            uint _19840 = (((3u < _19777) ? 3u : _19777) << 6u) | uint(mad(63.0f, sqrt((_19770 == 0.0f) ? 0.0f : _19772), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19839, _19836)] = _19840;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19839, _19836)] = _19840;
+         }
+         float _19861 = float(_19167);
+         precise float _19863 = 0.0039215688593685626983642578125f * _19861;
+@@ -5849,9 +5848,9 @@ void comp_main()
+             uint _19923 = (_19595 && (_19598 && (_19885 <= (_19915 ? (_19912 - _19885) : _19912)))) ? (1u + _19916) : _19916;
+             uint _19927 = ((_19923 << 3u) + _479) + 1u;
+             uint _19931 = ((((4u & (~(_141 << 2u))) + 4u) * (_19596 - (_19923 * _19885))) + _473) + 1u;
+-            float _19932 = asfloat((((3u < _19868) ? 3u : _19868) << 6u) | uint(mad(63.0f, sqrt((_19861 == 0.0f) ? 0.0f : _19863), 0.5f)));
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19931, _19927)] = _19932.xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19931, _19927)] = _19932.xxxx;
++            uint _19932 = (((3u < _19868) ? 3u : _19868) << 6u) | uint(mad(63.0f, sqrt((_19861 == 0.0f) ? 0.0f : _19863), 0.5f));
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19576 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19931, _19927)] = _19932;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_19588 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_19931, _19927)] = _19932;
+         }
+     }
+ }
+diff --git a/shaders/replace/4e816e1ef600ddcf.compute.hlsl b/shaders/replace/4e816e1ef600ddcf.compute.hlsl
+index 00c0c6daf..abef2ed4c 100644
+--- a/shaders/replace/4e816e1ef600ddcf.compute.hlsl
++++ b/shaders/replace/4e816e1ef600ddcf.compute.hlsl
+@@ -70,6 +70,7 @@ ByteAddressBuffer heap_ByteAddressBuffer(uint i) { ByteAddressBuffer r = Resourc
+ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+ RWByteAddressBuffer heap_RWByteAddressBuffer(uint i) { RWByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
+ RWTexture2D<float4> heap_RWTexture2D_float4(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
++RWTexture2D<uint> heap_RWTexture2D_uint(uint i) { RWTexture2D<uint> r = ResourceDescriptorHeap[i]; return r; }
+ Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
+ 
+ // The host top level of structure view 0 (table at root parameter 1, dword 24: console slot 1 +0x60; site 1).
+@@ -92,6 +93,12 @@ struct SPIRV_Cross_Input
+ // Dword 0: the program's own (console LDS dword 0: 0xc4, 0x1ef0, 0x2238, 0x2334); dword 1: the host waves'
+ // counter (two host waves of 32 per console wave take their first console lane from it).
+ groupshared uint _65[2];
++groupshared float g_w_min_pen[2];
++groupshared uint g_w_const[2];
++groupshared uint g_w_ref[2];
++groupshared float g_w_sum[2];
++groupshared float g_w_sum2[2];
++groupshared uint g_w_cnt[2];
+ 
+ uint spvPackHalf2x16(float2 value)
+ {
+@@ -1760,9 +1767,16 @@ void comp_main()
+     float _6200 = ((_6127 == 0.0f) || (_6194 == 0.0f)) ? 0.0f : _6196;
+     float _6205 = ((asuint(_6200) & 2147483647u) == 0u) ? 0.0f : max(0.0f, _6200);
+     precise float _6206 = _6205 * _6195;
+-    float _6215 = WaveActiveMin(asfloat((((-1000.0f) < _6094) || ((-1000.0f) > _6094)) ? asuint(((_6205 == 0.0f) || (_6195 == 0.0f)) ? 0.0f : _6206) : 1176256512u));
++    float _6215_w = WaveActiveMin(asfloat((((-1000.0f) < _6094) || ((-1000.0f) > _6094)) ? asuint(((_6205 == 0.0f) || (_6195 == 0.0f)) ? 0.0f : _6206) : 1176256512u));
+     uint _6216 = _370 + 84u;
+     uint _6217 = _6216 + _6113;
++    bool _6305 = _204 >= 32u;
++    if (WaveGetLaneIndex() == 0u)
++    {
++        g_w_min_pen[_6305 ? 1u : 0u] = _6215_w;
++    }
++    GroupMemoryBarrierWithGroupSync();
++    float _6215 = min(g_w_min_pen[0], g_w_min_pen[1]);
+     uint _6268;
+     if ((_191 >> 31u) == 0u)
+     {
+@@ -1787,32 +1801,41 @@ void comp_main()
+     float _6301 = asfloat((_6296 == 1u) ? 1097859072u : 1132396544u);
+     uint4 _6303 = WaveActiveBallot(true);
+     uint _6304 = _6303.x;
+-    bool _6305 = _204 >= 32u;
+     uint _6306 = _6305 ? 0u : _6304;
+     uint _6307 = _6305 ? _6304 : 0u;
+     uint _6309 = firstbitlow(_6307);
+     uint _6315 = uint(mad(_6294, _6301, 0.5f));
+-    uint _6317 = WaveReadLaneAt(_6315, ((_6306 != 0u) ? firstbitlow(_6306) : ((_6307 == 0u) ? _6309 : (_6309 + 32u))) & 31u);
+-    uint4 _6320 = WaveActiveBallot(!(_6317 == _6315));
+-    uint _6321 = _6320.x;
+-    float _6329 = WaveActiveSum(_6294);
++    uint _6317_w = WaveReadLaneFirst(_6315);
++    uint _6321_w = (WaveActiveBallot(_6317_w != _6315).x == 0u) ? 1u : 0u;
++    float _6329_w = WaveActiveSum(_6294);
+     precise float _6330 = _6294 * _6294;
+     float _6332 = (_6294 == 0.0f) ? 0.0f : _6330;
+     uint _6333 = asuint(_6332);
+-    float _6334 = WaveActiveSum(_6332);
++    float _6334_w = WaveActiveSum(_6332);
+     uint _6343 = asuint(asfloat(table_lists.Load<uint>((min((((_102 + 64u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
+     uint _6344 = min(_6343, NULL_SLOT);
+     uint _6353 = asuint(asfloat(view_shifts.Load<uint>((min((min(_6343, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
+     uint _6355 = (asuint(asfloat(heap_ByteAddressBuffer(_6104).Load<uint>((min(((_6217 < _6113) ? _6216 : _6217), 2147483584u) >> 2u) * 4 + 0))) & 511u) << 3u;
+     uint _6360 = min((((_102 + 160u) >> 5u) << 2u), 2147483584u);
++    if (WaveGetLaneIndex() == 0u)
++    {
++        uint widx = _6305 ? 1u : 0u;
++        g_w_const[widx] = _6321_w;
++        g_w_ref[widx] = _6317_w;
++        g_w_sum[widx] = _6329_w;
++        g_w_sum2[widx] = _6334_w;
++        g_w_cnt[widx] = countbits(_6304);
++    }
+     GroupMemoryBarrierWithGroupSync();
++    float _6329 = g_w_sum[0] + g_w_sum[1];
++    float _6334 = g_w_sum2[0] + g_w_sum2[1];
+     uint _6363 = _65[(_190 ? 0u : _6333) >> 2u];
+     uint _6365 = _6355 + _6353;
+     uint _6373 = asuint(asfloat(heap_ByteAddressBuffer(_6344).Load<uint>((min(((_6365 < _6353) ? _6355 : _6365), 2147483584u) >> 2u) * 4 + 0)));
+     uint _6374 = _6355 + 4u;
+     uint _6375 = _6374 + _6353;
+     uint _6383 = asuint(asfloat(heap_ByteAddressBuffer(_6344).Load<uint>((min(((_6375 < _6353) ? _6374 : _6375), 2147483584u) >> 2u) * 4 + 0)));
+-    bool _6384 = (((countbits(_6305 ? 0u : _6321) + countbits(_6305 ? _6321 : 0u)) != 0u) ? 0u : 1u) == 0u;
++    bool _6384 = !(g_w_const[0] != 0u && g_w_const[1] != 0u && g_w_ref[0] == g_w_ref[1]);
+     uint _6388 = min((((_102 + 192u) >> 5u) << 2u), 2147483584u);
+     bool _6389 = 4294967295u == _6268;
+     bool _6390 = 255u < (_190 ? _6363 : _6333);
+@@ -1823,7 +1846,7 @@ void comp_main()
+     if (_190 ? _6401 : true)
+     {
+         uint _6520 = _190 ? asuint(heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_6360 >> 2u) * 4 + 0))), NULL_SLOT))[min((_190 ? 3u : _6268), 134217727u)].xxxx.x) : _6080;
+-        precise float _6526 = 1.0f / asfloat(_190 ? asuint(float((countbits(_6306) + countbits(_6307)) & 255u)) : _6268);
++        precise float _6526 = 1.0f / asfloat(_190 ? asuint(float((g_w_cnt[0] + g_w_cnt[1]) & 255u)) : _6268);
+         float _6529 = asfloat(_190 ? asuint(_6526) : _6268);
+         precise float _6530 = _6334 * _6529;
+         bool _6532 = _6529 == 0.0f;
+@@ -2027,7 +2050,7 @@ void comp_main()
+         precise float _7007 = _7005 * _7006;
+         if (_190)
+         {
+-            heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_102 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_6399, _6400)] = asfloat(_6837 ? uint(asfloat(_6837 ? asuint(mad(_6301, asfloat(_6837 ? asuint(((_7005 == 0.0f) || (_7006 == 0.0f)) ? 0.0f : _7007) : _6847), 0.5f)) : _6847)) : _6847).xxxx;
++            heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_102 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_6399, _6400)] = _6837 ? uint(mad(_6301, ((_7005 == 0.0f) || (_7006 == 0.0f)) ? 0.0f : _7007, 0.5f)) : _6847;
+         }
+     }
+     else
+@@ -2102,7 +2125,7 @@ void comp_main()
+             bool _7106 = _7059 <= _7105;
+             uint _7107 = _7106 ? (_7102 + 1u) : _7102;
+             uint _7112 = (_7059 <= (_7106 ? (_7105 - _7059) : _7105)) ? (_7107 + 1u) : _7107;
+-            uint _7132 = asuint(heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2((_7094 * (_7097 - (_7112 * _7059))) + _7070, (_7112 << 3u) + _101)].xxxx.x);
++            uint _7132 = heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2((_7094 * (_7097 - (_7112 * _7059))) + _7070, (_7112 << 3u) + _101)];
+             uint _7551;
+             uint _7552;
+             if (_6296 == 0u)
+@@ -2149,7 +2172,7 @@ void comp_main()
+         precise float _7234 = _7233 * 2.0f;
+         if (_6296 == 0u)
+         {
+-            heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = asfloat(uint(mad(255.0f, _6294, 0.5f))).xxxx;
++            heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = uint(mad(255.0f, _6294, 0.5f));
+         }
+         else
+         {
+@@ -2177,17 +2200,14 @@ void comp_main()
+             float _7305 = asfloat(_7154);
+             precise float _7306 = _7304 * _7305;
+             uint _7335 = ((_7296 ? uint(asfloat(_7296 ? asuint(mad(15.0f, asfloat(_7296 ? asuint(clamp(((_7304 == 0.0f) || (_7305 == 0.0f)) ? 0.0f : _7306, 0.0f, 1.0f)) : _7295), 0.5f)) : _7295)) : _7295) << 4u) | (_7296 ? uint(asfloat(_7296 ? asuint(mad(15.0f, asfloat(_7296 ? asuint(clamp(((_7284 == 0.0f) || _7282) ? 0.0f : _7297, 0.0f, 1.0f)) : _7285), 0.5f)) : _7285)) : _7155);
+-            float _7340 = asfloat(_7296 ? _7335 : _7154);
+-            float _7341 = asfloat(_7296 ? _7335 : _7155);
+-            float _7342 = asfloat(_7296 ? _7335 : _7265);
+-            float _7343 = asfloat(_7296 ? _7335 : asuint(_7066));
++            uint _7340_u = _7296 ? _7335 : _7154;
+             if (_7296)
+             {
+-                heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = float4(_7340, _7341, _7342, _7343);
++                heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_7064 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = _7340_u;
+             }
+             if (_7296)
+             {
+-                heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_102 + 352u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = float4(_7340, _7341, _7342, _7343);
++                heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_102 + 352u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_7207, _7203)] = _7340_u;
+             }
+             return;
+         }
+diff --git a/shaders/replace/51ada146938b49a2.compute.hlsl b/shaders/replace/51ada146938b49a2.compute.hlsl
+index a782d7822..7f9fd5c38 100644
+--- a/shaders/replace/51ada146938b49a2.compute.hlsl
++++ b/shaders/replace/51ada146938b49a2.compute.hlsl
+@@ -85,6 +85,7 @@ uniform RaytracingAccelerationStructure _40 : register(t249, space1);
+ Buffer<float4> heap_Buffer_float4(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+ ByteAddressBuffer heap_ByteAddressBuffer(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
+ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
++RWBuffer<uint> heap_RWBuffer_uint(uint i) { RWBuffer<uint> r = ResourceDescriptorHeap[i]; return r; }
+ Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
+ 
+ static uint3 gl_WorkGroupID;
+@@ -270,8 +271,7 @@ void comp_main()
+             precise float _759 = (-0.0f) - _654;
+             float _767 = clamp(((asuint(_759) & 2147483647u) == 0u) ? _759 : max(_759, _759), 0.0f, 1.0f);
+             uint _768 = min(uint((_548 == 0.0f) ? 0.0f : _598), 134217727u);
+-            float4 _769 = heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768].xxxx;
+-            uint _771 = asuint(_769.x);
++            uint _771 = heap_RWBuffer_uint(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768];
+             precise float _774 = (-0.0f) - _767;
+             precise float _779 = ((_449 && (_450 && (0.0f <= _544))) ? _774 : _767) + _544;
+             precise float _780 = (-0.0f) - _540;
+@@ -559,7 +559,7 @@ void comp_main()
+                             else
+                             {
+                                 uint _1286 = (((uint(_873) << 16u) | _867) | _877) | 32768u;
+-                                heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768] = asfloat(_1286).xxxx;
++                                heap_RWBuffer_uint(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768] = _1286;
+                                 _1440 = _1286;
+                                 _1442 = _1286;
+                                 _1444 = _1286;
+@@ -621,7 +621,7 @@ void comp_main()
+                 }
+                 if (_1429)
+                 {
+-                    heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768] = asfloat((((uint(asfloat(_1391)) << 16u) | _1390) | (65535u & _1389)) | 32768u).xxxx;
++                    heap_RWBuffer_uint(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), NULL_SLOT))[_768] = (((uint(asfloat(_1391)) << 16u) | _1390) | (65535u & _1389)) | 32768u;
+                 }
+             }
+         }
+diff --git a/shaders/replace/559d9f0184e15fe3.compute.hlsl b/shaders/replace/559d9f0184e15fe3.compute.hlsl
+index fd22652d9..04a620049 100644
+--- a/shaders/replace/559d9f0184e15fe3.compute.hlsl
++++ b/shaders/replace/559d9f0184e15fe3.compute.hlsl
+@@ -41,6 +41,7 @@ float4 table_cbv(uint e, uint row)
+ }
+ RWBuffer<float4> heap_rwbuf(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+ RWTexture2D<float4> heap_rwtex2d(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
++RWTexture2D<uint> heap_rwtex2d_uint(uint i) { RWTexture2D<uint> r = ResourceDescriptorHeap[i]; return r; }
+ // The bytes (0, 4, 8 or 12) by which the raw view at each host view heap slot begins before the
+ // console's view (larp_shader::emit::SLOT_SHIFTS, t253 space1): added to every byte offset through a
+ // view from the heap, except where the sum passes 2^32, as the translation does.
+@@ -2091,7 +2092,7 @@ void comp_main()
+             {
+                 _5613 = _5529;
+             }
+-            heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5364, _5365)] = asfloat(_5613).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5364, _5365)] = _5613;
+         }
+     }
+     uint _5692 = _67[0u];
+@@ -2126,7 +2127,7 @@ void comp_main()
+             bool _5751 = _5704 <= _5750;
+             uint _5752 = _5751 ? (_5747 + 1u) : _5747;
+             uint _5757 = (_5704 <= (_5751 ? (_5750 - _5704) : _5750)) ? (_5752 + 1u) : _5752;
+-            uint _5777 = asuint(heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2((_5739 * (_5741 - (_5757 * _5704))) + _5712, (_5757 << 3u) + _94)].xxxx.x);
++            uint _5777 = heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2((_5739 * (_5741 - (_5757 * _5704))) + _5712, (_5757 << 3u) + _94)];
+             uint _6458;
+             uint _6459;
+             if (_5279 == 0u)
+@@ -2228,12 +2229,12 @@ void comp_main()
+             }
+             else
+             {
+-                heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = asfloat(uint(mad(255.0f, _5997, 0.5f))).xxxx;
++                heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = uint(mad(255.0f, _5997, 0.5f));
+                 _6138 = (255u < _67[0u]) ? 4294967295u : 0u;
+             }
+             if (4294967295u == _6138)
+             {
+-                heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = asfloat(uint(mad(255.0f, _5276, 0.5f))).xxxx;
++                heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = uint(mad(255.0f, _5276, 0.5f));
+             }
+         }
+         else
+@@ -2269,9 +2270,9 @@ void comp_main()
+                 precise float _6088 = _6085 * _6087;
+                 float _6094 = asfloat(_5740 ? _5729 : _5799);
+                 precise float _6095 = _6086 * _6094;
+-                float _6108 = asfloat((uint(mad(15.0f, clamp(((_6086 == 0.0f) || (_6094 == 0.0f)) ? 0.0f : _6095, 0.0f, 1.0f), 0.5f)) << 4u) | uint(mad(15.0f, clamp(((_6085 == 0.0f) || (_6087 == 0.0f)) ? 0.0f : _6088, 0.0f, 1.0f), 0.5f)));
+-                heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = _6108.xxxx;
+-                heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 352u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = _6108.xxxx;
++                uint _6108 = (uint(mad(15.0f, clamp(((_6086 == 0.0f) || (_6094 == 0.0f)) ? 0.0f : _6095, 0.0f, 1.0f), 0.5f)) << 4u) | uint(mad(15.0f, clamp(((_6085 == 0.0f) || (_6087 == 0.0f)) ? 0.0f : _6088, 0.0f, 1.0f), 0.5f));
++                heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((_5710 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = _6108;
++                heap_rwtex2d_uint(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 352u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5952, _5935)] = _6108;
+                 return;
+             }
+         }
+diff --git a/shaders/replace/96ccb14ef981fd85.compute.hlsl b/shaders/replace/96ccb14ef981fd85.compute.hlsl
+index aecc3b43a..00d8165f8 100644
+--- a/shaders/replace/96ccb14ef981fd85.compute.hlsl
++++ b/shaders/replace/96ccb14ef981fd85.compute.hlsl
+@@ -104,10 +104,9 @@ void comp_main()
+         uint _275 = _271 ? _254 : (_238 ? _211 : ((1u == _237) ? _254 : _211));
+         uint _286 = uint(int(_253 + (uint(int(_253) >> int(31u)) >> 29u)) >> int(3u)) + _274;
+         uint _287 = uint(int(_246 + (uint(int(_246) >> int(31u)) >> 29u)) >> int(3u)) + _275;
+-        float4 _300 = heap_rwtex2d_float(min(asuint(asfloat(_54.Load<uint>((_260 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)].xxxx;
+-        uint _304 = asuint(_300.x);
++        uint _304 = heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_260 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)];
+         uint _309 = (0u == (2u & _304)) ? uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 12u)).y)) : 0u;
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_260 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = 0.0f.xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_260 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = 0u;
+         uint _326 = min((((_119 + 4384u) >> 5u) << 2u), 2147483584u);
+         uint _344 = min((((_118 + 192u) >> 5u) << 2u), 2147483584u);
+         uint _350 = min(asuint(asfloat(_54.Load<uint>((_344 >> 2u) * 4 + 0))), NULL_SLOT);
+@@ -4330,11 +4329,10 @@ void comp_main()
+         uint _15587 = min(asuint(asfloat(_54.Load<uint>((_260 >> 2u) * 4 + 0))), NULL_SLOT);
+         bool _15594 = ((_15535 >> 21u) & 1u) != 0u;
+         uint _15600 = min(asuint(asfloat(_54.Load<uint>((_180 >> 2u) * 4 + 0))), NULL_SLOT);
+-        heap_rwtex2d_float(_15587)[uint2(_287, _286)] = asfloat(_15581 ? 2u : 0u).x;
+-        float4 _15611 = heap_rwtex2d_float(_15587)[uint2(_287, _286)].xxxx;
+-        uint _15614 = asuint(_15611.x);
++        heap_rwtex2d_uint(_15587)[uint2(_287, _286)] = _15581 ? 2u : 0u;
++        uint _15614 = heap_rwtex2d_uint(_15587)[uint2(_287, _286)];
+         uint _15617 = (asuint(asfloat(heap_srv_raw(_15600).Load<uint>(shifted(_15600, (min((_209 + 52u), 2147483584u) >> 2u) * 4 + 0)))) >> 16u) & 511u;
+-        heap_rwtex2d_float(_15587)[uint2(_287, _286)] = asfloat(_15614 | (16u & _304)).x;
++        heap_rwtex2d_uint(_15587)[uint2(_287, _286)] = _15614 | (16u & _304);
+         uint _15622 = _15581 ? 0u : 1065353216u;
+         uint _15625 = (WaveGetLaneIndex() & 3u) << 1u;
+         uint _15629 = WaveGetLaneIndex() & 4294967292u;
+@@ -7149,7 +7147,7 @@ void comp_main()
+         float _22359 = asfloat(_22358);
+         float _22360 = min(_22359, 0.0f);
+         uint _22369 = uint(((_22358 & 2147483647u) > 2139095040u) ? min(_22360, 64.0f) : max(_22360, min(max(_22359, 0.0f), 64.0f)));
+-        heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = asfloat(_22369).xxxx;
++        heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = _22369;
+         uint4 _22390 = asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 5u));
+         uint _22391 = _22390.y;
+         if (0u == _382)
+@@ -7276,7 +7274,7 @@ void comp_main()
+                             heap_uav_raw(_22547).Store<uint>(shifted(_22547, _22571 * 4 + 0), (_22433 | _22434) | _22431);
+                             heap_uav_raw(_22547).Store<uint>(shifted(_22547, (_22571 + 1u) * 4 + 0), _22432);
+                             heap_uav_raw(_22547).Store<uint>(shifted(_22547, (_22571 + 2u) * 4 + 0), 0u);
+-                            heap_rwtex2d_float(_22553)[uint2(_287, _286)] = asfloat(1u | asuint(heap_rwtex2d_float(_22553)[uint2(_287, _286)].xxxx.x)).x;
++                            heap_rwtex2d_uint(_22553)[uint2(_287, _286)] = 1u | heap_rwtex2d_uint(_22553)[uint2(_287, _286)];
+                         }
+                     }
+                     _24220 = _22482;
+@@ -7286,10 +7284,10 @@ void comp_main()
+             bool _22611 = 4294967295u != _22585;
+             uint _22612 = 256u + _22585;
+             uint _22614 = _22611 ? _22612 : _22183;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = asfloat(_22614).xxxx;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = asfloat(_22611 ? _22612 : _22182).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = _22614;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = _22611 ? _22612 : _22182;
+             _92[(_22213 + 2112u) >> 2u] = _22614;
+-            heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = asfloat(_239).xxxx;
++            heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_287, _286)] = _239;
+         }
+         uint _22644 = min((((_118 + 576u) >> 5u) << 2u), 2147483584u);
+         uint _22649 = min((((_118 + 608u) >> 5u) << 2u), 2147483584u);
+@@ -7333,9 +7331,9 @@ void comp_main()
+                 uint _22745 = (_22663 && (_22667 && (_22708 <= (_22737 ? (_22734 - _22708) : _22734)))) ? (1u + _22738) : _22738;
+                 uint _22749 = (_22745 << 3u) + ((_22656 >> 2u) + _429);
+                 uint _22751 = (((4u & (~(_141 << 2u))) + 4u) * (_22659 - (_22745 * _22708))) + _423;
+-                float _22752 = asfloat(_22692);
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22751, _22749)] = _22752.xxxx;
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22751, _22749)] = _22752.xxxx;
++                uint _22752 = _22692;
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22751, _22749)] = _22752;
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22751, _22749)] = _22752;
+             }
+             uint _22773 = _22656 + 1u;
+             bool _22774 = _22773 == 2u;
+@@ -7362,9 +7360,9 @@ void comp_main()
+                 uint _22856 = (_22663 && (_22667 && (_22819 <= (_22848 ? (_22845 - _22819) : _22845)))) ? (1u + _22849) : _22849;
+                 uint _22860 = (_22856 << 3u) + ((_22656 >> 2u) + _429);
+                 uint _22863 = ((((4u & (~(_141 << 2u))) + 4u) * (_22659 - (_22856 * _22819))) + _423) + 1u;
+-                float _22864 = asfloat((((3u < _22799) ? 3u : _22799) << 6u) | uint(mad(63.0f, sqrt((_22791 == 0.0f) ? 0.0f : _22793), 0.5f)));
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22863, _22860)] = _22864.xxxx;
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22863, _22860)] = _22864.xxxx;
++                uint _22864 = (((3u < _22799) ? 3u : _22799) << 6u) | uint(mad(63.0f, sqrt((_22791 == 0.0f) ? 0.0f : _22793), 0.5f));
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22863, _22860)] = _22864;
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22863, _22860)] = _22864;
+             }
+             uint _22885 = _22773 + 1u;
+             bool _22886 = _22885 == 3u;
+@@ -7390,9 +7388,9 @@ void comp_main()
+                 uint _22965 = (_22663 && (_22667 && (_22928 <= (_22957 ? (_22954 - _22928) : _22954)))) ? (1u + _22958) : _22958;
+                 uint _22969 = (_22965 << 3u) + ((_22656 >> 2u) + _429);
+                 uint _22972 = ((((4u & (~(_141 << 2u))) + 4u) * (_22659 - (_22965 * _22928))) + _423) + 2u;
+-                float _22973 = asfloat((((3u < _22908) ? 3u : _22908) << 6u) | uint(mad(63.0f, sqrt((_22901 == 0.0f) ? 0.0f : _22903), 0.5f)));
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22972, _22969)] = _22973.xxxx;
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22972, _22969)] = _22973.xxxx;
++                uint _22973 = (((3u < _22908) ? 3u : _22908) << 6u) | uint(mad(63.0f, sqrt((_22901 == 0.0f) ? 0.0f : _22903), 0.5f));
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22972, _22969)] = _22973;
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_22972, _22969)] = _22973;
+             }
+             _22994 = _22885 + 1u;
+             bool _22995 = _22994 == 3u;
+@@ -7418,9 +7416,9 @@ void comp_main()
+                 uint _23074 = (_22663 && (_22667 && (_23037 <= (_23066 ? (_23063 - _23037) : _23063)))) ? (1u + _23067) : _23067;
+                 uint _23078 = (_23074 << 3u) + ((_22656 >> 2u) + _429);
+                 uint _23081 = ((((4u & (~(_141 << 2u))) + 4u) * (_22659 - (_23074 * _23037))) + _423) + 3u;
+-                float _23082 = asfloat((((3u < _23017) ? 3u : _23017) << 6u) | uint(mad(63.0f, sqrt((_23010 == 0.0f) ? 0.0f : _23012), 0.5f)));
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_23081, _23078)] = _23082.xxxx;
+-                heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_23081, _23078)] = _23082.xxxx;
++                uint _23082 = (((3u < _23017) ? 3u : _23017) << 6u) | uint(mad(63.0f, sqrt((_23010 == 0.0f) ? 0.0f : _23012), 0.5f));
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22644 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_23081, _23078)] = _23082;
++                heap_rwtex2d_uint(min(asuint(asfloat(_54.Load<uint>((_22649 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_23081, _23078)] = _23082;
+             }
+             uint _22657 = _22994 + 1u;
+             uint _22655 = _22654 + 1u;
+diff --git a/shaders/replace/dbdbf36298727135.compute.hlsl b/shaders/replace/dbdbf36298727135.compute.hlsl
+index 7cfd5ef66..74654cd62 100644
+--- a/shaders/replace/dbdbf36298727135.compute.hlsl
++++ b/shaders/replace/dbdbf36298727135.compute.hlsl
+@@ -68,6 +68,7 @@ ByteAddressBuffer heap_ByteAddressBuffer(uint i) { ByteAddressBuffer r = Resourc
+ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+ RWByteAddressBuffer heap_RWByteAddressBuffer(uint i) { RWByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
+ RWTexture2D<float4> heap_RWTexture2D_float4(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
++RWTexture2D<uint> heap_RWTexture2D_uint(uint i) { RWTexture2D<uint> r = ResourceDescriptorHeap[i]; return r; }
+ Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
+ Texture2DArray<float4> heap_Texture2DArray_float4(uint i) { Texture2DArray<float4> r = ResourceDescriptorHeap[i]; return r; }
+ 
+@@ -157,13 +158,13 @@ void comp_main()
+         uint _350 = asuint(asfloat(heap_ByteAddressBuffer(_285).Load<uint>((min(((_342 < _294) ? _341 : _342), 2147483584u) >> 2u) * 4 + 0)));
+         uint _360 = uint(int(_340 + (uint(int(_340) >> int(31u)) >> 29u)) >> int(3u)) + _266;
+         uint _361 = uint(int(_350 + (uint(int(_350) >> int(31u)) >> 29u)) >> int(3u)) + _272;
+-        float4 _362 = heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_185 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)].xxxx;
+-        uint _366 = WaveReadLaneFirst(asuint(_362.x));
++        uint _362_u = heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_185 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)];
++        uint _366 = WaveReadLaneFirst(_362_u);
+         uint _371 = (((_104 << 1u) & 2u) | (1u & _101)) + (2147483646u & _222);
+         uint _374 = WaveReadLaneFirst(uint(_219.y));
+         bool _377 = (1u & (_366 >> 1u)) == 1u;
+         uint _378 = _377 ? 0u : _374;
+-        heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_185 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = 0.0f.xxxx;
++        heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_185 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = 0u;
+         uint _395 = min((((_110 + 4384u) >> 5u) << 2u), 2147483584u);
+         uint _407 = 63u & _230;
+         uint _409 = _371 << 1u;
+@@ -4275,11 +4276,11 @@ void comp_main()
+             uint _17660 = _17649 + 4u;
+             uint _17661 = _17660 + _17639;
+             uint _17669 = asuint(asfloat(heap_ByteAddressBuffer(_17630).Load<uint>((min(((_17661 < _17639) ? _17660 : _17661), 2147483584u) >> 2u) * 4 + 0)));
+-            heap_RWTexture2D_float4(_17645)[uint2(_360, _361)] = asfloat(_17624 ? 2u : 0u).x;
++            heap_RWTexture2D_uint(_17645)[uint2(_360, _361)] = _17624 ? 2u : 0u;
+             uint _17677 = _17650 + _17639;
+             uint _17687 = (_17669 >> 21u) & 1u;
+             bool _17688 = _17687 != 0u;
+-            heap_RWTexture2D_float4(_17645)[uint2(_360, _361)] = asfloat(WaveReadLaneFirst(asuint(heap_RWTexture2D_float4(_17645)[uint2(_360, _361)].xxxx.x)) | (_366 & 16u)).x;
++            heap_RWTexture2D_uint(_17645)[uint2(_360, _361)] = WaveReadLaneFirst(heap_RWTexture2D_uint(_17645)[uint2(_360, _361)]) | (_366 & 16u);
+             bool _17699 = !_17688;
+             uint _30633;
+             uint _30634;
+@@ -8258,7 +8259,7 @@ void comp_main()
+                 float _33352 = asfloat(_33351);
+                 float _33353 = min(_33352, 0.0f);
+                 uint _33362 = uint(((_33351 & 2147483647u) > 2139095040u) ? min(_33353, 64.0f) : max(_33353, min(max(_33352, 0.0f), 64.0f)));
+-                heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = asfloat(_33362).xxxx;
++                heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = _33362;
+                 if (0u == ((_104 << 2u) + _101))
+                 {
+                     uint _33379 = min((((_106 + 384u) >> 5u) << 2u), 2147483584u);
+@@ -8396,7 +8397,7 @@ void comp_main()
+                                     heap_RWByteAddressBuffer(_33566).Store<uint>(_33592 * 4 + 0, (_33418 | _33417) | _33411);
+                                     heap_RWByteAddressBuffer(_33566).Store<uint>((_33592 + 1u) * 4 + 0, _33412);
+                                     heap_RWByteAddressBuffer(_33566).Store<uint>((_33592 + 2u) * 4 + 0, 0u);
+-                                    heap_RWTexture2D_float4(_33584)[uint2(_360, _361)] = asfloat(WaveReadLaneFirst(asuint(heap_RWTexture2D_float4(_33584)[uint2(_360, _361)].xxxx.x)) | 1u).x;
++                                    heap_RWTexture2D_uint(_33584)[uint2(_360, _361)] = WaveReadLaneFirst(heap_RWTexture2D_uint(_33584)[uint2(_360, _361)]) | 1u;
+                                 }
+                             }
+                             _35440 = _33472;
+@@ -8407,9 +8408,9 @@ void comp_main()
+                     uint _33647 = 256u + _33607;
+                     uint _33649 = _33646 ? _33647 : _33228;
+                     _77[512u] = _33649;
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = asfloat(_33649).xxxx;
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = asfloat(_33646 ? _33647 : _33231).xxxx;
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = asfloat(_330).xxxx;
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = _33649;
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = _33646 ? _33647 : _33231;
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((min((((_106 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_360, _361)] = _330;
+                 }
+                 float _33660 = float(_33228);
+                 uint _33665 = min((((_106 + 576u) >> 5u) << 2u), 2147483584u);
+@@ -8435,9 +8436,9 @@ void comp_main()
+                     uint _33744 = (_33708 <= WaveReadLaneFirst(_33736 ? (_33735 - _33708) : _33735)) ? (_33738 + 1u) : _33738;
+                     uint _33747 = (_33744 << 3u) + _230;
+                     uint _33750 = (((4u & (~(_149 << 2u))) + 4u) * (_33683 - (_33744 * _33708))) + _409;
+-                    float _33751 = asfloat((((3u < _33678) ? 3u : _33678) << 6u) | uint(mad(63.0f, sqrt((_33660 == 0.0f) ? 0.0f : _33668), 0.5f)));
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_33665 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33750, _33747)] = _33751.xxxx;
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_33675 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33750, _33747)] = _33751.xxxx;
++                    uint _33751 = (((3u < _33678) ? 3u : _33678) << 6u) | uint(mad(63.0f, sqrt((_33660 == 0.0f) ? 0.0f : _33668), 0.5f));
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_33665 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33750, _33747)] = _33751;
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_33675 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33750, _33747)] = _33751;
+                 }
+                 float _33772 = float(_33229);
+                 precise float _33774 = 0.0039215688593685626983642578125f * _33772;
+@@ -8459,9 +8460,9 @@ void comp_main()
+                     uint _33841 = (_33805 <= WaveReadLaneFirst(_33833 ? (_33832 - _33805) : _33832)) ? (_33835 + 1u) : _33835;
+                     uint _33844 = (_33841 << 3u) + _230;
+                     uint _33847 = (((4u & (~(_149 << 2u))) + 4u) * (_33683 - (_33841 * _33805))) + (1u | _409);
+-                    float _33848 = asfloat((((3u < _33779) ? 3u : _33779) << 6u) | uint(mad(63.0f, sqrt((_33772 == 0.0f) ? 0.0f : _33774), 0.5f)));
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_33665 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33847, _33844)] = _33848.xxxx;
+-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_33675 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33847, _33844)] = _33848.xxxx;
++                    uint _33848 = (((3u < _33779) ? 3u : _33779) << 6u) | uint(mad(63.0f, sqrt((_33772 == 0.0f) ? 0.0f : _33774), 0.5f));
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_33665 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33847, _33844)] = _33848;
++                    heap_RWTexture2D_uint(min(asuint(asfloat(table_lists.Load<uint>((_33675 >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_33847, _33844)] = _33848;
+                 }
+             }
+             _35267 = _36554;
+diff --git a/shaders/replace/trace_shadow_rays.hlsli b/shaders/replace/trace_shadow_rays.hlsli
+index 66af53d6f..94d2976a4 100644
+--- a/shaders/replace/trace_shadow_rays.hlsli
++++ b/shaders/replace/trace_shadow_rays.hlsli
+@@ -61,6 +61,7 @@ Texture2D<float4> heap_tex2d(uint i) { Texture2D<float4> r = ResourceDescriptorH
+ Texture2DArray<float4> heap_tex2darray(uint i) { Texture2DArray<float4> r = ResourceDescriptorHeap[i]; return r; }
+ Buffer<float4> heap_buf(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+ RWTexture2D<float> heap_rwtex2d_float(uint i) { RWTexture2D<float> r = ResourceDescriptorHeap[i]; return r; }
++RWTexture2D<uint> heap_rwtex2d_uint(uint i) { RWTexture2D<uint> r = ResourceDescriptorHeap[i]; return r; }
+ RWTexture2D<float4> heap_rwtex2d(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
+ RWBuffer<float> heap_rwbuf_float(uint i) { RWBuffer<float> r = ResourceDescriptorHeap[i]; return r; }
+ 
+-- 
+2.55.0.windows.3
+

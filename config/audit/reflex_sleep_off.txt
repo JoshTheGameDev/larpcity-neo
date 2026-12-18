@@ -1,0 +1,8 @@
+# Leg: the Reflex pre-tick sleep. reflex.cpp sleeps the update thread before each game tick for as
+# long as the driver asks, which spaces the title's ticks. In the 17:03 session it averaged 0.0-12.9
+# ms a tick with peaks to 38 ms, so it is a candidate for the weather and vegetation animating fast:
+# if those are driven by frame deltas rather than a fixed step, stretching the gap between ticks
+# makes them run faster than the world does. Compare how the weather looks as well as the numbers.
+# LARP_REFLEX_SLEEP=1 is set in bin neo-switches.txt, and the environment wins over the file.
+LARP_REFLEX_SLEEP=0
+LARP_PERF_LOG=1

@@ -1,0 +1,6 @@
+# Leg: t15 as it now ships, with every per-frame diagnostic OFF and LARP_KEPT_MIPS_MB unset.
+# The 2026-12-18 17:03 session ran with CARD_TIMES, DEVICE_MEMORY_TRACE, D3D12_DRED, RR_DIAG and
+# UI_TEX_DIAG all on, so none of its numbers are a baseline for anything. This is the leg every
+# later leg compares against. Expect FG to survive the whole run now: the 17:03 session lost it at
+# 17:06:24 when card memory went over budget with LARP_KEPT_MIPS_MB=8192 in force.
+# No variables of its own: bin neo-switches.txt, as edited on 2026-12-19, is the config.

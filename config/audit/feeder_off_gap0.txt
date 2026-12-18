@@ -1,0 +1,7 @@
+# Leg: the coalescing pass's own cost, to compare against feeder_off.txt.
+# Same feeder off, but with the gap limit at 0 so can_coalesce (heapfeed_win.cpp:291) is false and
+# the whole sort-and-scan is skipped. feeder_off.txt minus this = what merging is worth; this minus
+# baseline.txt = what the pass costs when it cannot merge anything anyway.
+LARP_OPT_COPY_FEEDER=0
+LARP_OPT_COPY_COALESCE_GAP=0
+LARP_CARD_TIMES=1

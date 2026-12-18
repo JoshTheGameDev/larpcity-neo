@@ -1,0 +1,4 @@
+# Leg: copy-queue list fence barriers (SignalBarrier/WaitBarrier) instead of event signals. Quality-neutral,
+# driver-version sensitive: stop if the picture breaks.
+LARP_FENCE_BARRIERS=1
+LARP_PERF_LOG=1

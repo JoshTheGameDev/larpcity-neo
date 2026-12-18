@@ -1,1 +1,4 @@
 /build/
+
+# perf audit legs and collected logs
+audit-results/

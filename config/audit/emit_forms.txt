@@ -1,0 +1,5 @@
+# Leg: harvest the compute programs the title dispatches, for the skip list (quality-neutral: log only).
+# After the run:  python tools/skip_forms.py audit-results/emit_forms/play.log
+LARP_EMIT_FORM_LOG=1
+LARP_EMIT_RULES_LOG=1
+LARP_RR_DIAG=1

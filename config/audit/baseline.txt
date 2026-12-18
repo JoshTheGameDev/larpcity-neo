@@ -1,0 +1,3 @@
+# Leg: t15 as it ships on this PC. No extra variables: bin\neo-switches.txt is the whole config.
+# Run with -Manual; stop at 300 s inside the same driven route (car out of the apartment, 990 PRO streaming,
+# then the market street). Compare against every other leg.

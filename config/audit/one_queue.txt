@@ -1,0 +1,4 @@
+# Leg: cross-check for the same number as cardtimes: the title's 1 graphics + 4 compute queues on one host
+# queue. If fps does NOT fall, the two host queues were already serialised (roadmap item 3 is then not our wall).
+LARP_ONE_QUEUE=1
+LARP_PERF_LOG=1

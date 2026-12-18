@@ -1,0 +1,5 @@
+# Leg: the measurement leg (design/PERF-AUDIT-T15.md, item M1). Reports the card's time by what ran,
+# plus the queue-clock split, on every frame line. Adds log volume only: no behaviour change.
+LARP_CARD_TIMES=1
+LARP_PERF_LOG=1
+LARP_LOG=info,larp_gpu::host=debug

@@ -1,0 +1,4 @@
+# Leg: Reflex on (not Boost) at ~10 fps base. Boost paces by sleeping the update thread; at 10 fps base that
+# sleep is 20-24 ms and buys latency, not frames. Compare ms/frame and the present-rate spread.
+LARP_REFLEX=on
+LARP_PERF_LOG=1

@@ -1,0 +1,4 @@
+# Leg: region-aliasing bisect, step 1 (shadow_lookup.cpp:779 / host_memory.cpp:223). t15 does not fix it.
+LARP_COPY_SAME=1
+LARP_COPY_SAME_EVERY=64
+LARP_NEO_GEOMETRY_WHOLE=0

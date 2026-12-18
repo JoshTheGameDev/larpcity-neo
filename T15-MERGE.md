@@ -56,14 +56,19 @@ prompt labels.
 * Full MSVC Release build (1588 targets): clean.
 * `larp_unit.exe`: 2207 tests, 1 failed before the menu-page fix above; rerun recorded in
   `W:\LLM Stuff\Recomps\larpcity-neo-build\msvc-release\build-t15-fix.log`.
-* 12 `refdiff_*` ctest suites fail (reference-vs-fork behaviour diffs across DLSS-FG/Reflex/host submit/present,
-  `settings_file`, `game_dump`) - these compare against the stock Rust reference goldens, which the fork's
-  FG/Reflex/submit changes diverge from on purpose. Baseline comparison against `wip/pre-t15-neo-t14` is the
-  next check before filing anything upstream.
+* 12 `refdiff_*` ctest suites fail (DLSS-FG inputs/feature/streamline, Reflex, host device/submit/texsends/
+  present2, slfg present, DLSS-NGX, `settings_file`, `game_dump`). **Measured against the pre-merge tree, this is
+  pre-existing, not merge damage:** building `wip/pre-t15-neo-t14` on this machine and running
+  `ctest -R refdiff` fails exactly the same 12 suites (`12 tests failed out of 187`, log
+  `W:\LLM Stuff\Recomps\larpcity-neo-build\baseline-t14-refdiff.log`). They compare the fork's behaviour with the
+  stock Rust reference goldens, which the fork's FG/Reflex/submit/menu work diverges from on purpose.
+  Note: `build.ps1` presets pin `binaryDir` to `../larpcity-neo-build/<preset>`, so building a second tree in a
+  worktree shares and overwrites that build folder - rebuild the tree you want last (done: the merged tree is
+  rebuilt into `msvc-release` after the baseline run).
 
 ## Follow-ups
 
-1. Baseline the 12 `refdiff_*` failures on `wip/pre-t15-neo-t14` - same set, or new ones from this merge?
+1. Done: the 12 `refdiff_*` failures are identical on `wip/pre-t15-neo-t14`, so nothing in this merge regressed
 2. Ship the t15 binaries (the live `G:\Recomps\LarpNeo` install is still t14 = `38a7071`), then run the region
    aliasing bisect laid out in `G:\Recomps\LarpNeo\bin\neo-switches.txt` (`LARP_COPY_SAME=1` for one run, then
    `LARP_NEO_GEOMETRY_WHOLE` / `LARP_COPY_MEMO` / `LARP_HEAP_SCATTER` one at a time). The t15 shader changes mean

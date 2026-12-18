@@ -1,0 +1,5 @@
+# Leg: A/B of the GPU-timeline descriptor copy that the 1.722 preview exposes. The capability probe said
+# gpu_copy_descriptors=false on this card, so the baseline runs with it OFF; this leg says whether it helps.
+# Watch for descriptor corruption (black textures, device removal) - stop the leg if the picture is wrong.
+LARP_GPU_COPY_DESCRIPTORS=1
+LARP_PERF_LOG=1

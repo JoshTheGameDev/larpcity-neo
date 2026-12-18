@@ -1,0 +1,4 @@
+# Leg: the t15 hot list OFF, to measure what LARP_PIPELINE_HOT=1 (now in neo-switches.txt) buys:
+# startup preparation order and in-play pipeline waits.
+LARP_PIPELINE_HOT=0
+LARP_PERF_LOG=1

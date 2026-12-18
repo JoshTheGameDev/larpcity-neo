@@ -1,0 +1,18 @@
+# Leg: native depth/stencil UAVs instead of the layer's Twin copy.
+#
+# New candidate from the 2026-12-18 research pass. perf_flags.cpp labels the flag "native depth/stencil
+# UAVs (1.621)", and Agility SDK 1.621 went RETAIL on 2026-12-02 with Shader Model 6.10. How the cap is
+# asked decides whether this leg does anything: host_device_win.cpp tries
+# D3D12_FEATURE_D3D12_OPTIONS_PREVIEW first and only then falls back to retail feature id 81. On this
+# driver the retail query answered false (play.log depth_stencil_uav=false in a build without preview
+# headers) and the preview query is what answered true in the t14 session. So this leg needs a build
+# configured with LARP_AGILITY_INCLUDE_DIR - see build.local.cfg - and is a no-op on one that lost it.
+#
+# What it changes: a single-plane depth resource gets a UAV directly (src/gpu/resource_win.cpp) instead
+# of the layer keeping a second resource to read depth from. Fewer resources and fewer copies, so it
+# aims at the upload/copy path rather than at pixels.
+#
+# Watch: depth-dependent effects. Depth of field is already off (LARP_DOF=0), so look at soft shadows,
+# SSAO and any screen-space pass reading depth. Stop if depth artefacts appear.
+LARP_NATIVE_DEPTH_UAV=1
+LARP_PERF_LOG=1

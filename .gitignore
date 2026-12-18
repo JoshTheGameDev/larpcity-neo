@@ -2,3 +2,6 @@
 
 # perf audit legs and collected logs
 audit-results/
+
+# this machine's build config, read by build.ps1 (paths are local, not for VCS)
+build.local.cfg

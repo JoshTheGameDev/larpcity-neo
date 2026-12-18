@@ -3,6 +3,8 @@
 // prepared (State::prepare_for). See draw_ready.h.
 #include "larp/gpu/draw_ready.h"
 
+#include "larp/core/prof.h"
+
 #include <memory>
 #include <mutex>
 #include <string>
@@ -182,10 +184,25 @@ bool State::prepare_kind(const pipeline::HostPipeline* p, bool mesh) const {
 }
 
 bool State::prepare_bound(const HostList* list, const pipeline::HostPipeline& p, bool indexed) {
+  // The three parts of what a draw asks for before it is recorded, each with a zone of its own
+  // (LARP_TRACY_FINE). The play session's split is 0.59 us per draw inside the layer against 3.88 us per
+  // draw outside it, and bind is where the layer walks the pipeline's root parameters and view tables, so
+  // a trace that only says "prepare" cannot say whether the layer's cost is the walks or the buffers.
   const auto bind = draw_hooks().bind;
-  if (bind == nullptr || !bind(*this, list, p, false)) return false;
-  if (!input_buffers(list, p.slots, indexed)) return false;
-  targets_used(list);
+  bool ok;
+  {
+    LARP_ZONE_FINE("prepare: bind");
+    ok = bind != nullptr && bind(*this, list, p, false);
+  }
+  if (!ok) return false;
+  {
+    LARP_ZONE_FINE("prepare: input buffers");
+    if (!input_buffers(list, p.slots, indexed)) return false;
+  }
+  {
+    LARP_ZONE_FINE("prepare: targets");
+    targets_used(list);
+  }
   return true;
 }
 

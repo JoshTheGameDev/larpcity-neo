@@ -9,6 +9,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(LARP_TESTS "Build unit tests" ON)
 set(LARP_AGILITY_INCLUDE_DIR "" CACHE PATH "Path to DirectX 12 Agility SDK build/native/include")
 option(LARP_TRACY "Build with the Tracy profiler client (zones in include/larp/core/prof.h)" OFF)
+# Per-draw zones (LARP_ZONE_FINE in include/larp/core/prof.h). The submit path's stages already have
+# zones of their own (include/larp/gpu/submitzones.h), but a draw does not, and the frame a play session
+# spent 48.0 ms on with 10637 draws leaves 3.88 us per draw unaccounted for: without a per-draw zone a
+# trace cannot say whether that is our prepare() or the title's own recording. Off by default, and only
+# meaningful with LARP_TRACY: at ~10000 draws a frame a zone per draw is what a profiling build is for,
+# not what a player runs.
+option(LARP_TRACY_FINE "Per-draw Tracy zones; needs LARP_TRACY" OFF)
 
 # Inlining (neo): CMake's RelWithDebInfo default, which the step build also passes, is /O2 /Ob1, so the
 # compiler inlines only functions declared inline: small accessors (a lock's constructor, an atomic load, a
@@ -36,6 +43,13 @@ if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     endif()
     if(NOT CMAKE_${lang}_FLAGS_RELWITHDEBINFO MATCHES "(/|-)DNDEBUG")
       message(FATAL_ERROR "RelWithDebInfo missing /DNDEBUG in CMAKE_${lang}_FLAGS_RELWITHDEBINFO")
+    endif()
+    # A configure run outside the compiler's own environment (cmake --preset without vcvars) re-derives
+    # nothing and leaves these empty, which builds every target with no optimisation at all while still
+    # linking. Checked here because the /O2 test above passes on the config flags alone.
+    if(NOT CMAKE_${lang}_FLAGS)
+      message(FATAL_ERROR "CMAKE_${lang}_FLAGS is empty: this was configured without the compiler's "
+                          "environment. Use build.ps1, or delete the cache and configure from vcvars64.")
     endif()
   endforeach()
 endif()
@@ -90,6 +104,11 @@ if(LARP_TRACY)
     TRACY_NO_CALLSTACK
     TRACY_NO_SYSTEM_TRACING
     TRACY_ON_DEMAND)
+  if(LARP_TRACY_FINE)
+    target_compile_definitions(larp_tracy PUBLIC LARP_TRACY_FINE)
+  elseif(LARP_TRACY_FINE)
+    message(WARNING "LARP_TRACY_FINE without LARP_TRACY does nothing: LARP_ZONE_FINE needs the client too")
+  endif()
   if(WIN32)
     target_link_libraries(larp_tracy PUBLIC ws2_32 dbghelp)
   endif()

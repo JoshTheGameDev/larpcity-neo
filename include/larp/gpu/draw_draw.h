@@ -29,6 +29,8 @@
 // note_views, dropped).
 #pragma once
 
+#include "larp/core/prof.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -223,9 +225,17 @@ template <class A, class St>
 // masked_out, prepare, topology, input_vertex, the hud fields.
 template <class A, class St>
 void draw_by(A& a, St& st, const HostList* list, u32 vertices, u32 instances, u32 first, u32 first_instance) {
+  // Per-draw zones (LARP_TRACY_FINE): the frame a play session spent 48.0 ms on held 10637 draws, of which
+  // submitzones attributes the stages of a submission and nothing attributes a draw. The split this looks
+  // for is prepare (our layer: state, views, root arguments) against the recording of the command itself.
+  LARP_ZONE_FINE("draw");
   if (st.masked_out()) return;
   if (a.hudless_wanted()) before_shown_target_by(a, st, list, vertices == 3 && instances == 1);
-  const bool ready = st.prepare(list, false);
+  bool ready;
+  {
+    LARP_ZONE_FINE("draw: prepare");
+    ready = st.prepare(list, false);
+  }
   // A pipeline with the rectangle geometry stage draws the title's vertices
   // as they are; any other gets its rectangles expanded.
   const bool rects = st.topology == kRectangles && !completes_rects_by(a, st);
@@ -275,11 +285,16 @@ void draw_by(A& a, St& st, const HostList* list, u32 vertices, u32 instances, u3
 template <class A, class St>
 void draw_indexed_by(A& a, St& st, const HostList* list, u32 indices, u32 instances, u32 first, i32 base,
                      u32 first_instance) {
+  LARP_ZONE_FINE("draw indexed");
   if (st.masked_out()) return;
   const bool lost = st.topology == kRectangles && !completes_rects_by(a, st);
   if (lost) a.once_indexed_rects();
   if (a.hudless_wanted()) before_shown_target_by(a, st, list, false);
-  const bool ran = !lost && st.prepare(list, true);
+  bool ran;
+  {
+    LARP_ZONE_FINE("draw indexed: prepare");
+    ran = !lost && st.prepare(list, true);
+  }
   if (ran) {
     note_program_by(a, st, list, "indexed");
     const std::optional<Viewport> hud = hud_viewport_by(a, st);

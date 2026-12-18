@@ -1,5 +1,7 @@
-# Leg: A/B of the GPU-timeline descriptor copy that the 1.722 preview exposes. The capability probe said
-# gpu_copy_descriptors=false on this card, so the baseline runs with it OFF; this leg says whether it helps.
-# Watch for descriptor corruption (black textures, device removal) - stop the leg if the picture is wrong.
-LARP_GPU_COPY_DESCRIPTORS=1
+# Leg: A/B of the GPU-timeline descriptor copy that the 1.722 preview exposes.
+# HELD: Microsoft's own feature table (Agility SDK 1.722-preview blog, 2026-10-28) lists GPU Timeline
+# CopyDescriptors for NVIDIA as "Planned in a future driver". That matches this card's probe
+# (play.log: gpu_copy_descriptors=false, driver 32.0.16.2147), so running this leg today measures nothing.
+# Re-check after a driver update: if the probe flips to true, this leg becomes worth running.
+#LARP_GPU_COPY_DESCRIPTORS=1
 LARP_PERF_LOG=1

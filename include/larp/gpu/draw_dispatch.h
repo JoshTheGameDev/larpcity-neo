@@ -26,6 +26,8 @@
 // passrec::after, note_views, trace, draw_bytes, cells_before/after).
 #pragma once
 
+#include "larp/core/prof.h"
+
 #include <algorithm>
 #include <array>
 #include <format>
@@ -77,6 +79,9 @@ void queried_by(A& a, [[maybe_unused]] const St& st, const HostList* list, bool 
 // `st`: pipeline, sent.
 template <class A, class St>
 void dispatch_by(A& a, St& st, const HostList* list, u32 x, u32 y, u32 z, bool threads) {
+  // A compute dispatch is one of the ~10637 calls a play frame records, and like a draw it had no zone of
+  // its own: see draw_by. bind is the layer's part (views and root arguments for the pipeline).
+  LARP_ZONE_FINE("dispatch");
   if (a.is_skipped(st.pipeline)) {
     a.dropped();
     return;
@@ -98,7 +103,12 @@ void dispatch_by(A& a, St& st, const HostList* list, u32 x, u32 y, u32 z, bool t
     a.once_graphics();
     return;
   }
-  if (!a.bind(st, list, *p, true)) {
+  bool bound;
+  {
+    LARP_ZONE_FINE("dispatch: bind");
+    bound = a.bind(st, list, *p, true);
+  }
+  if (!bound) {
     a.dropped();
     return;
   }

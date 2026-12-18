@@ -177,7 +177,7 @@ TEST(gpu_manifest_reuses_blobs_across_fork_copy_and_diagnostic_switches) {
   auto all = base;
   for (const char* key : {"LARP_ASYNC_COPY_BATCH", "LARP_ASYNC_TEX_COPY_BATCH", "LARP_GPU_COPY_DESCRIPTORS",
                           "LARP_RR_DIAG", "LARP_UI_TEX_DIAG", "LARP_EMIT_RULES_LOG", "LARP_RR_SHADOW_PATCH_EARLY",
-                          "LARP_SKIP_COMPUTE"}) {
+                          "LARP_SKIP_COMPUTE", "LARP_OPT_COALESCE_GAP_ON_FEED"}) {
     CHECK(!mf::detail::affects_blobs(key));
     auto with = base;
     with.emplace_back(key, "1");

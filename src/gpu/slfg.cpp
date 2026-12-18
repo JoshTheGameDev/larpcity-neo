@@ -631,6 +631,10 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     abi::DlssgOptions options = abi::DlssgOptions::make(abi::kDlssgOn);
     options.num_back_buffers = buffers();
     apply_options_meta(options, meta);
+    // Ask for the frame generation's own memory figure (sl::DLSSGState::estimatedVRAMUsageInBytes).
+    // Only this probe asks it, and only on this call's options: the options that reach
+    // slDLSSGSetOptions keep the flags they had.
+    options.flags |= abi::kDlssgRequestVramEstimate;
     abi::DlssgState s{};
     const i32 code = functions.dlssg_get_state != nullptr ? functions.dlssg_get_state(&viewport, &s, &options) : -1;
     try_unlock();
@@ -640,6 +644,22 @@ void switch_to(const Functions& functions, State& state, bool on_asked, u32 want
     info(std::format("Streamline: DLSS Frame Generation: most frames generated to each on this card most={} "
                      "native_most={} code={}",
                      state.most, native_most, code));
+    // The estimate says what generating frames will hold on the card. It is said once, here, and
+    // only when Streamline answers with a figure: a run short of the memory the generated frames
+    // want is the way frame generation stops mid-play with the layer still reporting it on.
+    if (s.estimated_vram_usage_in_bytes != 0) {
+      const u64 bytes = s.estimated_vram_usage_in_bytes;
+      info(std::format("Streamline: DLSS Frame Generation: the card memory it expects mb={:.1f} times={}",
+                       static_cast<double>(bytes) / (1024.0 * 1024.0), state.most + 1u));
+    }
+    // Streamline's out-of-memory warning is still an "on": frame generation runs, but from a
+    // smaller working set than it wants, and that is how it stops mid-play while the layer still
+    // reports it on. Said apart from the line above so either can be missing without the other.
+    if (code == abi::kResultWarnOutOfVram) {
+      warn("Streamline: DLSS Frame Generation: the driver already reports this card too full for "
+           "the frames asked (warning: out of VRAM); a lower multiplier or a smaller kept set is "
+           "the way to keep it generating");
+    }
   } else if (on && state.native_most != 0 && !state.stepped_down) {
     const u32 refreshed = std::clamp(effective_max(state.native_most), 1u, 5u);
     if (refreshed != state.most) state.most = refreshed;

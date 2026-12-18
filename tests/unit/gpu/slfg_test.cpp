@@ -78,6 +78,10 @@ i32 t_sleep(const abi::FrameToken* token) { return static_cast<i32>(reinterpret_
 i32 t_marker(u32 kind, const abi::FrameToken*) { return static_cast<i32>(kind) + 100; }
 i32 t_never() { return 0; }
 u32 g_most = 3;
+i32 g_state_code = 0;
+u64 g_vram_estimate = 0;
+abi::DlssgOptions g_last_state_options{};
+bool g_state_options_seen = false;
 i32 g_refuse_above = 99;
 abi::DlssgOptions g_last_options{};
 void* g_completion_fence = nullptr;
@@ -102,9 +106,14 @@ i32 t_dlssg_state(const abi::ViewportHandle*, abi::DlssgState* s, const abi::Dls
   s->num_frames_to_generate_max = g_most;
   s->num_frames_actually_presented = o == nullptr ? 3 : 0;
   s->status = o == nullptr ? 2 : 0;
+  s->estimated_vram_usage_in_bytes = g_vram_estimate;
   s->inputs_processing_completion_fence = g_completion_fence;
   s->last_present_inputs_processing_completion_fence_value = g_completion_value;
-  return 0;
+  if (o != nullptr) {
+    g_last_state_options = *o;
+    g_state_options_seen = true;
+  }
+  return g_state_code;
 }
 i32 t_set_constants(const abi::Constants* c, const abi::FrameToken*, const abi::ViewportHandle*) {
   g_seen.push_back(std::string("constants reset=") + std::to_string(c->reset));
@@ -489,6 +498,55 @@ TEST(slfg_the_first_tagged_frame_says_whether_the_camera_is_the_titles) {
   sl::before_present(2, {1920, 1080});
   CK(!contains("camera=true"));
   g_camera = false;
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(before);
+}
+
+// The card memory the frame generation asks for, said once when Streamline answers with a figure,
+// and the driver's out-of-memory warning said apart from it: that warning is still an "on", which
+// is why a run can lose frame generation mid-play while the layer keeps reporting it running.
+TEST(slfg_the_memory_the_frame_generation_wants_is_said_and_its_warning_warns) {
+  const sl::SlfgCalls before = sl::slfg_calls();
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_asked = 1;
+  g_most = 2;
+  g_refuse_above = 99;
+  g_vram_estimate = 0;
+  g_state_options_seen = false;
+  g_state_code = 0;
+
+  // No figure: nothing is said about memory, and the line every run writes is still there.
+  sl::before_present(1, {1920, 1080});
+  CK(contains("most frames generated to each on this card most=2 native_most=2 code=0"));
+  CK(!contains("the card memory it expects"));
+  CK(g_state_options_seen && (g_last_state_options.flags & abi::kDlssgRequestVramEstimate) != 0);
+
+  // A figure: said once, in MiB, and only with the first capability line.
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_vram_estimate = 512ull << 20;
+  sl::before_present(1, {1920, 1080});
+  CK(contains("the card memory it expects mb=512.0 times=3"));
+
+  // The driver's warning: frame generation still comes on, and the log says why it may not stay on.
+  sl::detail::reset_for_tests();
+  sl::set_slfg_calls(present_stand_ins());
+  live_streamline();
+  g_seen.clear();
+  g_vram_estimate = 0;
+  g_state_code = abi::kResultWarnOutOfVram;
+  sl::before_present(1, {1920, 1080});
+  CK(contains("native_most=1 code=39"));  // 39 read as no capability: one frame to each
+  CK(contains("the driver already reports this card too full"));
+
+  g_state_code = 0;
+  g_vram_estimate = 0;
+  g_state_options_seen = false;
   sl::detail::reset_for_tests();
   sl::set_slfg_calls(before);
 }

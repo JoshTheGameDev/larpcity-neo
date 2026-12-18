@@ -111,6 +111,11 @@ bool copy_same() {
   return answer(Flag::CopySame, on);
 }
 
+bool opt_coalesce_gap_on_feed() {
+  static const bool on = read("LARP_OPT_COALESCE_GAP_ON_FEED", "fed heap gap bridging on the feeder's drain", false);
+  return answer(Flag::OptCoalesceGapOnFeed, on);
+}
+
 bool opt_rt_tlas_fast_build() {
   static const bool on = read("LARP_RT_TLAS_FAST_BUILD", "prefer fast build for RT top-level structures", false);
   return answer(Flag::OptRtTlasFastBuild, on);

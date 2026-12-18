@@ -861,6 +861,91 @@ TEST(gpu_heapfeed_gap_bridging_coalesces_adjacent_and_respects_gpu_owned) {
   st::set_staging_hooks(staging_before);
 }
 
+// LARP_OPT_COALESCE_GAP_ON_FEED: the byte gap is off on a bounded drain unless asked, because a
+// bounded drain takes a prefix of the queue and a bridged gap's bytes come from the title's memory
+// rather than from a copy of its own. The whole-range checks hold either way.
+TEST(gpu_heapfeed_gap_on_feed_bridges_a_bounded_drain_only_when_asked) {
+  namespace pf = gpu::perf_flags;
+  namespace rg = gpu::regions;
+  const auto staging_before = st::staging_hooks();
+  const auto before = hf::heapfeed_hooks();
+  hd::reset();
+  rg::detail::reset();
+  pf::detail::force_copy_coalesce_gap(256);
+  pf::detail::force(pf::Flag::OptCoalesceGapOnFeed, false);
+  g_finished = 0;
+  g_no_memory = false;
+  g_times = false;
+  st::set_staging_hooks(plain_staging());
+  hf::set_heapfeed_hooks(plain_feed());
+  hf::hooked();
+
+  constexpr usize kHeap = 8192;
+  std::vector<u8> title(kHeap, 0);
+  for (usize i = 0; i < kHeap; ++i) title[i] = static_cast<u8>((i * 11 + 5) & 0xFF);
+  const usize start = reinterpret_cast<usize>(title.data());
+  REQUIRE(hf::fill(std::make_shared<const int>(1), start, kHeap, nullptr));
+  REQUIRE(hf::take_for_send(1).has_value());
+
+  // Three announced copies with two 40-byte gaps: one run of [base, base + 240).
+  const auto queue_three = [&](u64 base) {
+    hf::written(start + base, 64, hf::Event::Flip);
+    hf::written(start + base + 104, 64, hf::Event::Flip);
+    hf::written(start + base + 208, 32, hf::Event::Flip);
+  };
+
+  // 1) Off, as the feeder runs today: a bounded drain of those three sends three.
+  queue_three(1000);
+  auto taken = hf::take_for_send(2, 3);
+  REQUIRE(taken.has_value());
+  CHECK(taken->first.size() == 3);
+
+  // 2) Asked: the same three go as one copy, the gaps taken from title memory. A run is only
+  //    re-copied when a group reaches three members (drain's any_merged), which is why each case
+  //    below queues three or four.
+  pf::detail::force(pf::Flag::OptCoalesceGapOnFeed, true);
+  queue_three(3000);
+  taken = hf::take_for_send(3, 3);
+  REQUIRE(taken.has_value());
+  CHECK(taken->first.size() == 1);
+  if (taken->first.size() == 1)
+    CHECK(taken->first[0].at == 3000 && taken->first[0].len == 240 && taken->first[0].pieces == 3);
+
+  // 3) Asked, an unbounded drain: as before the switch, the gap still bridges.
+  queue_three(5000);
+  taken = hf::take_for_send(4);
+  REQUIRE(taken.has_value());
+  CHECK(taken->first.size() == 1);
+  if (taken->first.size() == 1)
+    CHECK(taken->first[0].at == 5000 && taken->first[0].len == 240 && taken->first[0].pieces == 3);
+
+  // 4) Asked, a bounded drain whose first gap lies in the card buffer's own bytes: that gap is not
+  //    bridged, the ones after it are. Four copies so the group behind the refused gap reaches
+  //    three members.
+  const Range own[] = {{start + 7064, start + 7104}};
+  hf::cards_own(own);
+  hf::written(start + 7000, 64, hf::Event::Flip);
+  hf::written(start + 7104, 64, hf::Event::Flip);  // gap [7064..7104) = cards_own: refused
+  hf::written(start + 7208, 64, hf::Event::Flip);  // gap [7168..7208) = 40 bytes: bridged
+  hf::written(start + 7312, 32, hf::Event::Flip);  // gap [7272..7312) = 40 bytes: bridged
+  taken = hf::take_for_send(5, 4);
+  REQUIRE(taken.has_value());
+  CHECK(taken->first.size() == 2);
+  if (taken->first.size() == 2) {
+    CHECK(taken->first[0].at == 7000 && taken->first[0].len == 64 && taken->first[0].pieces == 1);
+    CHECK(taken->first[1].at == 7104 && taken->first[1].len == 240 && taken->first[1].pieces == 3);
+  }
+  hf::cards_own({});
+
+  pf::detail::force(pf::Flag::OptCoalesceGapOnFeed, std::nullopt);
+  pf::detail::force_copy_coalesce_gap(std::nullopt);
+  rg::detail::reset();
+  hd::reset();
+  free_blocks();
+  hf::set_heapfeed_hooks(before);
+  st::set_staging_hooks(staging_before);
+}
+
 TEST(gpu_heapfeed_gap_256_boundary_and_cards_own_exclusion) {
   namespace pf = gpu::perf_flags;
   namespace rg = gpu::regions;

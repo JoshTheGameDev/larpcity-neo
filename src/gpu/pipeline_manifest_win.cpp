@@ -127,6 +127,11 @@ constexpr auto kNeoRuntimeNames = std::to_array<std::string_view>({
     "LARP_OPT_RECORD_PRIORITY",
     "LARP_OPT_COPY_BATCH",
     "LARP_OPT_COPY_FEEDER",
+    // Whether the fed heap's gap bridging also runs on the feeder's bounded drain: how bytes are
+    // moved, not a pipeline description, so flipping it leaves the warm manifest readable. Its
+    // size, LARP_OPT_COPY_COALESCE_GAP, is not listed here and so stays in the hash: changing the
+    // byte gap is treated as a different run, which is the stricter of the two.
+    "LARP_OPT_COALESCE_GAP_ON_FEED",
     // The fork's copy batching and GPU-timeline descriptor copies change how bytes are moved, not a PSO
     // description; its RR, UI texture and emit-rule diagnostics only write log lines. (LARP_EMIT_FORM_LOG,
     // LARP_AGILITY_EXPERIMENTAL and LARP_NATIVE_DEPTH_UAV stay keyed: they can change a translation or a view.)

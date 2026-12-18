@@ -45,6 +45,12 @@ namespace larp::gpu::perf_flags {
 // LARP_OPT_COPY_COALESCE_GAP: max gap in bytes (0..4096, default 0) to bridge
 // between adjacent fed-heap copies during drain.
 [[nodiscard]] u32 copy_coalesce_gap();
+// Opt-in (1 or on): let that gap be bridged on the copy feeder's bounded drain too. The gap is
+// off there by default because a bounded drain takes a prefix of the queue and the gap's bytes
+// are filled from the title's memory rather than from a copy of its own. Either way only gaps
+// the whole-range checks allow are bridged: outside the card buffer's own bytes, outside the
+// regions the GPU owns, outside what the copy queue is still writing.
+[[nodiscard]] bool opt_coalesce_gap_on_feed();
 // Opt-in (1 or on): prefer FAST_BUILD over FAST_TRACE for RT top-level acceleration structures.
 [[nodiscard]] bool opt_rt_tlas_fast_build();
 // Opt-in (1 or on): batch disjoint copy-queue buffer copies via ID3D12GraphicsCommandList12::CopyBufferRegions.
@@ -74,6 +80,7 @@ enum class Flag : u8 {
   OptEarlyCopySignal,
   OptFeedCursor,
   CopySame,
+  OptCoalesceGapOnFeed,
   OptRtTlasFastBuild,
   OptAsyncCopyBatch,
   OptAsyncTexCopyBatch,

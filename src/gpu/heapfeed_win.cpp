@@ -240,7 +240,10 @@ struct CoalesceGroup {
 std::optional<std::pair<std::vector<Queued>, Kept>> drain(u64 number, usize most = ~usize{0}) {
   const bool cursor = most != ~usize{0} && perf_flags::opt_feed_cursor();
   const u32 gap_limit = perf_flags::copy_coalesce_gap();
-  const u32 effective_gap = (most == ~usize{0}) ? gap_limit : 0u;
+  // The gap is off on the feeder's bounded drain unless LARP_OPT_COALESCE_GAP_ON_FEED asks for it:
+  // a bounded drain takes a prefix of the queue, and a bridged gap's bytes come from the title's
+  // memory rather than from a copy of its own. can_bridge_gap's whole-range checks hold either way.
+  const u32 effective_gap = (most == ~usize{0} || perf_flags::opt_coalesce_gap_on_feed()) ? gap_limit : 0u;
   std::optional<std::pair<std::vector<Queued>, Kept>> out;
   std::optional<Made> upload;
   std::vector<Queued> copies;

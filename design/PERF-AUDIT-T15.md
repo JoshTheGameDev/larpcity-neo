@@ -119,3 +119,72 @@ powershell -File tools\perf_ab.ps1 -Legs hot_off,reflex_on,emit_forms -Seconds 2
 Then send back `W:\LLM Stuff\Recomps\perf\*\cmd.txt` + the `play.log` set, and the top 8 hashes from
 `python tools\skip_forms.py <results>\emit_forms\play.log --top 8 --switch 4` with a note on which ones you can
 see change the picture. P2 starts from the `cardtimes` answer.
+
+## 7. Session of 2026-12-18 13:54 (265 s, fork build on t15) - the bottleneck moved
+
+The fork's t15 build is installed in `G:\Recomps\LarpNeo` (backup of the previous one kept as
+`bin\larp_aab9220_bak.exe`). Against the t14 baseline recorded in section 1:
+
+| | t14 baseline | this session |
+| --- | --- | --- |
+| median play frame | 48.0 ms / 20.8 fps | **34.2 ms / 29.2 fps** |
+| card busy | ~3% | **73-85%** |
+| draws per frame | 10637 | 7437 |
+| layer preparing | 6.3 ms (0.59 us/draw) | 6.7 ms (0.90 us/draw) |
+| queue idle, ms/frame | 16.28 | 11.78 |
+| 1% low | - | 15.9 fps median, 0.4 fps at the worst |
+
+The submit path is no longer the limit. The residual "awaiting the title's next submission" is now
+*correct* behaviour, not a stall: a frame is 34.2 ms of which about 25.1 ms is the card working,
+6.7 ms is the layer preparing, and only about 2 ms is genuine CPU headroom. The analyser's
+"unaccounted" column reads as CPU time only while the card is idle, which was true of t14 and is not
+true now; the numbers above come from the card-busy percentages instead.
+
+### What is left: the GI tier's flicker
+
+Every present gap past a second landed on the title rebuilding its FidelityFX context and NGX
+creating the upscaler again, four times in three minutes (13:57:12, :27, :44 and 58:00), each at the
+2288x960 to 3440x1440 parameters it had already used - gaps of 2276, 1859, 1770 and 1903 ms, with
+99.9th-percentile frame times of 1.9 to 2.4 s and one-percent lows of 0.4 to 0.5 fps. Each was
+immediately preceded by an `active GI tier changed` line. `rt_ultra` in `raw` mode maps the title's
+GI tier straight onto the SR's full-res-direct/half-res choice, and that tier is the title's own
+load-shedding estimate: under load it dips for a few frames and comes back. Fixed in 464d5d4 by
+letting a new tier settle for `LARP_RT_ULTRA_GI_SETTLE` frames (45) before the SR mode follows it.
+
+The same flicker is now the best lead on the `larp_gpu::regions` aliasing errors, which the audit
+listed as still open:
+
+| session | duration | GI changes | new FFX context | aliasing errors |
+| --- | --- | --- | --- | --- |
+| t15 previous (`audit-results/t15-custom-play`) | 925 s | **1** | 1 | **0** |
+| this session | 265 s | 3 | 5 | **44** |
+| t14 baseline | 575 s | 2 | 8 | 44 |
+
+The 925 s run never left full-res SR and reported nothing. Both error sites - `shadow_lookup` reading
+through a window of title memory over a GPU-owned buffer, and `host_memory` reading a buffer's own
+range - are geometry/heap paths, which is exactly what a GI tier drop and its SR rebuild churn.
+After the settle fix, the expectation is that the errors go away with the flicker; a long session
+that stays clean is the evidence. If they return while `active GI tier changed` stays absent, the
+correlation is wrong and the bisect ladder in section 6 stands.
+
+### Other findings, both ours, both fixed in 464d5d4
+
+* The frame generation line claimed 5 to 8 presents "per title frame" at 2x. Its counters are
+  exchanged on the five-second report but it was divided by the frames of one second.
+* `LARP_PIPELINE_HOT` came up `listed=0 made_live=0`, which is correct for this run: the hot list
+  records pipelines that waited long *at their first draw in play*, and 98727 cached PSOs meant none
+  waited. Nothing to fix; the switch pays off on a cold or partially cold cache, not here.
+
+### Not bottlenecks (measured, so they stay off the list)
+
+* **The aliasing ERROR lines themselves.** `nth` doubles (1, 2, 4, ... 2048), so 44 lines cover
+  thousands of reads of two 2 MiB heap regions that were never mapped GPU-owned. The reads go through
+  the page tables without a copy. Fix the geometry for correctness, not for frames.
+* **DirectStorage.** Peak 1156 MB/s against a 990 PRO that does about 7 GB/s; queue 99th percentile
+  mostly 1 to 5 ms. It is not the feed.
+* **Reflex sleeps.** Median 2.2 ms, and corr(fps, sleep) = -0.33, i.e. it reacts to slow frames rather
+  than causing them.
+* **The 1245184-slot view heap.** That is the translator's clamp probe, not a real heap; a heap that
+  large cannot be made. The warning is the probe's own noise.
+* **CPU cores.** 8-13 of 32 busy in play; the record path is single-threaded per list, but the card is
+  the wall now, so more recording threads would not raise the frame rate.

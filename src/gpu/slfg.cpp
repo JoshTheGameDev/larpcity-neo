@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "larp/core/log.h"
+#include "larp/core/overlay_gate.h"
 #include "larp/core/switch.h"
 #include "larp/gpu/fsr.h"
 #include "larp/gpu/host_planes.h"
@@ -537,6 +538,14 @@ std::atomic<u64> g_untagged{0};
 std::atomic<u64> g_no_camera_frames{0};
 std::atomic<u64> g_shown{0};
 std::atomic<u64> g_presents{0};
+// Tagged presents that carried each optional input. A generated frame built without the hudless colour,
+// or without the interface buffer, interpolates the on-screen text and the heads-up display together with
+// the scene, which is what shows as the flicker of the character and the interface in the generated frames.
+// Counting them turns "FG is set up right?" from a guess into a number in play.log.
+std::atomic<u64> g_tagged_hudless{0};
+std::atomic<u64> g_tagged_ui{0};
+// LARP_SLFG_LINE=1: the frame generation's own line every report even when all is well.
+std::atomic<bool> g_line_verbose{false};
 std::atomic<bool> g_ui_recomp_rejected{false};
 
 // The once! sites of the present side.
@@ -1030,6 +1039,22 @@ bool menu_detect_enabled() {
   return answer;
 }
 
+// Whether the mod menu's overlay window has the screen, in which case frame generation stands aside:
+// a menu page drawn over the game changes what is on screen without the title's motion vectors saying
+// so, and the generated frames show the game moving behind a page that is not moving (the flicker of
+// the character when Kerosene is open). larp/core/overlay_gate.h holds the rule; LARP_OVERLAY_FG=0 leaves
+// frame generation running through the overlay.
+void say_overlay_line() noexcept {
+  if (const std::string line = overlay_gate::status_line(); !line.empty()) info("Streamline: " + line);
+}
+
+// Asks the overlay gate once per present and says what changed. The gate's own probe is rare (every
+// few milliseconds) and is a handful of Win32 window calls.
+void sample_overlay() noexcept {
+  overlay_gate::sample();
+  say_overlay_line();
+}
+
 void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag hudless, UiTag ui) {
   if (!live()) return;
   const auto sl = sl_of();
@@ -1088,7 +1113,9 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
   std::optional<std::array<std::array<u32, 2>, 3>> sizes;
   if (inputs) sizes = std::array<std::array<u32, 2>, 3>{inputs->render, inputs->vectors_size, size};
   const bool has_inputs = static_cast<bool>(inputs);
-  const bool want_on = detail::settled_on(state.settle, has_inputs, state.on);
+  sample_overlay();
+  const bool overlay_hold = overlay_gate::held() && overlay_gate::fg_enabled();
+  const bool want_on = detail::settled_on(state.settle, has_inputs && !overlay_hold, state.on);
   const bool was_on = state.on;
   switch_to(*functions, state, want_on, wanted, meta);
   use_ui = use_ui && !state.ui_recomp_rejected;
@@ -1142,12 +1169,15 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
     return true;
   };
   bool tagged = false;
-  if (inputs && state.on) {
+  if (inputs && state.on && !overlay_hold) {
     tagged = tag(*inputs);
     if (!tagged) switch_to(*functions, state, false, wanted, meta);
   }
   if (!tagged && (was_on || state.had_hudless || state.had_ui)) {
-    // A menu, load or rejected input invalidates the previous tags.
+    // A menu, load or rejected input invalidates the previous tags. The empty extent is what the
+    // reference sends: Streamline warns once that the client gave no backbuffer extent and resets it to
+    // the full size anyway, which is the answer wanted here. Spelling the size out was tried and only
+    // buys a quieter log, on a path that handles menus and loads, so it stays as the reference has it.
     const std::array<abi::ResourceTag, 4> tags{
         abi::ResourceTag::make(nullptr, abi::kBufferDepth, abi::kValidUntilPresent, {}),
         abi::ResourceTag::make(nullptr, abi::kBufferMotionVectors, abi::kValidUntilPresent, {}),
@@ -1160,6 +1190,8 @@ void before_present(u64 frame, std::array<u32, 2> size, u32 format, HudlessTag h
   }
   (tagged ? g_tagged : g_untagged).fetch_add(1, std::memory_order_relaxed);
   if (tagged && !inputs->has_camera) g_no_camera_frames.fetch_add(1, std::memory_order_relaxed);
+  if (tagged && use_hudless) g_tagged_hudless.fetch_add(1, std::memory_order_relaxed);
+  if (tagged && use_ui) g_tagged_ui.fetch_add(1, std::memory_order_relaxed);
   if (tagged && state.on) {
     state.kept.push_back(KeptFrame{0, std::move(inputs->keep), use_hudless ? std::move(hudless.keep) : nullptr,
                                    use_ui ? std::move(ui.keep) : nullptr});
@@ -1312,9 +1344,42 @@ void line(f64 frames) {
   const u64 untagged = g_untagged.exchange(0, std::memory_order_relaxed);
   const u64 no_camera = g_no_camera_frames.exchange(0, std::memory_order_relaxed);
   const u64 shown = g_shown.exchange(0, std::memory_order_relaxed);
-  debug(std::format("  Streamline frame generation: {} presents ({:.2f} per title frame), {} tagged, {} without "
-                    "inputs, {} without camera, {} frames shown by DLSS-G, status {:#x}",
-                    presents, per, tagged, untagged, no_camera, shown, g_fg_status.load(std::memory_order_relaxed)));
+  const u64 hudless = g_tagged_hudless.exchange(0, std::memory_order_relaxed);
+  const u64 ui = g_tagged_ui.exchange(0, std::memory_order_relaxed);
+  const bool rejected = g_ui_recomp_rejected.load(std::memory_order_relaxed);
+  // What is wrong about this picture, if anything. NVIDIA's DLSS-G checklist (section 5.0) wants depth,
+  // motion vectors, a hudless colour and an interface buffer on every tagged frame; a generated frame
+  // without the last two interpolates the interface with the scene, and a tagged frame that never made
+  // it to the switch means generation was off while the title was rendering.
+  std::string trouble;
+  // Nothing is called "trouble" while frame generation is not running at all: a menu, a load or a
+  // player who turned it off has no tagged frames, and every present there is without inputs by design.
+  if (tagged > 0) {
+    if (untagged * 4 > tagged) trouble += " presents without inputs;";
+    if (no_camera * 4 > tagged) trouble += " camera missing on many frames;";
+    if (hudless * 4 < tagged) trouble += " no hudless colour on most frames;";
+    if (ui * 4 < tagged) trouble += rejected ? " interface recomposition refused by Streamline;"
+                                            : " no interface buffer on most frames;";
+    if (shown == 0) trouble += " nothing generated on tagged frames;";
+  }
+  const std::string text = std::format("  Streamline frame generation: {} presents ({:.2f} per title frame), {} "
+                                       "tagged ({} hudless, {} interface), {} without inputs, {} without camera, "
+                                       "{} frames shown by DLSS-G, status {:#x}{}",
+                                       presents, per, tagged, hudless, ui, untagged, no_camera, shown,
+                                       g_fg_status.load(std::memory_order_relaxed),
+                                       trouble.empty() ? "" : ", TROUBLE:" + trouble);
+  // Quiet while all is well; a line of its own at the default level the moment it is not, so a session
+  // that flickered says so in play.log without needing LARP_LOG raised. LARP_SLFG_LINE=1 asks for it always.
+  static const bool env_verbose = [] {
+    const std::optional<std::string> v = env("LARP_SLFG_LINE");
+    if (!v) return false;
+    const std::string& s = *v;
+    return s == "1" || s == "on" || s == "true" || s == "yes";
+  }();
+  if (trouble.empty() && !env_verbose && !g_line_verbose.load(std::memory_order_relaxed))
+    debug(text);
+  else
+    info(text);
 }
 
 namespace detail {
@@ -1457,6 +1522,9 @@ void reset_for_tests() {
   g_no_camera_frames = 0;
   g_shown = 0;
   g_presents = 0;
+  g_tagged_hudless = 0;
+  g_tagged_ui = 0;
+  g_line_verbose = false;
   g_ui_recomp_rejected.store(false, std::memory_order_relaxed);
   for (auto& o : g_once) o = false;
   Statics& st = statics();

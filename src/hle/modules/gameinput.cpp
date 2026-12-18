@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "larp/core/log.h"
+#include "larp/core/overlay_gate.h"
 #include "larp/hle/gpu_hooks.h"
 #include "larp/hle/host.h"
 #include "larp/hle/modules/gameinput/controls.h"
@@ -676,9 +677,16 @@ struct Hub {
     keys = record_keys(std::move(keys));
 #endif
     keys = perf_key(std::move(keys));
+    // The mod menu's overlay window (Kerosene through ViceHook) takes the screen and the keyboard
+    // focus without the title knowing, so the game keeps playing behind a page being read. Ask the
+    // overlay gate here, once per poll, and let its answer rest the title's input the same way the
+    // layer's own menu does; the answer comes back when the overlay closes. larp/core/overlay_gate.h.
+    overlay_gate::sample();
+    if (const std::string line = overlay_gate::status_line(); !line.empty())
+      log_text(Level::Info, "larp::overlay_gate", line);
     // Mapped mouse buttons rest as well as the host's keys and pads while
     // the settings menu or the pipelines' making has the input.
-    const bool blocked = menu_input(pads, keys) || holding_input();
+    const bool blocked = menu_input(pads, keys) || holding_input() || overlay_gate::held();
     std::vector<Event> events;
     {
       std::lock_guard lock(state_mutex);

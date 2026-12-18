@@ -45,7 +45,7 @@ enum class Gauge : u16 {
 enum class Side : u8 {
   OverlayFrame, CardzonesFrame, LateLine, HostmemSecond, HeapfeedLine, CopyLine, PresentsAheadLine, BackLine,
   PagerLine, MipsLine, SlotfreeLine, MadeLog, AllocatorsLog, ReflexLine, CardzonesReport, MemoryLine, EveryReport,
-  RecordPriorityLine, PipelineGameplayFrames, PipelineNonGameplayWindow
+  RecordPriorityLine, PipelineGameplayFrames, PipelineNonGameplayWindow, FgLine
 };
 
 // Times as nanoseconds of one monotonic clock (the Rust's Instant).

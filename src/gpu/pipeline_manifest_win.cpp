@@ -101,6 +101,18 @@ constexpr auto kNeoRuntimeNames = std::to_array<std::string_view>({
     "LARP_MINIDUMP",
     "LARP_RESIDENCY_PRIORITY",
     "LARP_ASYNC_PIPELINES",
+    // Frame generation's own switches and the overlay gate reach Streamline's options and the title's
+    // input, never a pipeline description. Left out of the hash so a run that only moved the overlay
+    // gate or the frame generation's reporting still reads last run's manifest.
+    "LARP_FG_BACKEND",
+    "LARP_SLFG_UI_RECOMP",
+    "LARP_SLFG_MENU_DETECT",
+    "LARP_SLFG_LINE",
+    "LARP_OVERLAY_GATE",
+    "LARP_OVERLAY_FG",
+    "LARP_OVERLAY_DIAG",
+    "LARP_OVERLAY_HOLD_MS",
+    "LARP_OVERLAY_WINDOW",
     // Scheduling, draw history and resource placement do not change PSO descriptions.
     "LARP_PROFILE_WARMUP",
     "LARP_PIPELINE_NEIGHBORS",

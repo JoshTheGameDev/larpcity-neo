@@ -54,11 +54,11 @@ std::string_view g_build = "dev";
 
 constexpr std::array<std::string_view, 4> kNames{"dev", "v1.2.4-amd", "neo-t3 \xc3\xa9", "x\xf0\x9f\x98\x80"};
 
-constexpr std::array<std::string_view, 20> kSides{
+constexpr std::array<std::string_view, 21> kSides{
     "OverlayFrame", "CardzonesFrame", "LateLine",  "HostmemSecond", "HeapfeedLine",  "CopyLine",
     "PresentsAheadLine", "BackLine",  "PagerLine", "MipsLine",      "SlotfreeLine",  "MadeLog",
     "AllocatorsLog", "ReflexLine",    "CardzonesReport", "MemoryLine", "EveryReport", "RecordPriorityLine",
-    "PipelineGameplayFrames", "PipelineNonGameplayWindow"};
+    "PipelineGameplayFrames", "PipelineNonGameplayWindow", "FgLine"};
 
 std::string f6(f64 v) { return std::format("{:.6f}", v); }
 

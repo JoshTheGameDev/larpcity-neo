@@ -36,6 +36,7 @@
 #include "larp/gpu/reflex.h"
 #include "larp/gpu/resource.h"
 #include "larp/gpu/skinstat.h"
+#include "larp/gpu/slfg.h"
 #include "larp/gpu/slotfree.h"
 #include "larp/gpu/watch.h"
 
@@ -141,6 +142,7 @@ void meter_side(Side which, f64 frames) {
     case Side::MadeLog: made::log(frames); break;
     case Side::AllocatorsLog: allocators::log(frames); break;
     case Side::ReflexLine: reflex::line(); break;
+    case Side::FgLine: slfg::line(frames); break;
     case Side::CardzonesReport: cardzones::report(); break;
     case Side::MemoryLine: shadow::memory_line(); break;
     case Side::EveryReport:

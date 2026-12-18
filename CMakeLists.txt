@@ -173,7 +173,13 @@ larp_library(larp_core
   src/core/perf_log.cpp
   src/core/config.cpp
   src/core/i18n.cpp
+  src/core/overlay_gate.cpp
   $<IF:$<PLATFORM_ID:Windows>,src/core/platform_win.cpp,src/core/platform_posix.cpp>)
+if(WIN32)
+  # The overlay gate asks the window system which window has the screen (src/core/overlay_gate_win.cpp).
+  target_sources(larp_core PRIVATE src/core/overlay_gate_win.cpp)
+  target_link_libraries(larp_core PUBLIC user32)
+endif()
 if(LARP_TRACY)
   # Every library, test and tool links larp_core, so the client's headers and compile definitions reach every target
   # that includes include/larp/core/prof.h.
@@ -875,6 +881,7 @@ if(LARP_TESTS)
     tests/unit/core/crc32_test.cpp
     tests/unit/core/perf_log_test.cpp
     tests/unit/core/i18n_test.cpp
+    tests/unit/core/overlay_gate_test.cpp
     tests/unit/loader/console_insn_test.cpp
     tests/unit/loader/tls_relocate_test.cpp
     tests/unit/loader/detour_test.cpp

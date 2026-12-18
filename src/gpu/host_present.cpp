@@ -6,6 +6,7 @@
 #include <format>
 #include <mutex>
 
+#include "larp/core/overlay_gate.h"
 #include "larp/core/switch.h"
 #include "larp/gpu/host.h"
 #include "larp/gpu/host_pure.h"
@@ -225,6 +226,9 @@ std::expected<std::unique_ptr<Presenter>, WinError> make_presenter(const Host& h
   }
   g_oversized_swapchain.store(oversized, std::memory_order_relaxed);
   g_present_window.store(reinterpret_cast<iptr>(hwnd), std::memory_order_relaxed);
+  // The overlay gate tells the game's window from a mod menu's window drawn over it, so it needs to
+  // know which one is the game's (larp/core/overlay_gate.h).
+  overlay_gate::set_game_window(static_cast<u64>(reinterpret_cast<iptr>(hwnd)));
   g_output_size.store(u64{width} << 32 | height, std::memory_order_relaxed);
   g_tearing.store(!no_tearing && !oversized && asked && tearing != 0, std::memory_order_relaxed);
   SwapDesc desc;

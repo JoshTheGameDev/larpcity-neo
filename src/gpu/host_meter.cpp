@@ -515,6 +515,10 @@ void Meter::frame_at(void* hwnd, i64 now) {
       }
     }
     side(Side::ReflexLine, 0);
+    // Frame generation reports its own inputs here. The line was ported but never wired to a report, so
+    // a session where the generated frames were built without the hudless colour or the interface buffer
+    // left no trace in the log at all. include/larp/gpu/slfg.h:215.
+    side(Side::FgLine, fr);
     // (upstream-open/0207)
     side(Side::RecordPriorityLine, 0);
     side(Side::CardzonesReport, 0);

@@ -183,7 +183,31 @@ LARP_PANEL_CORNER=top-right
 `LARP_SHADER_REPLACE_EXCLUDE`, `LARP_EMIT_FORM_LOG`, `LARP_EMIT_RULES_LOG`, `LARP_SKIP_COMPUTE`,
 `LARP_UI_TEX_DIAG`, `LARP_OPT_COPY_COALESCE_GAP`, `LARP_ASYNC_COPY_BATCH`, `LARP_ASYNC_TEX_COPY_BATCH`,
 `LARP_NATIVE_DEPTH_UAV`, `LARP_GPU_COPY_DESCRIPTORS`, `LARP_RT_TLAS_FAST_BUILD`, `LARP_FENCE_BARRIERS`,
-`LARP_AGILITY_EXPERIMENTAL`. See [T15-MERGE.md](T15-MERGE.md) for what the Test 15 merge kept, changed and why.
+`LARP_AGILITY_EXPERIMENTAL`, `LARP_OVERLAY_GATE`, `LARP_OVERLAY_FG`, `LARP_OVERLAY_DIAG`,
+`LARP_OVERLAY_HOLD_MS`, `LARP_OVERLAY_WINDOW`, `LARP_SLFG_LINE`. See [T15-MERGE.md](T15-MERGE.md) for what the Test 15 merge kept, changed and why.
+
+### The mod menu's overlay window
+
+A mod menu drawn over the game (Kerosene through ViceHook) takes the keyboard focus without the
+title being told, so the game keeps playing behind a page you are reading. The overlay gate notices
+and, while the menu has the screen, rests the title's keyboard, controller and mouse and stands
+frame generation aside - a menu page changes what is on screen without the title's motion vectors
+saying so, which shows as flicker in the generated frames. Both return when the menu closes.
+
+| Switch | Default and choices |
+| --- | --- |
+| `LARP_OVERLAY_GATE` | On by default. `0` lets the game keep playing behind an open menu. |
+| `LARP_OVERLAY_FG` | On by default. `0` keeps frame generation running through the menu. |
+| `LARP_OVERLAY_DIAG` | Off by default. `1` logs each window found in front, to name a menu the gate does not yet match. |
+| `LARP_OVERLAY_HOLD_MS` | `30`. How long the hold runs on after the menu was last seen, 1 to 10000. Raise it if the input comes back in the middle of a page. |
+| `LARP_OVERLAY_WINDOW` | Extra window-class names to treat as the overlay, separated by commas. |
+
+### Frame generation's report
+
+`LARP_SLFG_LINE=1` prints one line every 5 seconds saying how many presents frame generation was
+tagged on, how many carried a hudless colour and an interface buffer, how many had no camera, and
+how many frames DLSS-G actually showed. The line prints itself whenever a window looks wrong even
+without the switch. See [design/FG-FLICKER-AND-OVERLAY-T15.md](design/FG-FLICKER-AND-OVERLAY-T15.md).
 
 ### Display and overlay switches
 

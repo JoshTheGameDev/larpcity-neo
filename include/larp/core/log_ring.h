@@ -94,7 +94,7 @@ class LogRing {
       return;
     }
     const usize n = line.size() < kText ? line.size() : kText;
-    std::memcpy(slot.text, line.data(), n);
+    if (n != 0) std::memcpy(slot.text, line.data(), n);
     slot.len = static_cast<u32>(n);
     slot.seq.store(2 * number + 2, std::memory_order_release);
   }

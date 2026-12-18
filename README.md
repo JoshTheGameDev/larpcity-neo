@@ -129,6 +129,34 @@ All Agility SDK optimizations are gated behind opt-in switches (off by default) 
 
 </details>
 
+<details>
+<summary>Upstream development settings for comparisons</summary>
+
+These settings apply to the current development source. Change one setting at a time and record the GPU, driver and cache state. Leave the variable unset to restore its default.
+
+| Environment setting | What to compare |
+| --- | --- |
+| `LARP_NEO_GEOMETRY_WHOLE=1` | Try whole streamed geometry buffers on cards with at least 14 GiB of dedicated memory. Neo checks the current budget and can fall back to tiled allocation. This can increase memory use. |
+| `LARP_SHADER_OPT=grouped` | Group translation retries for complex shaders. Compare preparation time with equivalent caches. |
+| `LARP_HEAP_SCATTER=1` | Use a compute queue for uploads and batch eligible graphics heap writes. Compare CPU submission time, GPU gaps, frame times and matching images. Compute uploads can compete with rendering. Leave unset for the standard copy queue. |
+| `LARP_COMPACT_HALF=1` | Use a shorter integer sequence to round 32-bit values to 16-bit floats. Arithmetic precision stays the same. Allow shaders to recompile, then compare GPU frame times and matching images with warm caches. |
+| `LARP_FAST_LEGACY_MUL=1` | Diagnostic for NVIDIA only: translate console legacy multiplies (`0 × anything = 0`) as plain multiplies. This is not exact: `0 × inf` and `0 × NaN` give NaN, which can show as black or flickering pixels. Allow shaders to recompile, then compare GPU frame times and check images closely. |
+| `LARP_BUFFER_HEAP_MB=128` | NVIDIA adapters with up to 8 GiB use 32 MiB blocks by default. Select `32`, `64` or `128` to compare. Other adapters still default to 128 MiB. |
+| `LARP_COMPACT_TEXHEAPS=0` | NVIDIA adapters with up to 8 GiB and Tier 2 support now share compact texture heaps automatically. Use `0` for separate 64 MiB pools, `1` for compact separate pools or `shared` to request sharing on Tier 2. |
+| `LARP_HEAP_FIRST_LANE=0` | On AMD, Neo reads uniform pixel shader descriptor indices from the first active lane by default. Set this to `0` in `bin/neo-switches.txt` to compare with the earlier behavior. |
+| `LARP_D3D12_DRED=1` | Request Direct3D breadcrumbs and page fault information before device creation. Use this for a device loss report. Recording can affect performance. |
+| `LARP_HEAP_NONUNIFORM=0` | Disable the RX 6000 compute workaround for comparison. It preserves per-lane descriptor selection in one compute shader on identified RDNA 2 cards. |
+| `LARP_DXIL_LAYOUT=original` | Compare the earlier shader metadata on AMD, Intel or an NVIDIA device reporting a maximum wave size of 32 or 64. |
+| `LARP_NO_LIVE_QUADS=all` | Discard pixels early. This is the default on native Windows with Intel graphics. Use `0` to disable it or a comma-separated list of 16-digit hexadecimal program hashes to target specific programs. Compare foliage and cutout edges. |
+| `LARP_COMMITTED_GUARD=1` | Read committed triangle data only for a triangle hit. Native Windows on Intel enables this by default. Use `0` to compare. |
+| `LARP_EXPOSURE_WAIT=1` | Order the histogram and metering passes. Intel defaults to both waits on native Windows and the histogram wait under Wine. Use `0` to disable both. |
+| `LARP_D3D12_DRED_NUMERIC=1` | With `LARP_D3D12_DRED=1`, omit object names from the device removal diagnostic block. Other parts of the log can still contain personal information. |
+| `LARP_FRAME_INTERVALS=1` | Log title frame intervals, intervals between successful swap chain present returns and time spent creating NGX features. CPU timestamps do not measure display scanout. |
+| `LARP_NEO_EPOCH_WATCH=1` | Try the two-level map for tracking writes to memory pages. It can speed up dense synthetic workloads and use more memory for sparse writes. Check both time and memory use. |
+| `LARP_OPT_RECORD_PRIORITY=ab` | Compare command recording with and without a priority change in alternating windows. Neo restores the saved priorities of eligible workers between windows. Use [the performance report](tools/neo_perf_report.py) to compare complete pairs. |
+
+</details>
+
 ---
 
 ## Building & Verification

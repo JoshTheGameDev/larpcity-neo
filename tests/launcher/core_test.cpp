@@ -731,6 +731,59 @@ TEST(launcher_apply_plan_shows_the_players_values_against_the_advice) {
   CHECK(changes[0].possible && changes[1].possible);
 }
 
+TEST(launcher_apply_plan_keeps_the_mode_cover_when_the_mode_is_already_in_the_file) {
+  const PcReport report = *report_of_file(test::fixture("recommended-settings.txt"));
+  const std::string settings_text = test::fixture("settings.ini");
+  // What Apply leaves after the mode and the options are accepted: the same report opened again.
+  Ini options = Ini::parse("frame_rate = 60\npreload_threads = auto\ngraphics_mode = low\n");
+  std::vector<Change> changes = plan_apply(report, options, Ini::parse(settings_text), true, Flavor::Nvidia);
+  REQUIRE(changes.size() == 3);
+  CHECK(changes[0].key == "resolution" && changes[0].by_mode && !changes[0].ticked);
+  CHECK(changes[1].key == "upscaler_mode" && !changes[1].by_mode && changes[1].ticked);
+  CHECK(changes[2].key == "texture_detail" && !changes[2].by_mode && changes[2].ticked);
+
+  // The check of a later start names no mode when the file's mode already suits it.
+  PcReport current = report;
+  std::erase_if(current.items, [](const AdviceItem& item) {
+    return item.where == Where::OptionsIni && item.key == "graphics_mode";
+  });
+  changes = plan_apply(current, options, Ini::parse(settings_text), true, Flavor::Nvidia);
+  REQUIRE(changes.size() == 3);
+  CHECK(changes[0].key == "resolution" && changes[0].by_mode && !changes[0].ticked);
+
+  // A mode the player chose that differs from the recommendation still covers nothing.
+  options.set("graphics_mode", "lowest");
+  changes = plan_apply(report, options, Ini::parse(settings_text), true, Flavor::Nvidia);
+  REQUIRE(changes.size() == 4);
+  CHECK(changes[0].key == "graphics_mode" && !changes[0].ticked);
+  CHECK(changes[1].key == "resolution" && !changes[1].by_mode && changes[1].ticked);
+}
+
+TEST(launcher_apply_plan_does_not_cover_a_value_the_mode_does_not_supply) {
+  PcReport stale = *report_of_file(test::fixture("recommended-settings.txt"));
+  std::erase_if(stale.items, [](const AdviceItem& item) {
+    return item.where == Where::OptionsIni && item.key == "graphics_mode";
+  });
+  for (AdviceItem& item : stale.items)
+    if (item.where == Where::SettingsIni && item.key == "resolution") item.value = "1280x720";
+  const Ini options = Ini::parse("frame_rate = 60\npreload_threads = auto\ngraphics_mode = low\n");
+  const std::vector<Change> changes =
+      plan_apply(stale, options, Ini::parse(test::fixture("settings.ini")), true, Flavor::Nvidia);
+  REQUIRE(changes.size() == 3);
+  CHECK(changes[0].key == "resolution" && !changes[0].by_mode && changes[0].ticked);
+}
+
+TEST(launcher_apply_plan_ignores_an_unsupported_mode_in_the_file) {
+  PcReport odd = *report_of_file(test::fixture("recommended-settings.txt"));
+  for (AdviceItem& item : odd.items)
+    if (item.where == Where::OptionsIni && item.key == "graphics_mode") item.value = "ultra";
+  const Ini options = Ini::parse("frame_rate = 60\npreload_threads = auto\ngraphics_mode = ultra\n");
+  const std::vector<Change> changes =
+      plan_apply(odd, options, Ini::parse(test::fixture("settings.ini")), true, Flavor::Nvidia);
+  REQUIRE(changes.size() == 3);
+  CHECK(changes[0].key == "resolution" && !changes[0].by_mode && changes[0].ticked);
+}
+
 TEST(launcher_apply_changes_only_the_ticked_lines) {
   const PcReport report = *report_of_file(test::fixture("recommended-settings.txt"));
   const std::string options_text = "; mine\r\nframe_rate = 60\r\npreload_threads = high ; shipped\r\ngraphics_mode = default\r\n";

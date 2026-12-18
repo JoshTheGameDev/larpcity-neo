@@ -616,6 +616,36 @@ TEST(launcher_failed_writes_remain_visible_and_can_be_retried) {
   CHECK(shows(Page::Play, L"launcher.ini.tmp"));
 }
 
+TEST(launcher_this_pc_shows_coverage_from_the_validated_change) {
+  const test::Folder folder("this-pc-coverage");
+  const Path root = folder.path() / L"LarpNeo";
+  make_package(root);
+  test::put(settings_path(root), test::fixture("settings.ini"));
+  test::put(root / L"recommended-settings.txt", test::fixture("recommended-settings.txt"));
+  App app(root, {});
+  app.load();
+  REQUIRE(app.s.report.has_value());
+  const auto resolution_note = [&]() {
+    app.s.page = Page::ThisPc;
+    const ui::View view = app.view();
+    for (const ui::Item& item : view.items)
+      if (item.kind == ui::Kind::Fact && item.text == L"settings.ini" &&
+          item.note.starts_with(L"resolution = 1920x1080"))
+        return item.note;
+    return std::wstring();
+  };
+  const std::wstring covered = resolution_note();
+  REQUIRE(!covered.empty());
+  CHECK(covered.find(L"The graphics mode gives this by itself.") != std::wstring::npos);
+
+  test::put(root / L"options.ini",
+            "frame_rate = 60\r\npreload_threads = high\r\ngraphics_mode = lowest\r\n");
+  app.load();
+  const std::wstring not_covered = resolution_note();
+  REQUIRE(!not_covered.empty());
+  CHECK(not_covered.find(L"The graphics mode gives this by itself.") == std::wstring::npos);
+}
+
 TEST(launcher_advanced_settings_are_opt_in_and_respect_manual_switches) {
   const test::Folder folder("advanced");
   const Path root = folder.path() / L"LarpNeo";

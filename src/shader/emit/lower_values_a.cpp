@@ -707,6 +707,8 @@ V Lower::legacy_mul(const ir::Inst& inst, V a, V b) {
   const usize c = cur_;
   if (same_fsrc(inst, 0, 1)) return s_.m.bin(c, Bin::Mul, a, a);
   const V m = s_.m.bin(c, Bin::Mul, a, b);
+  // LARP_FAST_LEGACY_MUL: measure what the zero tests cost (not exact).
+  if (x_.options.fast_legacy_mul && host_nvidia()) return m;
   const V zero = s_.m.f32_const(0);
   const V az = s_.m.cmp(c, pred::kOeq, a, zero);
   const V bz = s_.m.cmp(c, pred::kOeq, b, zero);

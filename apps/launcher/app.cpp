@@ -245,16 +245,18 @@ void page_this_pc(Build& b, const State& s) {
       }
       // What the file has now, against the recommended value.
       std::string yours = "you have it";
+      bool by_mode = false;
       for (const Change& c : changes) {
         if (c.where != item.where || c.key != item.key) continue;
         yours = !c.possible ? c.blocked
                 : c.yours   ? std::format("you chose {}", c.from)
                             : std::format("now {}", c.from);
+        by_mode = c.by_mode;
         any_change = any_change || c.possible;
       }
       b.fact(where_name(item.where),
              std::format("{} = {}  ({})\n{}.{}", item.key, item.value, yours, item.why,
-                         item.by_mode ? " The graphics mode gives this by itself." : ""));
+                         by_mode ? " The graphics mode gives this by itself." : ""));
     }
     b.button("apply:open", "Apply recommended…", any_change && s.run != Run::Running && !copying);
     if (live_check_built())

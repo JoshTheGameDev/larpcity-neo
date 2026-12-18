@@ -19,19 +19,6 @@ constexpr Entry kSwitches[] = {
     {"LARP_NEO_CARD_TRIM", "1", "no streamed texture is kept for later while the card is over its target"},
 };
 
-constexpr Entry kLowSettings[] = {
-    {"resolution", "1920x1080", "targets sized by the output take less of the card's memory"},
-    {"frame_rate", "30", "an even 30 rather than an uneven 40"},
-};
-
-constexpr Entry kLowestSettings[] = {
-    {"resolution", "1280x720", "targets sized by the output take less of the card's memory"},
-    {"frame_rate", "30", "an even 30 rather than an uneven 40"},
-    {"texture_detail", "1 level down", "streamed textures take about a quarter of the memory"},
-    {"rt_dynamic_shadows", "off", "fewer ray-traced shadows"},
-    {"bvh_quality", "low", "smaller ray-tracing structures"},
-};
-
 std::string_view trimmed(std::string_view v) noexcept {
   const auto space = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
   while (!v.empty() && space(v.front())) v.remove_prefix(1);
@@ -100,8 +87,8 @@ std::span<const Entry> switches(Mode mode) noexcept {
 
 std::span<const Entry> settings(Mode mode) noexcept {
   switch (mode) {
-    case Mode::Low: return kLowSettings;
-    case Mode::Lowest: return kLowestSettings;
+    case Mode::Low: return presets::kLowSettings;
+    case Mode::Lowest: return presets::kLowestSettings;
     case Mode::Default: break;
   }
   return {};

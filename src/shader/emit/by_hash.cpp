@@ -358,6 +358,11 @@ std::array<u8, 32> rules_digest(const NativeProgram* program, std::optional<u64>
     tag(22);
     any = true;
   }
+  if (options.fast_legacy_mul) {
+    tag(32);  // Plain multiplies for legacy products, on NVIDIA only.
+    f.bool_(host_nvidia());
+    any = true;
+  }
   if (options.compact_half) {
     tag(31);  // Compact half packs the exponent before rounding.
     any = true;

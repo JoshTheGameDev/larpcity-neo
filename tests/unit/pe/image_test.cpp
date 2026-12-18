@@ -92,7 +92,9 @@ TEST(pe_truncation_and_corruption_are_errors) {
 // checked against SizeOfImage.
 namespace {
 constexpr u64 kImageBase = 0x140'000'000;
-constexpr usize kSectionHeader = 0x188, kOptionalHeader = 0x98, kTlsDirectory = kOptionalHeader + 112 + 9 * 8;
+constexpr usize kSectionHeader = 0x188, kOptionalHeader = 0x98,
+                kExportDirectory = kOptionalHeader + 112, kImportDirectory = kOptionalHeader + 112 + 8,
+                kTlsDirectory = kOptionalHeader + 112 + 9 * 8;
 
 template <class T>
 void put(std::vector<u8>& d, usize at, T v) {
@@ -130,6 +132,73 @@ std::vector<u8> pe_with_tls_callback(u64 first_callback_va) {
   put<u32>(d, kSectionHeader + 36, 0x6000'0020);  // code, execute, read
   put<u64>(d, 0x200 + 24, kImageBase + 0x1100);  // AddressOfCallbacks: file offset 0x300
   put<u64>(d, 0x300, first_callback_va);
+  return d;
+}
+
+std::vector<u8> pe_with_export() {
+  std::vector<u8> d(0x400, 0);
+  d[0] = 'M';
+  d[1] = 'Z';
+  put<u32>(d, 0x3C, 0x80);
+  std::memcpy(d.data() + 0x80, "PE\0\0", 4);
+  put<u16>(d, 0x84, pe::kMachineAmd64);
+  put<u16>(d, 0x86, 1);
+  put<u16>(d, 0x94, 240);
+  const usize opt = kOptionalHeader;
+  put<u16>(d, opt, 0x20B);
+  put<u64>(d, opt + 24, kImageBase);
+  put<u32>(d, opt + 32, 0x1000);
+  put<u32>(d, opt + 36, 0x200);
+  put<u32>(d, opt + 56, 0x2000);
+  put<u32>(d, opt + 60, 0x200);
+  put<u16>(d, opt + 68, 3);
+  put<u32>(d, opt + 108, 16);
+  put<u32>(d, kExportDirectory, 0x1000);
+  put<u32>(d, kExportDirectory + 4, 0x35);
+  std::memcpy(d.data() + kSectionHeader, ".edata", 6);
+  put<u32>(d, kSectionHeader + 8, 0x1000);
+  put<u32>(d, kSectionHeader + 12, 0x1000);
+  put<u32>(d, kSectionHeader + 16, 0x200);
+  put<u32>(d, kSectionHeader + 20, 0x200);
+  put<u32>(d, kSectionHeader + 36, 0x4000'0040);
+  put<u32>(d, 0x200 + 12, 0x1000 + 0x2C);
+  std::memcpy(d.data() + 0x200 + 0x2C, "test.dll", 9);
+  return d;
+}
+
+std::vector<u8> pe_with_import() {
+  std::vector<u8> d(0x400, 0);
+  d[0] = 'M';
+  d[1] = 'Z';
+  put<u32>(d, 0x3C, 0x80);
+  std::memcpy(d.data() + 0x80, "PE\0\0", 4);
+  put<u16>(d, 0x84, pe::kMachineAmd64);
+  put<u16>(d, 0x86, 1);
+  put<u16>(d, 0x94, 240);
+  const usize opt = kOptionalHeader;
+  put<u16>(d, opt, 0x20B);
+  put<u64>(d, opt + 24, kImageBase);
+  put<u32>(d, opt + 32, 0x1000);
+  put<u32>(d, opt + 36, 0x200);
+  put<u32>(d, opt + 56, 0x2000);
+  put<u32>(d, opt + 60, 0x200);
+  put<u16>(d, opt + 68, 3);
+  put<u32>(d, opt + 108, 16);
+  put<u32>(d, kImportDirectory, 0x1000);
+  put<u32>(d, kImportDirectory + 4, 40);
+  std::memcpy(d.data() + kSectionHeader, ".idata", 7);
+  put<u32>(d, kSectionHeader + 8, 0x1000);
+  put<u32>(d, kSectionHeader + 12, 0x1000);
+  put<u32>(d, kSectionHeader + 16, 0x200);
+  put<u32>(d, kSectionHeader + 20, 0x200);
+  put<u32>(d, kSectionHeader + 36, 0xC000'0040);
+  put<u32>(d, 0x200 + 0, 0x1060);
+  put<u32>(d, 0x200 + 12, 0x1040);
+  put<u32>(d, 0x200 + 16, 0x1070);
+  std::memcpy(d.data() + 0x240, "test.dll", 9);
+  put<u64>(d, 0x260, 0x1080);
+  put<u16>(d, 0x280, 0);
+  std::memcpy(d.data() + 0x282, "Func", 5);
   return d;
 }
 }  // namespace
@@ -202,6 +271,27 @@ TEST(pe_tls_in_a_section_with_virtual_size_zero_parses) {
   REQUIRE(r->tls.has_value());
   REQUIRE(r->tls->callback_vas.size() == 1);
   CHECK(r->tls->callback_vas[0] == kImageBase + 0x1200);
+}
+
+TEST(pe_export_in_a_section_with_virtual_size_zero_parses) {
+  Arena a;
+  auto d = pe_with_export();
+  put<u32>(d, kSectionHeader + 8, 0);
+  const auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(r.has_value());
+  CHECK(r->export_name == "test.dll");
+}
+
+TEST(pe_import_in_a_section_with_virtual_size_zero_parses) {
+  Arena a;
+  auto d = pe_with_import();
+  put<u32>(d, kSectionHeader + 8, 0);
+  const auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(r.has_value());
+  REQUIRE(r->imports.size() == 1);
+  CHECK(r->imports[0].dll == "test.dll");
+  REQUIRE(r->imports[0].entries.size() == 1);
+  CHECK(r->imports[0].entries[0].symbol.name == "Func");
 }
 
 TEST(pe_section_extent_past_image_is_rejected) {

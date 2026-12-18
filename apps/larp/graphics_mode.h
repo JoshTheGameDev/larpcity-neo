@@ -24,6 +24,7 @@
 
 #include "larp/core/base.h"
 #include "larp/hle/settings.h"
+#include "../common/graphics_presets.h"
 
 namespace larp::app::gfxmode {
 
@@ -36,12 +37,7 @@ enum class Mode : u8 { Default, Low, Lowest };
 // word is Default too, with `unknown` set.
 [[nodiscard]] Mode parse(std::optional<std::string_view> value, bool* unknown = nullptr) noexcept;
 
-// One default of a mode: a variable or a settings key, its value, and why in a few words.
-struct Entry {
-  std::string_view name;
-  std::string_view value;
-  std::string_view why;
-};
+using Entry = presets::Setting;
 // The variables a mode sets where they are unset. None for Default.
 [[nodiscard]] std::span<const Entry> switches(Mode mode) noexcept;
 // The settings.ini values a mode gives where the file leaves the option at `default`. None for Default.

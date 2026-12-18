@@ -2,12 +2,27 @@
 
 #include <format>
 
+#include "../common/graphics_presets.h"
+
 namespace larp::launcher {
 
 namespace {
 
 constexpr std::string_view kYouHave = " (you have ";
 constexpr std::string_view kByMode = ". The graphics mode gives this by itself";
+
+bool preset_supplies(std::string_view mode, std::string_view key, std::string_view value) {
+  if (same_text(mode, "low")) {
+    for (const presets::Setting& setting : presets::kLowSettings)
+      if (setting.name == key && same_text(setting.value, value)) return true;
+    return false;
+  }
+  if (same_text(mode, "lowest")) {
+    for (const presets::Setting& setting : presets::kLowestSettings)
+      if (setting.name == key && same_text(setting.value, value)) return true;
+  }
+  return false;
+}
 
 // `; why (you have X). The graphics mode gives ...` of a line to copy.
 void read_reason(std::string_view comment, AdviceItem& item) {
@@ -129,6 +144,19 @@ std::vector<Change> plan_apply(const PcReport& report, const Ini& options, const
   const std::vector<OptionKey> keys = option_keys(flavor);
   std::vector<Change> out;
   bool mode_applied = false;
+  std::string active_mode;
+  bool have_mode_item = false;
+  for (const AdviceItem& item : report.items)
+    if (item.where == Where::OptionsIni && item.key == "graphics_mode") have_mode_item = true;
+  // A report with no mode recommendation was made with the file's own mode already in effect.
+  if (!have_mode_item) {
+    if (const std::optional<std::string> mode = options.get("graphics_mode")) {
+      const std::string current = lower(*mode);
+      mode_applied = (same_text(current, "low") || same_text(current, "lowest")) &&
+                     option_valid(flavor, "graphics_mode", current);
+      if (mode_applied) active_mode = current;
+    }
+  }
   // options.ini first: whether the mode is applied decides what the mode covers in settings.ini.
   for (const Where where : {Where::OptionsIni, Where::SettingsIni}) {
     for (const AdviceItem& item : report.items) {
@@ -150,7 +178,15 @@ std::vector<Change> plan_apply(const PcReport& report, const Ini& options, const
         }
         const std::optional<std::string> has = options.get(item.key);
         c.from = lower(has.value_or(std::string(known->shipped)));
-        if (c.from == lower(c.to)) continue;
+        if (c.from == lower(c.to)) {
+          // A mode the file already has is as applied as one ticked for this Apply.
+          if (c.key == "graphics_mode" && lower(c.to) != "default" &&
+              option_valid(flavor, "graphics_mode", lower(c.to))) {
+            mode_applied = true;
+            active_mode = lower(c.to);
+          }
+          continue;
+        }
         if (!option_valid(flavor, item.key, lower(c.to))) {
           c.possible = false;
           c.blocked = "this package's launchers do not take that value";
@@ -159,7 +195,10 @@ std::vector<Change> plan_apply(const PcReport& report, const Ini& options, const
         }
         c.yours = c.from != known->shipped;
         c.ticked = !c.yours;
-        if (c.key == "graphics_mode" && c.ticked) mode_applied = true;
+        if (c.key == "graphics_mode" && c.ticked) {
+          mode_applied = true;
+          active_mode = lower(c.to);
+        }
       } else {
         const std::optional<std::string> has = have_settings ? settings.get(item.key) : std::nullopt;
         c.from = has.value_or("default");
@@ -172,7 +211,7 @@ std::vector<Change> plan_apply(const PcReport& report, const Ini& options, const
           c.blocked = "this build's settings.ini has no such key";
         } else {
           c.yours = !same_text(c.from, "default");
-          c.by_mode = item.by_mode && mode_applied;
+          c.by_mode = item.by_mode && mode_applied && preset_supplies(active_mode, item.key, item.value);
           c.ticked = !c.yours && !c.by_mode;
         }
       }

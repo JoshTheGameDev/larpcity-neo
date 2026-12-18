@@ -356,9 +356,22 @@ TEST(log_ring_delayed_line_does_not_overwrite_a_newer_one) {
   for (usize i = 0; i < LogRing::kLines; ++i) ring.note(ring_line(1, static_cast<unsigned>(i)));
   log_ring_detail::TestAccess::write(ring, delayed, "delayed");
   std::vector<std::string> got;
-  CHECK(ring.read([&](u64, std::string_view line) { got.emplace_back(line); }) == LogRing::kLines);
+  const usize given = ring.read([&](u64, std::string_view line) { got.emplace_back(line); });
+  CHECK(given == LogRing::kLines);
   REQUIRE(!got.empty());
   CHECK(got.back() == ring_line(1, static_cast<unsigned>(LogRing::kLines - 1)));
+}
+
+TEST(log_ring_takes_an_empty_line) {
+  static LogRing ring;
+  ring.note(std::string_view{});
+  ring.note("after");
+  std::vector<std::string> got;
+  const usize given = ring.read([&](u64, std::string_view line) { got.emplace_back(line); });
+  CHECK(given == 2);
+  REQUIRE(got.size() == 2);
+  CHECK(got[0].empty());
+  CHECK(got[1] == "after");
 }
 
 TEST(log_ring_many_writers_and_a_reader) {
@@ -366,10 +379,15 @@ TEST(log_ring_many_writers_and_a_reader) {
   constexpr unsigned kThreads = 8, kEach = 20000;
   std::atomic<bool> done{false};
   std::atomic<u64> read_lines{0}, torn{0};
-  // A reader the whole time, as a crash report on another thread would be:
-  // every line it is given is a whole one, and their numbers rise.
+  // A reader nearly the whole time, as a crash report on another thread would
+  // be: every line it is given is a whole one, and their numbers rise. It
+  // stops before the last lines: a writer that meets it copying a slot lets
+  // its line go, and read() starts at the oldest line, the slot the writers
+  // take next: with a reader to the end, how many of the last kLines lines
+  // are let go has no bound.
+  constexpr u64 kReadUntil = u64{kThreads} * kEach - 4 * LogRing::kLines;
   std::thread reader([&] {
-    while (!done.load()) {
+    while (!done.load() && ring.noted() < kReadUntil) {
       u64 last = 0;
       bool any = false;
       ring.read([&](u64 number, std::string_view line) {

@@ -31,6 +31,7 @@ using Words = std::vector<u32>;
 
 constexpr Options kCompact{.compact_half = true};
 constexpr Options kFast{.fast_minmax = true};
+constexpr Options kLegacy{.fast_legacy_mul = true};
 constexpr Options kCounts{.mesh_counts = true};
 constexpr Options kConvert{.native_f16 = true, .supports_f16 = true, .convert_half = true};
 constexpr Options kNative{.native_f16 = true, .supports_f16 = true};
@@ -177,7 +178,7 @@ TEST(translation_lds_group_bounds) {
 
 TEST(translation_option_keys) {
   std::set<std::array<u8, 32>> keys;
-  for (const auto options : {Options{}, Options{.table_bounds = true}, kCompact, kFast, kCounts, kNative, kConvert, Options{.sdk_layout = true},
+  for (const auto options : {Options{}, Options{.table_bounds = true}, kCompact, kFast, kLegacy, kCounts, kNative, kConvert, Options{.sdk_layout = true},
                              Options{.native_f16 = true}}) {
     const auto digest = em::by_hash::detail::rules_digest(nullptr, {}, 0, false, em::by_hash::scoped_digests(),
                                                           nullptr, &options);
@@ -225,6 +226,40 @@ TEST(translation_minmax) {
       golden("max_on", fast);
     }
   }
+}
+
+TEST(translation_fast_legacy_mul) {
+  struct Restore {
+    em::HostVendor vendor = em::host_vendor();
+    ~Restore() { em::set_host_vendor(vendor); }
+  } restore;
+  const auto digest = [] {
+    return em::by_hash::detail::rules_digest(nullptr, {}, 0, false, em::by_hash::scoped_digests(), nullptr, &kLegacy);
+  };
+  em::set_host_nvidia(false);
+  const auto other = digest();
+  // v_mul_legacy_f32 v2, v0, v1 and v_mac_legacy_f32 v2, v0, v1.
+  for (u32 op : {0x0e04'0300u, 0x0c04'0300u}) {
+    const Words program{op};
+    em::set_host_nvidia(false);
+    const auto exact = translate(program, {});
+    // Off, or on another host: the zero tests stay (`Lower::legacy_mul`).
+    CHECK(translate(program, kLegacy) == exact);
+    instructions(exact, "fcmp oeq", "binary.f32(");
+    em::set_host_nvidia(true);
+    CHECK(digest() != other);
+    CHECK(translate(program, {}) == exact);
+    const auto fast = translate(program, kLegacy);
+    CHECK(fast != exact);
+    instructions(fast, "fmul float", "fcmp oeq");
+    if (op == 0x0e04'0300u) {
+      golden("legacy_mul_off", exact);
+      golden("legacy_mul_on", fast);
+    }
+  }
+  // A source times itself is already the plain product either way.
+  const Words square{0x0e04'0100u};  // v_mul_legacy_f32 v2, v0, v0
+  CHECK(translate(square, kLegacy) == translate(square, {}));
 }
 
 TEST(translation_mesh_counts) {

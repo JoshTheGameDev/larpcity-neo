@@ -45,7 +45,7 @@ struct Source {
 
 // Global translator switches. LARP_NO_LIVE_QUADS is keyed separately by
 // rules_for, so selecting a pixel program leaves unrelated entries usable.
-inline constexpr std::array<std::string_view, 12> kSwitches = {
+inline constexpr std::array<std::string_view, 13> kSwitches = {
     "LARP_TABLE_BOUNDS",
     "LARP_DXIL_LAYOUT",
     "LARP_WIDE_SMEM",
@@ -58,6 +58,7 @@ inline constexpr std::array<std::string_view, 12> kSwitches = {
     "LARP_ROOT_CBV",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
+    "LARP_FAST_LEGACY_MUL",
 };
 
 namespace emit {
@@ -162,6 +163,9 @@ struct TranslationOptions {
   bool direct_words = false;  // Put fixed descriptor entries in user data.
   bool heap_first_lane = false;  // Scalarize uniform pixel shader heap indices.
   bool rdna2_heap_fix = false;
+  // A diagnostic: `v_*_legacy_f32` products as a plain multiply on NVIDIA
+  // (`0 × inf` and `0 × NaN` give NaN, and a zero keeps its sign).
+  bool fast_legacy_mul = false;
   // iceboerg00/larp-amd #13. This compute program joins per-lane indices
   // behind a branch. Only its nonconstant handles need the divergent bit.
   [[nodiscard]] constexpr bool divergent_heap_for(HwStage stage, u64 hash) const noexcept {

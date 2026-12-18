@@ -201,8 +201,18 @@ std::string_view copy_lossy(Arena& arena, View s) noexcept {
 }
 
 // ---------------------------------------------------------------------------
+// Section extents: a zero VirtualSize falls back to SizeOfRawData (the COFF
+// convention). The mapped extent is VirtualSize; the file-backed extent is
+// capped by SizeOfRawData, since raw padding past VirtualSize is not mapped.
+// ---------------------------------------------------------------------------
+
+u32 mapped_size(const Section& s) noexcept { return s.virtual_size == 0 ? s.file_size : s.virtual_size; }
+
+u32 file_backed_size(const Section& s) noexcept { return std::min(mapped_size(s), s.file_size); }
+
+// ---------------------------------------------------------------------------
 // object::read::pe::SectionTable lookups (object_pe_section.rs).
-// A section's file range is (PointerToRawData, min(VirtualSize, SizeOfRawData)).
+// A section's file range is (PointerToRawData, file_backed_size).
 // A section that fails any step is skipped and the search goes on (find_map).
 // ---------------------------------------------------------------------------
 
@@ -216,25 +226,9 @@ std::optional<View> pe_data_at(std::span<const Section> secs, View file, u32 va)
   for (const Section& s : secs) {
     if (va < s.rva) continue;
     const u32 off = va - s.rva;
-    const u32 size = std::min(s.virtual_size, s.file_size);
+    const u32 size = file_backed_size(s);
     if (off >= size) continue;                           // must be inside, not at the end
     if (s.file_offset > 0xFFFFFFFFu - off) continue;     // checked_add overflow
-    if (const auto b = bytes_at(file, u64{s.file_offset} + off, u64{size} - off)) return b;
-  }
-  return std::nullopt;
-}
-
-// The file data from `va` to the end of its section, mapped as
-// ImageInfo::rva_to_file_offset maps it: a section whose VirtualSize is 0 is
-// backed by its SizeOfRawData (upstream #5386). pe_data_at maps nothing of
-// such a section.
-std::optional<View> file_data_at(std::span<const Section> secs, View file, u32 va) noexcept {
-  for (const Section& s : secs) {
-    if (va < s.rva) continue;
-    const u32 off = va - s.rva;
-    const u32 size = s.virtual_size == 0 ? s.file_size : std::min(s.virtual_size, s.file_size);
-    if (off >= size) continue;
-    if (s.file_offset > 0xFFFFFFFFu - off) continue;
     if (const auto b = bytes_at(file, u64{s.file_offset} + off, u64{size} - off)) return b;
   }
   return std::nullopt;
@@ -245,7 +239,7 @@ std::optional<SecData> pe_data_containing(std::span<const Section> secs, View fi
   for (const Section& s : secs) {
     if (va < s.rva) continue;
     const u32 off = va - s.rva;
-    const u32 size = std::min(s.virtual_size, s.file_size);
+    const u32 size = file_backed_size(s);
     if (off >= size) continue;
     if (const auto b = bytes_at(file, s.file_offset, size)) return SecData{*b, s.rva};
   }
@@ -601,7 +595,7 @@ Result<void> parse_tls(ImageInfo& info, View file, Arena& arena) noexcept {
   const DataDir d = info.dirs[kDirTls];
   if (d.rva == 0) return {};  // the directory size is not consulted
 
-  const auto tls = file_data_at(info.sections, file, d.rva);
+  const auto tls = pe_data_at(info.sections, file, d.rva);
   if (!tls) return err(Errc::Malformed);  // "TLS directory outside of sections"
   const auto cb = rd<u64>(*tls, 24);      // TLS64_ADDRESS_OF_CALLBACKS
   if (!cb) return err(Errc::Malformed);   // "truncated TLS directory"
@@ -620,7 +614,7 @@ Result<void> parse_tls(ImageInfo& info, View file, Arena& arena) noexcept {
   if (*cb != 0) {
     const auto array_rva = va_to_rva(*cb, info.image_base);
     if (!array_rva) return err(Errc::Malformed);  // "VA 0x{va:x} is outside the image"
-    const auto array = file_data_at(info.sections, file, *array_rva);
+    const auto array = pe_data_at(info.sections, file, *array_rva);
     if (!array) return err(Errc::Malformed);      // "TLS callback array outside of sections"
     std::vector<u64> cbs;
     const usize slots = std::min<usize>(array->size() / 8, kMaxTlsCallbacks);
@@ -692,10 +686,7 @@ std::optional<u32> ImageInfo::rva_to_file_offset(u32 rva) const noexcept {
   for (const Section& s : sections) {
     if (rva < s.rva) continue;
     const u32 delta = rva - s.rva;
-    // Raw data may be padded past the virtual size; that padding is not
-    // part of the section in memory.
-    const u32 backed = s.virtual_size == 0 ? s.file_size : (s.virtual_size < s.file_size ? s.virtual_size : s.file_size);
-    if (delta >= backed) continue;
+    if (delta >= file_backed_size(s)) continue;
     if (s.file_offset > 0xFFFFFFFFu - delta) continue;  // offset near 4 GiB: overflow
     return s.file_offset + delta;
   }
@@ -704,8 +695,7 @@ std::optional<u32> ImageInfo::rva_to_file_offset(u32 rva) const noexcept {
 
 const Section* ImageInfo::section_of(u32 rva) const noexcept {
   for (const Section& s : sections) {
-    const u32 span = s.virtual_size ? s.virtual_size : s.file_size;
-    if (rva >= s.rva && rva - s.rva < span) return &s;
+    if (rva >= s.rva && rva - s.rva < mapped_size(s)) return &s;
   }
   return nullptr;
 }
@@ -795,12 +785,10 @@ Result<ImageInfo> ImageInfo::parse(std::span<const u8> file, Arena& arena) noexc
     s.characteristics = field<u32>(*sh, 36);
     secs.push_back(s);
   }
-  // validate_section_ranges: as rva_to_file_offset, raw padding beyond a
-  // nonzero VirtualSize is not mapped, while a zero VirtualSize falls back to
-  // SizeOfRawData.
+  // validate_section_ranges: the mapped extent is VirtualSize, falling back to
+  // SizeOfRawData when VirtualSize is zero.
   for (const Section& s : secs) {
-    const u32 mapped = s.virtual_size == 0 ? s.file_size : s.virtual_size;
-    const u64 end = u64{s.rva} + mapped;
+    const u64 end = u64{s.rva} + mapped_size(s);
     if (end > 0xFFFFFFFFULL) return err(Errc::Malformed);    // "section {} RVA range ... overflows"
     if (end > info.size_of_image) return err(Errc::Malformed);  // "section {} RVA range ... exceeds SizeOfImage"
   }

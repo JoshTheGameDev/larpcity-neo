@@ -326,6 +326,8 @@ TranslationOptions translation_options() {
   result.convert_half = convert;
   result.supports_f16 = requested.native_f16 && g_host_native_f16.load(std::memory_order_relaxed);
   static const bool compact = env("LARP_COMPACT_HALF") == "1";
+  static const bool fast_legacy = env("LARP_FAST_LEGACY_MUL") == "1";
+  result.fast_legacy_mul = fast_legacy;
   static const bool wide = env("LARP_WIDE_SMEM") == "1";
   static const bool bounds = env("LARP_TABLE_BOUNDS") == "1";
   result.table_bounds = bounds;

@@ -296,7 +296,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 436886998103573 made, bound as depth 589759686101597 times, cleared as depth 947997885800902 times, unordered views refused 598374596251729 times; depth twins: 88562013407661 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 69
 I 0.3 fps, 3667.9 ms/frame (0.4 ms preparing: copies 0.1 ms 165450087.2 MB; 0.4 ms on the GPU; 419275954441.9 ms copying back 48263179.7 MB), 3097 draws/frame; dropped per frame: 462 without a host pipeline (0 being made), 160 indirect executions; the card about 63% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -388,7 +388,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 169 times
 I 0.4 fps, 2393.2 ms/frame (0.0 ms preparing: copies 0.3 ms 29913444.5 MB; 0.2 ms on the GPU; 0.1 ms copying back 0.0 MB), 2392 draws/frame; dropped per frame: 28737405311863 without a host pipeline (0 being made), 219422840767618 indirect executions; the card about 54% busy
 I   card memory, the system's count: the card's own in use 914 MB of a budget of 13641 MB, the PC's shared with the card in use 4430 MB of 11951 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -2627,7 +2627,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 702 made, bound as depth 695 times, cleared as depth 450899281056754 times, unordered views refused 75 times; depth twins: 719 alive, 854269314902748 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 754
 I 0.8 fps, 1324.5 ms/frame (0.1 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 75768281416.3 ms copying back 51489463.5 MB), 2834 draws/frame; dropped per frame: 126871087427617 without a host pipeline (414 being made), 95230391814316 indirect executions; the card about 36% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -3335,7 +3335,7 @@ D heap buffer views picked by index per frame: 343.5 passes, 73255161727.1 ms, 0
 D depth textures with unordered access, so far: 28 made, bound as depth 847 times, cleared as depth 637 times, unordered views refused 497748995199708 times; depth twins: 0 alive, 427 depth textures left without one; per frame: twin copies 371.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 62.5; depth planes not given back to a twin, so far: 536834503644132
 I 0.3 fps, 3163.7 ms/frame (297553823062.2 ms preparing: copies 0.2 ms 0.0 MB; 0.4 ms on the GPU; 437628524381.0 ms copying back 0.0 MB), 4065 draws/frame; dropped per frame: 111511321754549 without a host pipeline (285 being made), 333 indirect executions; the card about 74% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -3460,7 +3460,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.5 ms, 38 buffer vie
 D depth textures with unordered access, so far: 426 made, bound as depth 216 times, cleared as depth 339 times, unordered views refused 761 times; depth twins: 0 alive, 466 depth textures left without one; per frame: twin copies 77.0 into depth textures and 103.5 into twins, depth planes drawn from their twins 418517589631741.5; depth planes not given back to a twin, so far: 812813219962364
 I 0.3 fps, 3734.2 ms/frame (312588790672.4 ms preparing: copies 256130322903.9 ms 420807139.4 MB; 0.3 ms on the GPU; 351140409874.2 ms copying back 86164261.0 MB), 2863 draws/frame; dropped per frame: 139742854847853 without a host pipeline (1593713951559 being made), 99536623554884 indirect executions; the card about 55% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -3865,7 +3865,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 428 made, bound as depth 882 times, cleared as depth 0 times, unordered views refused 771793756538382 times; depth twins: 400022905877527 alive, 294 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 25
 I 0.5 fps, 2163.7 ms/frame (0.0 ms preparing: copies 0.0 ms 331436335.2 MB; 0.3 ms on the GPU; 0.0 ms copying back 362972824.8 MB), 2011 draws/frame; dropped per frame: 41487411463672 without a host pipeline (661 being made), 135922666751902 indirect executions; the card about 15% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -5227,7 +5227,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 364 times, cleared as depth 755332480481651 times, unordered views refused 118683819916265 times; depth twins: 0 alive, 789 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 313
 I 0.9 fps, 1167.7 ms/frame (115055158871.0 ms preparing: copies 143359782263.1 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 77249304.8 MB), 2757 draws/frame; dropped per frame: 86447516318355 without a host pipeline (177 being made), 0 indirect executions; the card about 47% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -5924,7 +5924,7 @@ D depth textures with unordered access, so far: 309 made, bound as depth 288 tim
 I 0.7 fps, 1386.6 ms/frame (172849620513.1 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 210925902.4 MB), 2779 draws/frame; dropped per frame: 139703858857158 without a host pipeline (287849509454293 being made), 150135251309321 indirect executions; the card about 74% busy
 I   card memory, the system's count: the card's own in use 13653 MB of a budget of 7412 MB, the PC's shared with the card in use 5200 MB of 392 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -6326,7 +6326,7 @@ D depth textures with unordered access, so far: 15810321118705 made, bound as de
 I 1.3 fps, 761.3 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 0.0 MB), 2720 draws/frame; dropped per frame: 2 without a host pipeline (368874917914722 being made), 22 indirect executions; the card about 24% busy
 I   card memory, the system's count: the card's own in use 6906 MB of a budget of 8312 MB, the PC's shared with the card in use 13455 MB of 7398 MB
 side ReflexLine 0.000000
-side FgLine 7.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -6906,7 +6906,7 @@ D depth textures with unordered access, so far: 328471780390924 made, bound as d
 I 1.2 fps, 802.6 ms/frame (57016739987.0 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 1859 draws/frame; dropped per frame: 0 without a host pipeline (910 being made), 32 indirect executions; the card about 76% busy
 I   card memory, the system's count: the card's own in use 9517 MB of a budget of 1462 MB, the PC's shared with the card in use 15293 MB of 5042 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -7688,7 +7688,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 899 made, bound as depth 0 times, cleared as depth 0 times, unordered views refused 0 times; depth twins: 401 alive, 827 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 695859500907841
 I 0.7 fps, 1372.9 ms/frame (7071004830.4 ms preparing: copies 137016449515.0 ms 0.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 0.0 MB), 2114 draws/frame; dropped per frame: 127 without a host pipeline (596 being made), 0 indirect executions; the card about 59% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -7809,7 +7809,7 @@ D depth textures with unordered access, so far: 239 made, bound as depth 0 times
 I 0.4 fps, 2757.7 ms/frame (0.2 ms preparing: copies 0.0 ms 334242577.4 MB; 0.0 ms on the GPU; 0.3 ms copying back 0.0 MB), 3747 draws/frame; dropped per frame: 30 without a host pipeline (854051867982081 being made), 0 indirect executions; the card about 46% busy
 I   card memory, the system's count: the card's own in use 8202 MB of a budget of 1529 MB, the PC's shared with the card in use 1565 MB of 3935 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -8862,7 +8862,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 454 made, bound as depth 302 times, cleared as depth 577015424755123 times, unordered views refused 840 times; depth twins: 680 alive, 1028985108358864 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 198455399116058
 I 0.7 fps, 1442.3 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 56450945216.8 ms copying back 0.0 MB), 3152 draws/frame; dropped per frame: 106 without a host pipeline (412 being made), 16 indirect executions; the card about 11% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -9481,7 +9481,7 @@ D heap buffer views picked by index per frame: 87408581446557.0 passes, 0.0 ms, 
 D depth textures with unordered access, so far: 0 made, bound as depth 844 times, cleared as depth 0 times, unordered views refused 397903337057823 times; depth twins: 1098481994919254 alive, 454 depth textures left without one; per frame: twin copies 147.3 into depth textures and 43324093966248.7 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 543988797800160
 I 1.2 fps, 811.1 ms/frame (0.2 ms preparing: copies 94549629256.8 ms 0.0 MB; 0.1 ms on the GPU; 85639933464.7 ms copying back 0.0 MB), 3140 draws/frame; dropped per frame: 204 without a host pipeline (772884499254798 being made), 189 indirect executions; the card about 70% busy
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -9878,7 +9878,7 @@ D depth textures with unordered access, so far: 714 made, bound as depth 0 times
 I 0.3 fps, 3387.9 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 74200613149.3 ms copying back 0.0 MB), 2249 draws/frame; dropped per frame: 183 without a host pipeline (800 being made), 19934501303197 indirect executions; the card about 38% busy
 I   card memory, the system's count: the card's own in use 1191 MB of a budget of 2581 MB, the PC's shared with the card in use 2752 MB of 16280 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -10059,7 +10059,7 @@ D depth textures with unordered access, so far: 624 made, bound as depth 396 tim
 I 0.5 fps, 1825.9 ms/frame (0.2 ms preparing: copies 2425045634.5 ms 246791469.9 MB; 220779536702.6 ms on the GPU; 236431873291.3 ms copying back 187513791.5 MB), 1792 draws/frame; dropped per frame: 214 without a host pipeline (503735092086357 being made), 58 indirect executions; the card about 59% busy
 I   card memory, the system's count: the card's own in use 5817 MB of a budget of 15836 MB, the PC's shared with the card in use 6194 MB of 12326 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -11943,7 +11943,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 310485776674756 made, bound as depth 708 times, cleared as depth 836 times, unordered views refused 468 times; depth twins: 88 alive, 17 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 476003917669905
 I 1.1 fps, 888.9 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 156456263.0 MB), 2629 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 36851807473151 indirect executions; the card about 80% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -12089,7 +12089,7 @@ D heap buffer views picked by index per frame: 241662942729381.8 passes, 5854015
 D depth textures with unordered access, so far: 614 made, bound as depth 591 times, cleared as depth 545 times, unordered views refused 144051064154956 times; depth twins: 777 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 123.2 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 432
 I 1.0 fps, 986.3 ms/frame (29363603629.6 ms preparing: copies 116541057068.4 ms 117975117.5 MB; 0.2 ms on the GPU; 154810667840.7 ms copying back 0.0 MB), 2427 draws/frame; dropped per frame: 112444277618435 without a host pipeline (209 being made), 127 indirect executions; the card about 70% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -12537,7 +12537,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 480 times
 I 1.5 fps, 683.8 ms/frame (0.1 ms preparing: copies 0.0 ms 43231349.6 MB; 88817359742.0 ms on the GPU; 0.0 ms copying back 29381745.9 MB), 2736 draws/frame; dropped per frame: 8211371462666 without a host pipeline (1093115884782025 being made), 40189853376517 indirect executions; the card about 43% busy
 I   card memory, the system's count: the card's own in use 14145 MB of a budget of 8671 MB, the PC's shared with the card in use 4283 MB of 8977 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -13205,7 +13205,7 @@ D depth textures with unordered access, so far: 648075123228565 made, bound as d
 I 1.0 fps, 970.4 ms/frame (0.0 ms preparing: copies 0.1 ms 135889509.4 MB; 0.2 ms on the GPU; 123960322828.1 ms copying back 132151525.8 MB), 2384 draws/frame; dropped per frame: 55546381857625 without a host pipeline (566015008722794 being made), 198 indirect executions; the card about 85% busy
 I   card memory, the system's count: the card's own in use 3776 MB of a budget of 8644 MB, the PC's shared with the card in use 3108 MB of 3926 MB
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -13352,7 +13352,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 168762879
 I 0.8 fps, 1268.5 ms/frame (0.1 ms preparing: copies 102700235607.6 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 96135082.1 MB), 2846 draws/frame; dropped per frame: 62 without a host pipeline (462 being made), 5014667950951 indirect executions; the card about 38% busy
 I   card memory, the system's count: the card's own in use 12971 MB of a budget of 15442 MB, the PC's shared with the card in use 16314 MB of 16307 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -13636,7 +13636,7 @@ D depth textures with unordered access, so far: 624 made, bound as depth 492 tim
 I 0.3 fps, 3030.8 ms/frame (0.0 ms preparing: copies 0.1 ms 0.0 MB; 298714941033.2 ms on the GPU; 0.1 ms copying back 229089833.6 MB), 2723 draws/frame; dropped per frame: 290473245009425 without a host pipeline (478 being made), 206329671138693 indirect executions; the card about 93% busy
 I   card memory, the system's count: the card's own in use 10167 MB of a budget of 4823 MB, the PC's shared with the card in use 2462 MB of 13754 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -14785,7 +14785,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 101 made, bound as depth 877225016310591 times, cleared as depth 0 times, unordered views refused 0 times; depth twins: 0 alive, 89 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 95
 I 0.6 fps, 1789.3 ms/frame (0.2 ms preparing: copies 0.0 ms 69080381.0 MB; 0.2 ms on the GPU; 0.2 ms copying back 0.0 MB), 3285 draws/frame; dropped per frame: 217 without a host pipeline (297919379103048 being made), 207 indirect executions; the card about 95% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -15110,7 +15110,7 @@ D depth textures with unordered access, so far: 939 made, bound as depth 918 tim
 I 1.2 fps, 850.2 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 142470195.5 MB), 2208 draws/frame; dropped per frame: 171918430158332 without a host pipeline (391 being made), 22147244865417 indirect executions; the card about 78% busy
 I   card memory, the system's count: the card's own in use 10744 MB of a budget of 5259 MB, the PC's shared with the card in use 10575 MB of 6217 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -15260,7 +15260,7 @@ D depth textures with unordered access, so far: 941 made, bound as depth 8681985
 I 1.5 fps, 663.2 ms/frame (34118304656.6 ms preparing: copies 81406974002.5 ms 71476909.6 MB; 18080746618.0 ms on the GPU; 203828378341.3 ms copying back 0.0 MB), 2365 draws/frame; dropped per frame: 23270508924195 without a host pipeline (465 being made), 114020119603253 indirect executions; the card about 84% busy
 I   card memory, the system's count: the card's own in use 5778 MB of a budget of 4911 MB, the PC's shared with the card in use 11328 MB of 7917 MB
 side ReflexLine 0.000000
-side FgLine 7.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -16348,7 +16348,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.2 ms, 4636905073562
 D depth textures with unordered access, so far: 571844192012719 made, bound as depth 604 times, cleared as depth 363 times, unordered views refused 402 times; depth twins: 378947152275172 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 233521460430297.8 into twins, depth planes drawn from their twins 160.8; depth planes not given back to a twin, so far: 0
 I 1.3 fps, 798.9 ms/frame (138986353307.5 ms preparing: copies 135823489391.2 ms 151796574.3 MB; 21888039087.8 ms on the GPU; 63240267004.6 ms copying back 0.0 MB), 2952 draws/frame; dropped per frame: 131 without a host pipeline (439375068601505 being made), 123267872816670 indirect executions; the card about 87% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -17847,7 +17847,7 @@ D depth textures with unordered access, so far: 653 made, bound as depth 0 times
 I 0.7 fps, 1406.6 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 0.0 MB), 1840 draws/frame; dropped per frame: 38803407825858 without a host pipeline (114 being made), 22 indirect executions; the card about 4% busy
 I   card memory, the system's count: the card's own in use 1292 MB of a budget of 16264 MB, the PC's shared with the card in use 4002 MB of 12889 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -18147,7 +18147,7 @@ D depth textures with unordered access, so far: 223204655619168 made, bound as d
 I 1.3 fps, 797.7 ms/frame (0.1 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 18259808.0 MB), 3080 draws/frame; dropped per frame: 118810004058135 without a host pipeline (0 being made), 12 indirect executions; the card about 50% busy
 I   card memory, the system's count: the card's own in use 13021 MB of a budget of 2404 MB, the PC's shared with the card in use 12688 MB of 4422 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -18244,7 +18244,7 @@ D depth textures with unordered access, so far: 370 made, bound as depth 686 tim
 I 1.0 fps, 1032.8 ms/frame (0.1 ms preparing: copies 0.1 ms 0.0 MB; 96414322878.8 ms on the GPU; 0.0 ms copying back 0.0 MB), 2774 draws/frame; dropped per frame: 120 without a host pipeline (818576478556674 being made), 133974986918350 indirect executions; the card about 67% busy
 I   card memory, the system's count: the card's own in use 6681 MB of a budget of 8440 MB, the PC's shared with the card in use 16280 MB of 473 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -19014,7 +19014,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 316 made, bound as depth 0 times, cleared as depth 0 times, unordered views refused 51 times; depth twins: 213907309216898 alive, 1102359481017141 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 504978911010349
 I 1.5 fps, 647.1 ms/frame (5997943649.0 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 90427064855.7 ms copying back 81354984.2 MB), 2160 draws/frame; dropped per frame: 33603891641836 without a host pipeline (0 being made), 70 indirect executions; the card about 71% busy
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -20085,7 +20085,7 @@ D depth textures with unordered access, so far: 176 made, bound as depth 328 tim
 I 0.6 fps, 1573.4 ms/frame (0.1 ms preparing: copies 0.1 ms 10930483.0 MB; 0.0 ms on the GPU; 212408874396.1 ms copying back 0.0 MB), 2201 draws/frame; dropped per frame: 60 without a host pipeline (242 being made), 86 indirect executions; the card about 64% busy
 I   card memory, the system's count: the card's own in use 14070 MB of a budget of 2247 MB, the PC's shared with the card in use 11919 MB of 13484 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -20525,7 +20525,7 @@ D depth textures with unordered access, so far: 46163952073598 made, bound as de
 I 0.2 fps, 4582.2 ms/frame (0.1 ms preparing: copies 539178375850.2 ms 0.0 MB; 0.4 ms on the GPU; 0.0 ms copying back 23014200.9 MB), 3883 draws/frame; dropped per frame: 297 without a host pipeline (935063797898496 being made), 234 indirect executions; the card about 92% busy
 I   card memory, the system's count: the card's own in use 9463 MB of a budget of 10073 MB, the PC's shared with the card in use 5420 MB of 14595 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -21093,7 +21093,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 697515351187643 made, bound as depth 131667719410597 times, cleared as depth 959 times, unordered views refused 0 times; depth twins: 784 alive, 954820874979766 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 670
 I 0.7 fps, 1400.5 ms/frame (58781580806.9 ms preparing: copies 0.1 ms 0.0 MB; 0.2 ms on the GPU; 0.2 ms copying back 0.0 MB), 2476 draws/frame; dropped per frame: 270626520188070 without a host pipeline (751 being made), 150529275502368 indirect executions; the card about 73% busy
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -22013,7 +22013,7 @@ D depth textures with unordered access, so far: 779 made, bound as depth 9304580
 I 0.4 fps, 2468.8 ms/frame (0.2 ms preparing: copies 0.0 ms 141950905.3 MB; 0.0 ms on the GPU; 0.1 ms copying back 268387734.3 MB), 2071 draws/frame; dropped per frame: 0 without a host pipeline (937388754888952 being made), 196 indirect executions; the card about 90% busy
 I   card memory, the system's count: the card's own in use 8244 MB of a budget of 836 MB, the PC's shared with the card in use 1962 MB of 11465 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -22412,7 +22412,7 @@ D depth textures with unordered access, so far: 568 made, bound as depth 201 tim
 I 0.6 fps, 1685.2 ms/frame (0.1 ms preparing: copies 0.1 ms 181536024.6 MB; 0.1 ms on the GPU; 0.0 ms copying back 127416369.5 MB), 2558 draws/frame; dropped per frame: 176 without a host pipeline (337327536547251 being made), 12547299387065 indirect executions; the card's busy share unknown (no card clock)
 I   card memory, the system's count: the card's own in use 1401 MB of a budget of 12396 MB, the PC's shared with the card in use 10608 MB of 2161 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -22551,7 +22551,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 686 made, bound as depth 883 times, cleared as depth 10594175963132 times, unordered views refused 1 times; depth twins: 381 alive, 760 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 0.2 fps, 4136.8 ms/frame (186695359117.6 ms preparing: copies 0.4 ms 0.0 MB; 0.0 ms on the GPU; 0.4 ms copying back 208902493.1 MB), 3068 draws/frame; dropped per frame: 358 without a host pipeline (112385439805478 being made), 102 indirect executions; the card about 89% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -24162,7 +24162,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 733496571
 I 0.8 fps, 1187.5 ms/frame (0.0 ms preparing: copies 0.0 ms 56628634.4 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 1892 draws/frame; dropped per frame: 0 without a host pipeline (734 being made), 21649556761024 indirect executions; the card about 43% busy
 I   card memory, the system's count: the card's own in use 7920 MB of a budget of 16186 MB, the PC's shared with the card in use 7111 MB of 3967 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -24711,7 +24711,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 537082804540407 made, bound as depth 411892617801067 times, cleared as depth 118 times, unordered views refused 159 times; depth twins: 0 alive, 785546722455322 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 239358506509179
 I 1.1 fps, 874.3 ms/frame (137776618369.0 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 42179379483.1 ms copying back 0.0 MB), 2623 draws/frame; dropped per frame: 30 without a host pipeline (109 being made), 120 indirect executions; the card about 93% busy
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -25061,7 +25061,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 37799221229562 made, bound as depth 657 times, cleared as depth 951 times, unordered views refused 827570678105480 times; depth twins: 1026304277971564 alive, 143 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 924588964548599
 I 0.8 fps, 1238.9 ms/frame (0.0 ms preparing: copies 113783698714.2 ms 0.0 MB; 151858477109.3 ms on the GPU; 176689657134.2 ms copying back 0.0 MB), 2414 draws/frame; dropped per frame: 81 without a host pipeline (0 being made), 16612191513170 indirect executions; the card about 76% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -25379,7 +25379,7 @@ D depth textures with unordered access, so far: 2273552990240 made, bound as dep
 I 0.4 fps, 2499.1 ms/frame (0.1 ms preparing: copies 72889948625.4 ms 37937960.2 MB; 0.1 ms on the GPU; 122017507596.7 ms copying back 97615570.3 MB), 1771 draws/frame; dropped per frame: 26 without a host pipeline (0 being made), 154 indirect executions; the card about 40% busy
 I   card memory, the system's count: the card's own in use 6391 MB of a budget of 9928 MB, the PC's shared with the card in use 12599 MB of 12991 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -26279,7 +26279,7 @@ D depth textures with unordered access, so far: 80 made, bound as depth 4 times,
 I 1.1 fps, 940.7 ms/frame (78631304481.4 ms preparing: copies 117030891921.3 ms 0.0 MB; 9817007024.0 ms on the GPU; 85652234049.2 ms copying back 0.0 MB), 2796 draws/frame; dropped per frame: 33414959087431 without a host pipeline (815 being made), 138235810838711 indirect executions; the card about 11% busy
 I   card memory, the system's count: the card's own in use 9728 MB of a budget of 12262 MB, the PC's shared with the card in use 520 MB of 12477 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -26917,7 +26917,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 296 made, bound as depth 1900738591902 times, cleared as depth 11360061420113 times, unordered views refused 218 times; depth twins: 327009063022812 alive, 65 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 781
 I 1.2 fps, 807.5 ms/frame (0.1 ms preparing: copies 0.1 ms 0.0 MB; 109319173869.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 2541 draws/frame; dropped per frame: 106 without a host pipeline (588 being made), 111599195672119 indirect executions; the card about 34% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -27343,7 +27343,7 @@ D depth textures with unordered access, so far: 68585219500367 made, bound as de
 I 0.8 fps, 1314.8 ms/frame (0.0 ms preparing: copies 10436667545.0 ms 30832213.1 MB; 0.1 ms on the GPU; 136227542521.1 ms copying back 0.0 MB), 2261 draws/frame; dropped per frame: 27045891107228 without a host pipeline (460 being made), 61 indirect executions; the card about 52% busy
 I   card memory, the system's count: the card's own in use 2747 MB of a budget of 12493 MB, the PC's shared with the card in use 15644 MB of 15492 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -27460,7 +27460,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 853007280506857 made, bound as depth 0 times, cleared as depth 21553997473951 times, unordered views refused 129 times; depth twins: 926 alive, 370 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 912
 I 0.8 fps, 1307.9 ms/frame (0.0 ms preparing: copies 0.2 ms 0.0 MB; 206547588827.3 ms on the GPU; 522362441.2 ms copying back 0.0 MB), 1104 draws/frame; dropped per frame: 116 without a host pipeline (0 being made), 216949622238563 indirect executions; the card about 40% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -27766,7 +27766,7 @@ D depth textures with unordered access, so far: 209 made, bound as depth 7391820
 I 0.7 fps, 1399.6 ms/frame (0.0 ms preparing: copies 42294329344.2 ms 0.0 MB; 0.0 ms on the GPU; 90735119968.7 ms copying back 0.0 MB), 2688 draws/frame; dropped per frame: 117 without a host pipeline (689 being made), 164 indirect executions; the card's busy share unknown (no card clock)
 I   card memory, the system's count: the card's own in use 3794 MB of a budget of 10869 MB, the PC's shared with the card in use 13418 MB of 9861 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -27859,7 +27859,7 @@ D depth textures with unordered access, so far: 156 made, bound as depth 408 tim
 I 0.5 fps, 2219.2 ms/frame (148075294800.5 ms preparing: copies 0.0 ms 108297164.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 61231601.3 MB), 1687 draws/frame; dropped per frame: 240536560279302 without a host pipeline (605869444612146 being made), 80 indirect executions; the card about 57% busy
 I   card memory, the system's count: the card's own in use 13794 MB of a budget of 937 MB, the PC's shared with the card in use 2029 MB of 16158 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -27954,7 +27954,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 225 times
 I 0.4 fps, 2699.4 ms/frame (233281204254.7 ms preparing: copies 0.0 ms 0.0 MB; 135556222393.9 ms on the GPU; 0.3 ms copying back 171663854.7 MB), 3461 draws/frame; dropped per frame: 0 without a host pipeline (572 being made), 0 indirect executions; the card about 49% busy
 I   card memory, the system's count: the card's own in use 3415 MB of a budget of 3399 MB, the PC's shared with the card in use 8459 MB of 14188 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -28059,7 +28059,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 783 made, bound as depth 391 times, cleared as depth 196 times, unordered views refused 343819850126489 times; depth twins: 356316929454650 alive, 963 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 109391155265599
 I 0.3 fps, 3735.8 ms/frame (0.2 ms preparing: copies 519558551460.4 ms 0.0 MB; 174786249832.4 ms on the GPU; 110048624556.0 ms copying back 0.0 MB), 3580 draws/frame; dropped per frame: 475247358346348 without a host pipeline (250255894443982 being made), 265890920706401 indirect executions; the card about 23% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -28553,7 +28553,7 @@ D depth textures with unordered access, so far: 1051244068127904 made, bound as 
 I 0.4 fps, 2454.0 ms/frame (0.2 ms preparing: copies 94863111995.4 ms 351173856.5 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2977 draws/frame; dropped per frame: 0 without a host pipeline (630 being made), 0 indirect executions; the card about 28% busy
 I   card memory, the system's count: the card's own in use 7310 MB of a budget of 15124 MB, the PC's shared with the card in use 6270 MB of 2271 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -29453,7 +29453,7 @@ D depth textures with unordered access, so far: 217568986234091 made, bound as d
 I 0.6 fps, 1791.1 ms/frame (0.1 ms preparing: copies 174855163700.8 ms 196725017.6 MB; 0.0 ms on the GPU; 39889512182.6 ms copying back 0.0 MB), 2650 draws/frame; dropped per frame: 20 without a host pipeline (822972313027571 being made), 102 indirect executions; the card about 69% busy
 I   card memory, the system's count: the card's own in use 7054 MB of a budget of 11564 MB, the PC's shared with the card in use 8879 MB of 1339 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -29569,7 +29569,7 @@ D depth textures with unordered access, so far: 948885416053897 made, bound as d
 I 0.3 fps, 3987.0 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 281374983652.8 ms copying back 0.0 MB), 3768 draws/frame; dropped per frame: 470308102465989 without a host pipeline (304 being made), 28 indirect executions; the card about 33% busy
 I   card memory, the system's count: the card's own in use 4301 MB of a budget of 10332 MB, the PC's shared with the card in use 4139 MB of 2 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -29903,7 +29903,7 @@ D depth textures with unordered access, so far: 682398962334256 made, bound as d
 I 1.2 fps, 827.2 ms/frame (0.0 ms preparing: copies 0.1 ms 35686209.5 MB; 95199943255.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1993 draws/frame; dropped per frame: 45 without a host pipeline (624861723021811 being made), 0 indirect executions; the card about 76% busy
 I   card memory, the system's count: the card's own in use 13560 MB of a budget of 8271 MB, the PC's shared with the card in use 9016 MB of 4235 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -30010,7 +30010,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 470 made, bound as depth 26 times, cleared as depth 401 times, unordered views refused 902 times; depth twins: 327837290541411 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 745
 I 0.7 fps, 1463.6 ms/frame (0.0 ms preparing: copies 91070250434.5 ms 0.0 MB; 0.2 ms on the GPU; 20964404282.0 ms copying back 0.0 MB), 2232 draws/frame; dropped per frame: 111262873774629 without a host pipeline (0 being made), 0 indirect executions; the card about 84% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -30516,7 +30516,7 @@ D depth textures with unordered access, so far: 114 made, bound as depth 0 times
 I 0.7 fps, 1405.5 ms/frame (43763223485.9 ms preparing: copies 160184842608.5 ms 130189328.2 MB; 50935548863.5 ms on the GPU; 0.2 ms copying back 0.0 MB), 2159 draws/frame; dropped per frame: 58268289742614 without a host pipeline (536 being made), 26 indirect executions; the card about 74% busy
 I   card memory, the system's count: the card's own in use 1187 MB of a budget of 1550 MB, the PC's shared with the card in use 14446 MB of 6568 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -30691,7 +30691,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 958 made, bound as depth 1125253653572595 times, cleared as depth 724894224328313 times, unordered views refused 495 times; depth twins: 778 alive, 830 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 192
 I 0.4 fps, 2653.1 ms/frame (154529255047.3 ms preparing: copies 0.4 ms 0.0 MB; 169283642852.5 ms on the GPU; 0.1 ms copying back 0.0 MB), 1958 draws/frame; dropped per frame: 313056857815654 without a host pipeline (348 being made), 293129866277324 indirect executions; the card about 24% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -31358,7 +31358,7 @@ D depth textures with unordered access, so far: 1061419712332073 made, bound as 
 I 1.0 fps, 1034.4 ms/frame (61169332349.3 ms preparing: copies 0.1 ms 181101501.2 MB; 0.0 ms on the GPU; 201600584990.9 ms copying back 0.0 MB), 1481 draws/frame; dropped per frame: 126814221093139 without a host pipeline (78300710346203 being made), 0 indirect executions; the card about 16% busy
 I   card memory, the system's count: the card's own in use 9116 MB of a budget of 9803 MB, the PC's shared with the card in use 13859 MB of 690 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -31964,7 +31964,7 @@ D depth textures with unordered access, so far: 728 made, bound as depth 773 tim
 I 0.8 fps, 1206.5 ms/frame (103934246181.9 ms preparing: copies 0.0 ms 100323202.3 MB; 0.1 ms on the GPU; 0.1 ms copying back 0.0 MB), 2939 draws/frame; dropped per frame: 0 without a host pipeline (356 being made), 21 indirect executions; the card about 56% busy
 I   card memory, the system's count: the card's own in use 6490 MB of a budget of 2669 MB, the PC's shared with the card in use 7497 MB of 6398 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -33102,7 +33102,7 @@ D depth textures with unordered access, so far: 1081800256642551 made, bound as 
 I 0.7 fps, 1465.2 ms/frame (0.0 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 148951562476.9 ms copying back 77891272.7 MB), 1880 draws/frame; dropped per frame: 75752515267488 without a host pipeline (692594922080719 being made), 97065942878103 indirect executions; the card about 44% busy
 I   card memory, the system's count: the card's own in use 13209 MB of a budget of 4034 MB, the PC's shared with the card in use 9674 MB of 7638 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -34555,7 +34555,7 @@ D depth textures with unordered access, so far: 434 made, bound as depth 783 tim
 I 1.3 fps, 755.6 ms/frame (0.1 ms preparing: copies 0.1 ms 95637499.7 MB; 0.0 ms on the GPU; 30261604267.7 ms copying back 30229299.2 MB), 2362 draws/frame; dropped per frame: 121363963007125 without a host pipeline (1021655940135443 being made), 5286135075563 indirect executions; the card about 35% busy
 I   card memory, the system's count: the card's own in use 11739 MB of a budget of 664 MB, the PC's shared with the card in use 7986 MB of 1579 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -35135,7 +35135,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 269 times, cleared as depth 792 times, unordered views refused 0 times; depth twins: 450 alive, 428 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 735
 I 0.8 fps, 1319.5 ms/frame (55887059200.9 ms preparing: copies 49795545307.2 ms 0.0 MB; 11677612279.0 ms on the GPU; 0.1 ms copying back 210834833.4 MB), 2636 draws/frame; dropped per frame: 14984014078099 without a host pipeline (194850640131062 being made), 51 indirect executions; the card about 72% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -35946,7 +35946,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 514761584121498 made, bound as depth 879203991571348 times, cleared as depth 0 times, unordered views refused 961892618747632 times; depth twins: 750894765710632 alive, 690183599248536 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 211
 I 0.5 fps, 1832.4 ms/frame (0.2 ms preparing: copies 0.3 ms 0.0 MB; 237035417252.3 ms on the GPU; 242826556367.2 ms copying back 0.0 MB), 3734 draws/frame; dropped per frame: 367710856768113 without a host pipeline (452820948275825 being made), 0 indirect executions; the card about 28% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -36460,7 +36460,7 @@ D depth textures with unordered access, so far: 221 made, bound as depth 2956583
 I 0.5 fps, 1923.5 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2846 draws/frame; dropped per frame: 77984290155122 without a host pipeline (456152550813817 being made), 0 indirect executions; the card about 61% busy
 I   card memory, the system's count: the card's own in use 11683 MB of a budget of 3197 MB, the PC's shared with the card in use 13139 MB of 9472 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -36755,7 +36755,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 155 made, bound as depth 613699333344582 times, cleared as depth 0 times, unordered views refused 859 times; depth twins: 272252020584839 alive, 955 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 1016754954456587
 I 0.2 fps, 4541.6 ms/frame (0.5 ms preparing: copies 430495444065.2 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 807 draws/frame; dropped per frame: 72 without a host pipeline (0 being made), 434 indirect executions; the card about 41% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -37928,7 +37928,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 157848479343471 made, bound as depth 712 times, cleared as depth 0 times, unordered views refused 1109483507732431 times; depth twins: 0 alive, 72 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 287
 I 1.5 fps, 661.5 ms/frame (0.0 ms preparing: copies 0.0 ms 124511641.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 1932 draws/frame; dropped per frame: 65 without a host pipeline (687 being made), 3 indirect executions; the card about 24% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -38098,7 +38098,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 612 made, bound as depth 951348950400613 times, cleared as depth 799 times, unordered views refused 614 times; depth twins: 724961987547283 alive, 925 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 753
 I 0.7 fps, 1333.7 ms/frame (0.0 ms preparing: copies 76733234597.5 ms 0.0 MB; 72883326658.5 ms on the GPU; 50420125483.2 ms copying back 0.0 MB), 1910 draws/frame; dropped per frame: 68 without a host pipeline (485 being made), 49639877970533 indirect executions; the card about 72% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -39655,7 +39655,7 @@ D depth textures with unordered access, so far: 454086111281566 made, bound as d
 I 0.6 fps, 1555.9 ms/frame (0.1 ms preparing: copies 46336349370.6 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 3614 draws/frame; dropped per frame: 30 without a host pipeline (849 being made), 91 indirect executions; the card about 10% busy
 I   card memory, the system's count: the card's own in use 14876 MB of a budget of 2129 MB, the PC's shared with the card in use 10833 MB of 15780 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -40138,7 +40138,7 @@ D depth textures with unordered access, so far: 550315701064801 made, bound as d
 I 0.9 fps, 1144.6 ms/frame (103353133199.1 ms preparing: copies 40822026374.9 ms 0.0 MB; 0.1 ms on the GPU; 127474051052.8 ms copying back 0.0 MB), 2474 draws/frame; dropped per frame: 56 without a host pipeline (509732333986688 being made), 40 indirect executions; the card about 52% busy
 I   card memory, the system's count: the card's own in use 3267 MB of a budget of 8955 MB, the PC's shared with the card in use 14371 MB of 12610 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -40284,7 +40284,7 @@ D depth textures with unordered access, so far: 504506767950837 made, bound as d
 I 1.0 fps, 1035.4 ms/frame (0.2 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 1824 draws/frame; dropped per frame: 39823652359570 without a host pipeline (580747435757137 being made), 70451643046343 indirect executions; the card about 86% busy
 I   card memory, the system's count: the card's own in use 9524 MB of a budget of 13856 MB, the PC's shared with the card in use 3176 MB of 9741 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -40656,7 +40656,7 @@ D depth textures with unordered access, so far: 897583375254216 made, bound as d
 I 0.6 fps, 1724.2 ms/frame (157056699212.5 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 120179912217.4 ms copying back 0.0 MB), 2765 draws/frame; dropped per frame: 203754409052442 without a host pipeline (465746724639057 being made), 80 indirect executions; the card about 36% busy
 I   card memory, the system's count: the card's own in use 12346 MB of a budget of 7235 MB, the PC's shared with the card in use 14641 MB of 14383 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -41588,7 +41588,7 @@ D depth textures with unordered access, so far: 389 made, bound as depth 9485471
 I 1.4 fps, 732.4 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.1 ms copying back 52639843.3 MB), 2909 draws/frame; dropped per frame: 7 without a host pipeline (512 being made), 20 indirect executions; the card about 12% busy
 I   card memory, the system's count: the card's own in use 975 MB of a budget of 5408 MB, the PC's shared with the card in use 8023 MB of 13780 MB
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -41937,7 +41937,7 @@ D depth textures with unordered access, so far: 131 made, bound as depth 0 times
 I 1.0 fps, 996.5 ms/frame (33547844336.1 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 143904590.8 MB), 3613 draws/frame; dropped per frame: 36 without a host pipeline (228354811775940 being made), 124514002713988 indirect executions; the card about 89% busy
 I   card memory, the system's count: the card's own in use 2295 MB of a budget of 1021 MB, the PC's shared with the card in use 1788 MB of 10784 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -42054,7 +42054,7 @@ D depth textures with unordered access, so far: 804889273881684 made, bound as d
 I 0.2 fps, 4613.2 ms/frame (0.5 ms preparing: copies 163714882540.9 ms 0.0 MB; 47182632716.1 ms on the GPU; 0.2 ms copying back 0.0 MB), 1554 draws/frame; dropped per frame: 375 without a host pipeline (0 being made), 0 indirect executions; the card about 94% busy
 I   card memory, the system's count: the card's own in use 1866 MB of a budget of 4311 MB, the PC's shared with the card in use 14723 MB of 14635 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -42368,7 +42368,7 @@ D depth textures with unordered access, so far: 579 made, bound as depth 430 tim
 I 1.2 fps, 864.5 ms/frame (0.0 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 9566827.2 MB), 4179 draws/frame; dropped per frame: 124291989192435 without a host pipeline (597 being made), 0 indirect executions; the card about 27% busy
 I   card memory, the system's count: the card's own in use 3516 MB of a budget of 12913 MB, the PC's shared with the card in use 9378 MB of 8021 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -43461,7 +43461,7 @@ D depth textures with unordered access, so far: 159 made, bound as depth 9391902
 I 0.8 fps, 1184.3 ms/frame (0.1 ms preparing: copies 0.1 ms 83253052.8 MB; 101699466987.7 ms on the GPU; 0.0 ms copying back 0.0 MB), 1876 draws/frame; dropped per frame: 33 without a host pipeline (493 being made), 35052930554015 indirect executions; the card about 51% busy
 I   card memory, the system's count: the card's own in use 938 MB of a budget of 11386 MB, the PC's shared with the card in use 9385 MB of 4754 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -43799,7 +43799,7 @@ D depth textures with unordered access, so far: 15390178161224 made, bound as de
 I 0.6 fps, 1712.6 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 1766 draws/frame; dropped per frame: 0 without a host pipeline (537 being made), 0 indirect executions; the card about 85% busy
 I   card memory, the system's count: the card's own in use 5653 MB of a budget of 13440 MB, the PC's shared with the card in use 686 MB of 15525 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -44595,7 +44595,7 @@ D depth textures with unordered access, so far: 670 made, bound as depth 482 tim
 I 0.7 fps, 1478.1 ms/frame (0.1 ms preparing: copies 21578235817.8 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2627 draws/frame; dropped per frame: 148 without a host pipeline (457368841336260 being made), 55 indirect executions; the card about 62% busy
 I   card memory, the system's count: the card's own in use 8856 MB of a budget of 3447 MB, the PC's shared with the card in use 10688 MB of 8081 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -45084,7 +45084,7 @@ D depth textures with unordered access, so far: 290682755916367 made, bound as d
 I 1.5 fps, 651.2 ms/frame (0.1 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 75198578.0 MB), 2403 draws/frame; dropped per frame: 5893809696771 without a host pipeline (81 being made), 46813044223449 indirect executions; the card about 38% busy
 I   card memory, the system's count: the card's own in use 7822 MB of a budget of 8146 MB, the PC's shared with the card in use 1377 MB of 2178 MB
 side ReflexLine 0.000000
-side FgLine 7.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -45294,7 +45294,7 @@ D depth textures with unordered access, so far: 531 made, bound as depth 6030015
 I 0.6 fps, 1576.6 ms/frame (0.0 ms preparing: copies 0.1 ms 138181316.4 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 3122 draws/frame; dropped per frame: 133 without a host pipeline (806 being made), 120 indirect executions; the card about 27% busy
 I   card memory, the system's count: the card's own in use 8071 MB of a budget of 1361 MB, the PC's shared with the card in use 221 MB of 2527 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -45622,7 +45622,7 @@ D depth textures with unordered access, so far: 1065610646757686 made, bound as 
 I 1.3 fps, 759.7 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 102287102815.8 ms copying back 89572908.0 MB), 1639 draws/frame; dropped per frame: 154312296446809 without a host pipeline (0 being made), 0 indirect executions; the card about 10% busy
 I   card memory, the system's count: the card's own in use 5051 MB of a budget of 11687 MB, the PC's shared with the card in use 10619 MB of 12502 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -45833,7 +45833,7 @@ D depth textures with unordered access, so far: 374 made, bound as depth 672 tim
 I 0.6 fps, 1747.8 ms/frame (0.0 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 2700 draws/frame; dropped per frame: 29325314342717 without a host pipeline (872 being made), 146998028083379 indirect executions; the card about 19% busy
 I   card memory, the system's count: the card's own in use 15035 MB of a budget of 4095 MB, the PC's shared with the card in use 8836 MB of 10703 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -46039,7 +46039,7 @@ D depth textures with unordered access, so far: 860 made, bound as depth 339 tim
 I 0.6 fps, 1569.0 ms/frame (43806667307.9 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 51759250.2 MB), 2465 draws/frame; dropped per frame: 85 without a host pipeline (637 being made), 242 indirect executions; the card about 17% busy
 I   card memory, the system's count: the card's own in use 7056 MB of a budget of 14710 MB, the PC's shared with the card in use 8465 MB of 14881 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -46692,7 +46692,7 @@ D depth textures with unordered access, so far: 756 made, bound as depth 1368265
 I 1.2 fps, 838.3 ms/frame (0.0 ms preparing: copies 102507181658.4 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2989 draws/frame; dropped per frame: 6255286180825 without a host pipeline (903 being made), 99208484262077 indirect executions; the card about 44% busy
 I   card memory, the system's count: the card's own in use 15476 MB of a budget of 10718 MB, the PC's shared with the card in use 11644 MB of 2400 MB
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -46880,7 +46880,7 @@ D depth textures with unordered access, so far: 1068984953206456 made, bound as 
 I 0.6 fps, 1626.7 ms/frame (60338282117.0 ms preparing: copies 90483956310.9 ms 0.0 MB; 0.1 ms on the GPU; 36463353122.4 ms copying back 0.0 MB), 2502 draws/frame; dropped per frame: 119 without a host pipeline (44 being made), 159927120485730 indirect executions; the card about 87% busy
 I   card memory, the system's count: the card's own in use 9257 MB of a budget of 6863 MB, the PC's shared with the card in use 16353 MB of 14747 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -46978,7 +46978,7 @@ D depth textures with unordered access, so far: 1096345893244553 made, bound as 
 I 1.2 fps, 852.5 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 143786307159.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2230 draws/frame; dropped per frame: 54 without a host pipeline (620 being made), 91 indirect executions; the card about 56% busy
 I   card memory, the system's count: the card's own in use 2526 MB of a budget of 6403 MB, the PC's shared with the card in use 6450 MB of 6062 MB
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -50095,7 +50095,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 874834514671168 made, bound as depth 0 times, cleared as depth 898781217524902 times, unordered views refused 385402603357024 times; depth twins: 0 alive, 395 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 9
 I 0.5 fps, 1936.6 ms/frame (0.0 ms preparing: copies 0.1 ms 331730650.9 MB; 0.0 ms on the GPU; 338400516757.1 ms copying back 0.0 MB), 2009 draws/frame; dropped per frame: 192 without a host pipeline (255 being made), 110 indirect executions; the card about 16% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -50257,7 +50257,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 23974639151382 made, bound as depth 174893676023387 times, cleared as depth 1081416203445341 times, unordered views refused 69 times; depth twins: 678 alive, 352508023894428 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 0.8 fps, 1291.5 ms/frame (0.1 ms preparing: copies 143364509795.5 ms 0.0 MB; 143598470413.6 ms on the GPU; 0.1 ms copying back 0.0 MB), 1738 draws/frame; dropped per frame: 0 without a host pipeline (352434137699556 being made), 7309204053794 indirect executions; the card about 38% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -50825,7 +50825,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 216 made, bound as depth 291 times, cleared as depth 804 times, unordered views refused 749 times; depth twins: 709 alive, 694672417106054 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 766346251481812
 I 0.3 fps, 3186.5 ms/frame (0.2 ms preparing: copies 0.1 ms 0.0 MB; 0.2 ms on the GPU; 0.2 ms copying back 349427155.6 MB), 1363 draws/frame; dropped per frame: 0 without a host pipeline (530 being made), 90 indirect executions; the card about 30% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -51945,7 +51945,7 @@ D depth textures with unordered access, so far: 471 made, bound as depth 842 tim
 I 1.0 fps, 1042.6 ms/frame (0.0 ms preparing: copies 135112362532.1 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 1790 draws/frame; dropped per frame: 72 without a host pipeline (725702793251964 being made), 76 indirect executions; the card about 57% busy
 I   card memory, the system's count: the card's own in use 8031 MB of a budget of 2612 MB, the PC's shared with the card in use 11327 MB of 15291 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -52130,7 +52130,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 905024814661740 made, bound as depth 86 times, cleared as depth 1073004919417022 times, unordered views refused 508 times; depth twins: 0 alive, 154 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 510814502563421
 I 0.7 fps, 1386.6 ms/frame (0.2 ms preparing: copies 0.2 ms 0.0 MB; 140179554411.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 2440 draws/frame; dropped per frame: 144067991429902 without a host pipeline (438 being made), 121831282507135 indirect executions; the card about 44% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -52826,7 +52826,7 @@ D depth textures with unordered access, so far: 598 made, bound as depth 1077912
 I 1.1 fps, 878.0 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2034 draws/frame; dropped per frame: 0 without a host pipeline (811 being made), 0 indirect executions; the card about 74% busy
 I   card memory, the system's count: the card's own in use 1910 MB of a budget of 8944 MB, the PC's shared with the card in use 13065 MB of 5431 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -53796,7 +53796,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.1 ms, 8533807824181
 D depth textures with unordered access, so far: 770879503431637 made, bound as depth 873056852814832 times, cleared as depth 460544435248276 times, unordered views refused 311 times; depth twins: 507 alive, 0 depth textures left without one; per frame: twin copies 15.0 into depth textures and 140.4 into twins, depth planes drawn from their twins 59.6; depth planes not given back to a twin, so far: 272
 I 1.0 fps, 1001.4 ms/frame (83035866778.2 ms preparing: copies 49209135557.3 ms 195628993.4 MB; 109327162258.2 ms on the GPU; 0.2 ms copying back 0.0 MB), 2427 draws/frame; dropped per frame: 58706367781802 without a host pipeline (0 being made), 9444646437358 indirect executions; the card's busy share unknown (no card clock)
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -53920,7 +53920,7 @@ D depth textures with unordered access, so far: 138088239401702 made, bound as d
 I 1.0 fps, 1026.6 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.2 ms on the GPU; 9746995506.7 ms copying back 20967513.8 MB), 3566 draws/frame; dropped per frame: 77119012666157 without a host pipeline (851 being made), 7 indirect executions; the card about 30% busy
 I   card memory, the system's count: the card's own in use 6412 MB of a budget of 7445 MB, the PC's shared with the card in use 13585 MB of 6342 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -54414,7 +54414,7 @@ D depth textures with unordered access, so far: 599620266368010 made, bound as d
 I 0.9 fps, 1173.8 ms/frame (0.2 ms preparing: copies 155672494076.7 ms 0.0 MB; 54347109055.3 ms on the GPU; 129284211642.5 ms copying back 124068292.2 MB), 2761 draws/frame; dropped per frame: 132628171389395 without a host pipeline (360 being made), 60 indirect executions; the card about 27% busy
 I   card memory, the system's count: the card's own in use 1742 MB of a budget of 16030 MB, the PC's shared with the card in use 2375 MB of 13806 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -55351,7 +55351,7 @@ D depth textures with unordered access, so far: 237 made, bound as depth 6286387
 I 1.7 fps, 598.0 ms/frame (144409522925.9 ms preparing: copies 59510073819.9 ms 77453973.5 MB; 63700942285.7 ms on the GPU; 0.1 ms copying back 0.0 MB), 1735 draws/frame; dropped per frame: 98596593044927 without a host pipeline (383653514680905 being made), 59 indirect executions; the card about 57% busy
 I   card memory, the system's count: the card's own in use 14968 MB of a budget of 5825 MB, the PC's shared with the card in use 14552 MB of 3273 MB
 side ReflexLine 0.000000
-side FgLine 7.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -55757,7 +55757,7 @@ D depth textures with unordered access, so far: 408 made, bound as depth 1051112
 I 1.4 fps, 690.8 ms/frame (0.1 ms preparing: copies 13029085751.5 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 56586942.4 MB), 2220 draws/frame; dropped per frame: 114087827598539 without a host pipeline (464 being made), 15439850233877 indirect executions; the card about 30% busy
 I   card memory, the system's count: the card's own in use 11765 MB of a budget of 11102 MB, the PC's shared with the card in use 4799 MB of 14477 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -56140,7 +56140,7 @@ D depth textures with unordered access, so far: 137 made, bound as depth 0 times
 I 0.8 fps, 1255.7 ms/frame (0.1 ms preparing: copies 10305180604.1 ms 97073835.5 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 2681 draws/frame; dropped per frame: 0 without a host pipeline (636893011588322 being made), 94938417711863 indirect executions; the card about 74% busy
 I   card memory, the system's count: the card's own in use 15566 MB of a budget of 9665 MB, the PC's shared with the card in use 12506 MB of 15219 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -56910,7 +56910,7 @@ D heap buffer views picked by index per frame: 356028613086355.7 passes, 3352611
 D depth textures with unordered access, so far: 0 made, bound as depth 0 times, cleared as depth 770 times, unordered views refused 920 times; depth twins: 250272009287639 alive, 492 depth textures left without one; per frame: twin copies 73.7 into depth textures and 251.0 into twins, depth planes drawn from their twins 277.3; depth planes not given back to a twin, so far: 396
 I 0.8 fps, 1286.7 ms/frame (6564727428.7 ms preparing: copies 143346610879.2 ms 0.0 MB; 26949091367.2 ms on the GPU; 0.2 ms copying back 120237778.2 MB), 3428 draws/frame; dropped per frame: 189 without a host pipeline (836627831565590 being made), 62909390636893 indirect executions; the card about 12% busy
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -57149,7 +57149,7 @@ D depth textures with unordered access, so far: 779 made, bound as depth 0 times
 I 0.3 fps, 2945.7 ms/frame (0.2 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.4 ms copying back 0.0 MB), 2642 draws/frame; dropped per frame: 306 without a host pipeline (339 being made), 351825748240342 indirect executions; the card about 23% busy
 I   card memory, the system's count: the card's own in use 6530 MB of a budget of 8709 MB, the PC's shared with the card in use 15766 MB of 16237 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -58191,7 +58191,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 298 times, cleared as depth 956211971573031 times, unordered views refused 308 times; depth twins: 23265636367074 alive, 137 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 895
 I 0.7 fps, 1461.8 ms/frame (205750460565.0 ms preparing: copies 0.2 ms 169300415.4 MB; 0.2 ms on the GPU; 0.0 ms copying back 50784996.5 MB), 3032 draws/frame; dropped per frame: 130350993822634 without a host pipeline (418211508718297 being made), 0 indirect executions; the card about 83% busy
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -58331,7 +58331,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 72 made, bound as depth 116 times, cleared as depth 0 times, unordered views refused 186 times; depth twins: 0 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 205
 I 1.3 fps, 773.8 ms/frame (0.0 ms preparing: copies 46749870315.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 136264411.5 MB), 2057 draws/frame; dropped per frame: 57117987357715 without a host pipeline (0 being made), 0 indirect executions; the card about 41% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -58703,7 +58703,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 100 times, cleared as depth 201513174238641 times, unordered views refused 906 times; depth twins: 378 alive, 1109050735609286 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 0.9 fps, 1129.7 ms/frame (60753797163.4 ms preparing: copies 0.2 ms 0.0 MB; 0.2 ms on the GPU; 216052357630.1 ms copying back 0.0 MB), 1774 draws/frame; dropped per frame: 115 without a host pipeline (0 being made), 0 indirect executions; the card about 11% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -58864,7 +58864,7 @@ D depth textures with unordered access, so far: 96 made, bound as depth 65316956
 I 0.9 fps, 1152.9 ms/frame (0.0 ms preparing: copies 0.0 ms 156407798.7 MB; 0.0 ms on the GPU; 36894907235.7 ms copying back 0.0 MB), 3018 draws/frame; dropped per frame: 156844649309384 without a host pipeline (734 being made), 0 indirect executions; the card about 27% busy
 I   card memory, the system's count: the card's own in use 6883 MB of a budget of 9422 MB, the PC's shared with the card in use 987 MB of 6206 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -59467,7 +59467,7 @@ D depth textures with unordered access, so far: 848 made, bound as depth 0 times
 I 0.7 fps, 1514.8 ms/frame (0.0 ms preparing: copies 109117399755.2 ms 269662986.9 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2882 draws/frame; dropped per frame: 92 without a host pipeline (447 being made), 224 indirect executions; the card about 55% busy
 I   card memory, the system's count: the card's own in use 10888 MB of a budget of 3605 MB, the PC's shared with the card in use 16285 MB of 14626 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -60013,7 +60013,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 768129952
 I 0.5 fps, 1822.4 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 13078680980.6 ms on the GPU; 0.0 ms copying back 0.0 MB), 2558 draws/frame; dropped per frame: 78 without a host pipeline (0 being made), 150 indirect executions; the card about 31% busy
 I   card memory, the system's count: the card's own in use 6298 MB of a budget of 14715 MB, the PC's shared with the card in use 12872 MB of 2027 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -60433,7 +60433,7 @@ D depth textures with unordered access, so far: 593 made, bound as depth 0 times
 I 0.5 fps, 2129.7 ms/frame (0.0 ms preparing: copies 0.2 ms 0.0 MB; 226996709801.3 ms on the GPU; 271665723044.8 ms copying back 0.0 MB), 3356 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 211 indirect executions; the card about 50% busy
 I   card memory, the system's count: the card's own in use 12961 MB of a budget of 1716 MB, the PC's shared with the card in use 10563 MB of 2992 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -61858,7 +61858,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 4 made, bound as depth 0 times, cleared as depth 1001542371225322 times, unordered views refused 639445368269151 times; depth twins: 458659234337746 alive, 863 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 696132709305555
 I 1.9 fps, 519.5 ms/frame (11321062722.8 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2653 draws/frame; dropped per frame: 56233347598827 without a host pipeline (594 being made), 62397569351080 indirect executions; the card about 45% busy
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -61950,7 +61950,7 @@ D depth textures with unordered access, so far: 399 made, bound as depth 0 times
 I 1.0 fps, 983.9 ms/frame (6873602085.6 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 3207 draws/frame; dropped per frame: 0 without a host pipeline (332993014110227 being made), 57 indirect executions; the card about 41% busy
 I   card memory, the system's count: the card's own in use 13009 MB of a budget of 13748 MB, the PC's shared with the card in use 9063 MB of 16098 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -62054,7 +62054,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 734 times
 I 1.0 fps, 993.6 ms/frame (61552327001.3 ms preparing: copies 0.0 ms 71053496.6 MB; 84850963674.5 ms on the GPU; 59366920260.3 ms copying back 45868493.5 MB), 1835 draws/frame; dropped per frame: 105 without a host pipeline (764 being made), 111937780645772 indirect executions; the card about 25% busy
 I   card memory, the system's count: the card's own in use 6195 MB of a budget of 2553 MB, the PC's shared with the card in use 6376 MB of 6015 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 9.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -62427,7 +62427,7 @@ D depth textures with unordered access, so far: 152 made, bound as depth 6534882
 I 1.7 fps, 603.3 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2947 draws/frame; dropped per frame: 0 without a host pipeline (562 being made), 47184306090560 indirect executions; the card about 49% busy
 I   card memory, the system's count: the card's own in use 3497 MB of a budget of 551 MB, the PC's shared with the card in use 12680 MB of 1407 MB
 side ReflexLine 0.000000
-side FgLine 8.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -62515,7 +62515,7 @@ D depth textures with unordered access, so far: 804804743690728 made, bound as d
 I 1.8 fps, 568.7 ms/frame (0.0 ms preparing: copies 79718995994.1 ms 46770363.7 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 2485 draws/frame; dropped per frame: 93 without a host pipeline (546289258891256 being made), 42 indirect executions; the card's busy share unknown (no card clock)
 I   card memory, the system's count: the card's own in use 15115 MB of a budget of 8782 MB, the PC's shared with the card in use 12988 MB of 6460 MB
 side ReflexLine 0.000000
-side FgLine 9.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -63446,7 +63446,7 @@ D depth textures with unordered access, so far: 697480410877423 made, bound as d
 I 0.9 fps, 1113.4 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 79154416585.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2650 draws/frame; dropped per frame: 88258428892984 without a host pipeline (593 being made), 141 indirect executions; the card about 51% busy
 I   card memory, the system's count: the card's own in use 13322 MB of a budget of 11844 MB, the PC's shared with the card in use 2658 MB of 11237 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -64434,7 +64434,7 @@ D depth textures with unordered access, so far: 143444228093328 made, bound as d
 I 1.0 fps, 989.5 ms/frame (87716526490.1 ms preparing: copies 0.1 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2570 draws/frame; dropped per frame: 0 without a host pipeline (123953960421944 being made), 26644743634532 indirect executions; the card about 36% busy
 I   card memory, the system's count: the card's own in use 8118 MB of a budget of 743 MB, the PC's shared with the card in use 15471 MB of 10569 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -64742,7 +64742,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 738245258
 I 0.6 fps, 1548.8 ms/frame (0.0 ms preparing: copies 50880812072.5 ms 0.0 MB; 0.0 ms on the GPU; 0.2 ms copying back 0.0 MB), 2038 draws/frame; dropped per frame: 6 without a host pipeline (491 being made), 211 indirect executions; the card about 51% busy
 I   card memory, the system's count: the card's own in use 6149 MB of a budget of 3045 MB, the PC's shared with the card in use 8534 MB of 13783 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -65466,7 +65466,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 999 made, bound as depth 280310571757921 times, cleared as depth 454 times, unordered views refused 54 times; depth twins: 974 alive, 162025092757879 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 534
 I 1.0 fps, 995.3 ms/frame (0.0 ms preparing: copies 57143056908.6 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 23401379.2 MB), 2443 draws/frame; dropped per frame: 0 without a host pipeline (869 being made), 52 indirect executions; the card about 54% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -66938,7 +66938,7 @@ D depth textures with unordered access, so far: 514 made, bound as depth 555 tim
 I 0.4 fps, 2506.2 ms/frame (0.0 ms preparing: copies 202747720718.2 ms 0.0 MB; 0.2 ms on the GPU; 0.0 ms copying back 0.0 MB), 2308 draws/frame; dropped per frame: 0 without a host pipeline (914985073904932 being made), 0 indirect executions; the card about 46% busy
 I   card memory, the system's count: the card's own in use 14725 MB of a budget of 15358 MB, the PC's shared with the card in use 8956 MB of 12846 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -67442,7 +67442,7 @@ D heap buffer views picked by index per frame: 1089947560522685.0 passes, 0.9 ms
 D depth textures with unordered access, so far: 497 made, bound as depth 0 times, cleared as depth 668 times, unordered views refused 407 times; depth twins: 278143166153419 alive, 4 depth textures left without one; per frame: twin copies 247.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 630451468681201.0; depth planes not given back to a twin, so far: 449819467649459
 I 0.3 fps, 3190.6 ms/frame (511398545096.0 ms preparing: copies 0.5 ms 980290698.9 MB; 0.9 ms on the GPU; 316059952962.9 ms copying back 204315762.9 MB), 2661 draws/frame; dropped per frame: 553702505623528 without a host pipeline (353 being made), 157767561286084 indirect executions; the card about 69% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -67835,7 +67835,7 @@ D depth textures with unordered access, so far: 740 made, bound as depth 284 tim
 I 0.9 fps, 1099.8 ms/frame (0.0 ms preparing: copies 142456883241.8 ms 0.0 MB; 0.0 ms on the GPU; 0.2 ms copying back 0.0 MB), 2236 draws/frame; dropped per frame: 181647714791437 without a host pipeline (169 being made), 168109294791269 indirect executions; the card about 67% busy
 I   card memory, the system's count: the card's own in use 4836 MB of a budget of 2043 MB, the PC's shared with the card in use 10419 MB of 8716 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -68214,7 +68214,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 0 times, cleared as depth 390 times, unordered views refused 0 times; depth twins: 284 alive, 902659734533708 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 151
 I 0.6 fps, 1699.0 ms/frame (0.0 ms preparing: copies 186530922102.3 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 10810042.9 MB), 2992 draws/frame; dropped per frame: 175 without a host pipeline (304 being made), 170 indirect executions; the card about 42% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -68398,7 +68398,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 710 made, bound as depth 384947052120634 times, cleared as depth 452 times, unordered views refused 46466806275969 times; depth twins: 0 alive, 397 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 0.4 fps, 2755.0 ms/frame (0.2 ms preparing: copies 59578075790.4 ms 0.0 MB; 74266160368.9 ms on the GPU; 0.2 ms copying back 246124182.6 MB), 1448 draws/frame; dropped per frame: 79 without a host pipeline (35 being made), 123 indirect executions; the card about 57% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -68903,7 +68903,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 445135923935940 made, bound as depth 29 times, cleared as depth 0 times, unordered views refused 211211441393630 times; depth twins: 67642165490980 alive, 613 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 219
 I 1.0 fps, 1031.4 ms/frame (0.1 ms preparing: copies 0.0 ms 135009453.5 MB; 5630412659.1 ms on the GPU; 26301101776.9 ms copying back 0.0 MB), 2973 draws/frame; dropped per frame: 1 without a host pipeline (572494818428970 being made), 108621567696855 indirect executions; the card's busy share unknown (no card clock)
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -70643,7 +70643,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 748395298
 I 0.5 fps, 1938.1 ms/frame (0.1 ms preparing: copies 0.2 ms 191824818.2 MB; 193368001408.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 3319 draws/frame; dropped per frame: 0 without a host pipeline (868283685451497 being made), 0 indirect executions; the card about 74% busy
 I   card memory, the system's count: the card's own in use 12178 MB of a budget of 6926 MB, the PC's shared with the card in use 7031 MB of 623 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -70790,7 +70790,7 @@ D depth textures with unordered access, so far: 265655946860223 made, bound as d
 I 0.6 fps, 1598.8 ms/frame (0.0 ms preparing: copies 142314499670.2 ms 0.0 MB; 103894287739.2 ms on the GPU; 18218048853.1 ms copying back 106833525.2 MB), 2538 draws/frame; dropped per frame: 84 without a host pipeline (318732992298207 being made), 47504892324817 indirect executions; the card about 37% busy
 I   card memory, the system's count: the card's own in use 8390 MB of a budget of 8195 MB, the PC's shared with the card in use 2142 MB of 6889 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -71368,7 +71368,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 628807905
 I 0.6 fps, 1633.8 ms/frame (138649266119.5 ms preparing: copies 0.1 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 1990 draws/frame; dropped per frame: 117263166521346 without a host pipeline (838 being made), 165 indirect executions; the card about 56% busy
 I   card memory, the system's count: the card's own in use 15959 MB of a budget of 6112 MB, the PC's shared with the card in use 14698 MB of 13163 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -73586,7 +73586,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 278 times
 I 1.2 fps, 835.1 ms/frame (0.1 ms preparing: copies 28543591883.3 ms 0.0 MB; 68921159649.3 ms on the GPU; 103705733781.0 ms copying back 0.0 MB), 2404 draws/frame; dropped per frame: 11 without a host pipeline (888 being made), 59 indirect executions; the card about 29% busy
 I   card memory, the system's count: the card's own in use 2381 MB of a budget of 16054 MB, the PC's shared with the card in use 6413 MB of 11870 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -73874,7 +73874,7 @@ D depth textures with unordered access, so far: 439 made, bound as depth 43 time
 I 0.9 fps, 1106.8 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 2493 draws/frame; dropped per frame: 8 without a host pipeline (0 being made), 137332844040738 indirect executions; the card about 90% busy
 I   card memory, the system's count: the card's own in use 6904 MB of a budget of 14987 MB, the PC's shared with the card in use 13438 MB of 4722 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 8.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -74129,7 +74129,7 @@ D depth textures with unordered access, so far: 74 made, bound as depth 21732038
 I 0.3 fps, 3881.5 ms/frame (175343243545.3 ms preparing: copies 0.3 ms 541479346.9 MB; 0.2 ms on the GPU; 0.5 ms copying back 0.0 MB), 2858 draws/frame; dropped per frame: 410 without a host pipeline (269 being made), 202336010374713 indirect executions; the card's busy share unknown (no card clock)
 I   card memory, the system's count: the card's own in use 13835 MB of a budget of 12879 MB, the PC's shared with the card in use 3980 MB of 2794 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 2.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -74399,7 +74399,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 123 times, cleared as depth 296791078648278 times, unordered views refused 185 times; depth twins: 538 alive, 1020891309749176 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 297
 I 0.4 fps, 2357.6 ms/frame (0.2 ms preparing: copies 0.1 ms 213651913.9 MB; 271812192681.2 ms on the GPU; 0.2 ms copying back 358831187.4 MB), 2815 draws/frame; dropped per frame: 0 without a host pipeline (936410030622291 being made), 268 indirect executions; the card about 37% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -74826,7 +74826,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 604241881
 I 0.5 fps, 2085.0 ms/frame (0.0 ms preparing: copies 279828537813.4 ms 0.0 MB; 0.1 ms on the GPU; 0.2 ms copying back 0.0 MB), 1787 draws/frame; dropped per frame: 160 without a host pipeline (41 being made), 47 indirect executions; the card about 41% busy
 I   card memory, the system's count: the card's own in use 12412 MB of a budget of 10801 MB, the PC's shared with the card in use 5247 MB of 13956 MB
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -75030,7 +75030,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 189 made, bound as depth 0 times, cleared as depth 230 times, unordered views refused 129 times; depth twins: 525193293457523 alive, 648180445212831 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 383
 I 1.2 fps, 857.8 ms/frame (31966446585.3 ms preparing: copies 88698375463.7 ms 0.0 MB; 112348057188.4 ms on the GPU; 0.1 ms copying back 0.0 MB), 2202 draws/frame; dropped per frame: 36 without a host pipeline (435 being made), 117 indirect executions; the card about 90% busy
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -75242,7 +75242,7 @@ D depth textures with unordered access, so far: 102268940434190 made, bound as d
 I 0.9 fps, 1082.7 ms/frame (0.1 ms preparing: copies 0.0 ms 61644874.0 MB; 0.0 ms on the GPU; 84792020475.5 ms copying back 106825151.2 MB), 2943 draws/frame; dropped per frame: 81830133426499 without a host pipeline (372 being made), 43011566394165 indirect executions; the card about 36% busy
 I   card memory, the system's count: the card's own in use 14863 MB of a budget of 1942 MB, the PC's shared with the card in use 12433 MB of 11094 MB
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -75575,7 +75575,7 @@ D depth textures with unordered access, so far: 267 made, bound as depth 152 tim
 I 0.5 fps, 1819.5 ms/frame (0.0 ms preparing: copies 0.1 ms 141630176.3 MB; 77640882150.8 ms on the GPU; 0.0 ms copying back 0.0 MB), 2719 draws/frame; dropped per frame: 0 without a host pipeline (825 being made), 25039511531149 indirect executions; the card about 14% busy
 I   card memory, the system's count: the card's own in use 9201 MB of a budget of 3081 MB, the PC's shared with the card in use 10627 MB of 4465 MB
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -75855,7 +75855,7 @@ D depth textures with unordered access, so far: 683 made, bound as depth 286 tim
 I 0.8 fps, 1184.9 ms/frame (0.1 ms preparing: copies 0.1 ms 72732108.6 MB; 0.1 ms on the GPU; 0.0 ms copying back 24440878.0 MB), 2123 draws/frame; dropped per frame: 102 without a host pipeline (6710584036344 being made), 120 indirect executions; the card about 48% busy
 I   card memory, the system's count: the card's own in use 171 MB of a budget of 6541 MB, the PC's shared with the card in use 882 MB of 8978 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -76419,7 +76419,7 @@ D depth textures with unordered access, so far: 386 made, bound as depth 51 time
 I 0.6 fps, 1684.6 ms/frame (0.1 ms preparing: copies 182451701.1 ms 0.0 MB; 142732250825.5 ms on the GPU; 53838367750.1 ms copying back 114931890.6 MB), 2698 draws/frame; dropped per frame: 83379216043697 without a host pipeline (179 being made), 166 indirect executions; the card about 65% busy
 I   card memory, the system's count: the card's own in use 3060 MB of a budget of 4410 MB, the PC's shared with the card in use 8043 MB of 2157 MB
 side ReflexLine 0.000000
-side FgLine 5.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -76808,7 +76808,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 714 times
 I 1.0 fps, 989.8 ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 99038333662.8 ms copying back 76689686.0 MB), 2532 draws/frame; dropped per frame: 37 without a host pipeline (822 being made), 3649438885421 indirect executions; the card about 27% busy
 I   card memory, the system's count: the card's own in use 16178 MB of a budget of 1453 MB, the PC's shared with the card in use 1523 MB of 14073 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -77187,7 +77187,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 535 made, bound as depth 0 times, cleared as depth 642 times, unordered views refused 0 times; depth twins: 481929279305057 alive, 0 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 596302241877705
 I 1.2 fps, 867.5 ms/frame (0.1 ms preparing: copies 0.0 ms 185216687.0 MB; 0.0 ms on the GPU; 0.1 ms copying back 0.0 MB), 3432 draws/frame; dropped per frame: 112 without a host pipeline (425 being made), 64673654379828 indirect executions; the card about 81% busy
 side ReflexLine 0.000000
-side FgLine 2.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -77859,7 +77859,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 0 made, bound as depth 681802810385018 times, cleared as depth 0 times, unordered views refused 273393560454585 times; depth twins: 0 alive, 895 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 811
 I 0.7 fps, 1342.4 ms/frame (164433342441.0 ms preparing: copies 135375087195.1 ms 173204276.5 MB; 0.2 ms on the GPU; 97816426391.4 ms copying back 0.0 MB), 1790 draws/frame; dropped per frame: 0 without a host pipeline (961 being made), 56 indirect executions; the card about 60% busy
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 6.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -78114,7 +78114,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 613 made, bound as depth 1063448975146206 times, cleared as depth 255369199267100 times, unordered views refused 1082731307150062 times; depth twins: 19 alive, 900 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 226
 I 0.7 fps, 1477.3 ms/frame (6445732496.3 ms preparing: copies 0.2 ms 0.0 MB; 0.1 ms on the GPU; 0.2 ms copying back 189726489.6 MB), 1800 draws/frame; dropped per frame: 31 without a host pipeline (638479961548639 being made), 1 indirect executions; the card about 61% busy
 side ReflexLine 0.000000
-side FgLine 4.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -78397,7 +78397,7 @@ D depth textures with unordered access, so far: 547 made, bound as depth 5620607
 I 0.6 fps, 1681.2 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 215163439591.5 ms copying back 0.0 MB), 2188 draws/frame; dropped per frame: 48818586272936 without a host pipeline (512 being made), 112464688171584 indirect executions; the card about 81% busy
 I   card memory, the system's count: the card's own in use 6711 MB of a budget of 12234 MB, the PC's shared with the card in use 3106 MB of 11958 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 5.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -78954,7 +78954,7 @@ D depth textures with unordered access, so far: 0 made, bound as depth 0 times, 
 I 0.7 fps, 1358.5 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2290 draws/frame; dropped per frame: 0 without a host pipeline (620 being made), 0 indirect executions; the card about 47% busy
 I   card memory, the system's count: the card's own in use 1148 MB of a budget of 13572 MB, the PC's shared with the card in use 10846 MB of 15501 MB
 side ReflexLine 0.000000
-side FgLine 3.000000
+side FgLine 4.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -79595,7 +79595,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 17 made, bound as depth 935 times, cleared as depth 548 times, unordered views refused 430 times; depth twins: 147792738621500 alive, 19256620821382 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 0.3 fps, 3422.8 ms/frame (0.1 ms preparing: copies 0.0 ms 206043314.7 MB; 84283338147.6 ms on the GPU; 60718771864.4 ms copying back 201735326.2 MB), 1619 draws/frame; dropped per frame: 263259796168475 without a host pipeline (815 being made), 282 indirect executions; the card about 39% busy
 side ReflexLine 0.000000
-side FgLine 1.000000
+side FgLine 3.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -79885,7 +79885,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 1099048559292308 made, bound as depth 254 times, cleared as depth 854 times, unordered views refused 680366921358692 times; depth twins: 502411849491348 alive, 107 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 228
 I 1.2 fps, 835.9 ms/frame (0.1 ms preparing: copies 51554041207.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 0.0 MB), 1316 draws/frame; dropped per frame: 47 without a host pipeline (106749836873457 being made), 135 indirect executions; the card about 61% busy
 side ReflexLine 0.000000
-side FgLine 6.000000
+side FgLine 7.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000
@@ -80074,7 +80074,7 @@ D heap buffer views picked by index per frame: 0.0 passes, 0.0 ms, 0 buffer view
 D depth textures with unordered access, so far: 967742858468490 made, bound as depth 995610315910690 times, cleared as depth 172 times, unordered views refused 654012240236623 times; depth twins: 796017643449809 alive, 875106552173575 depth textures left without one; per frame: twin copies 0.0 into depth textures and 0.0 into twins, depth planes drawn from their twins 0.0; depth planes not given back to a twin, so far: 0
 I 1.9 fps, 539.8 ms/frame (0.0 ms preparing: copies 0.0 ms 0.0 MB; 0.1 ms on the GPU; 0.0 ms copying back 2704846.7 MB), 2377 draws/frame; dropped per frame: 62 without a host pipeline (302716421018090 being made), 16857918620112 indirect executions; the card about 26% busy
 side ReflexLine 0.000000
-side FgLine 8.000000
+side FgLine 10.000000
 side RecordPriorityLine 0.000000
 side CardzonesReport 0.000000
 side MemoryLine 0.000000

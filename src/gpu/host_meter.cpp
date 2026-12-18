@@ -518,7 +518,10 @@ void Meter::frame_at(void* hwnd, i64 now) {
     // Frame generation reports its own inputs here. The line was ported but never wired to a report, so
     // a session where the generated frames were built without the hudless colour or the interface buffer
     // left no trace in the log at all. include/larp/gpu/slfg.h:215.
-    side(Side::FgLine, fr);
+    // Its counters are exchanged on this 5-second report, so the divisor has to be the frames in the
+    // same 5 seconds: `lf`, not `fr`. With `fr` the line claimed 5 to 8 presents "per title frame" while
+    // frame generation ran at 2x, which reads as though the layer were presenting three times over.
+    side(Side::FgLine, lf);
     // (upstream-open/0207)
     side(Side::RecordPriorityLine, 0);
     side(Side::CardzonesReport, 0);

@@ -110,6 +110,13 @@ std::atomic<bool> g_active{false};
 std::atomic<i32> g_last_active_gi{-1};
 std::atomic<bool> g_half_res_sr{true};
 
+// The title's own GI tier, and the frame count a new value must hold before it is acted on. See
+// settle_gi_tier below.
+constexpr i32 kGiSettleFramesDefault = 45;
+std::atomic<i32> g_gi_stable{-1};
+std::atomic<i32> g_gi_cand{-1};
+std::atomic<i32> g_gi_run{0};
+
 void sync_indirect_split(Mode m) noexcept {
 #if defined(LARP_CPP_GPU)
   gpu::indirect::set_rt_ultra_split(m != Mode::Off);
@@ -151,6 +158,58 @@ std::string trim_lower(std::string_view s) {
   std::string out(s);
   for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return out;
+}
+
+i32 gi_settle_frames() noexcept {
+  static const i32 frames = [] {
+    const char* const raw = std::getenv("LARP_RT_ULTRA_GI_SETTLE");  // NOLINT(concurrency-mt-unsafe)
+    if (raw == nullptr) return kGiSettleFramesDefault;
+    const std::string t = trim_lower(raw);
+    const bool digits = !t.empty() && std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if (!digits) return kGiSettleFramesDefault;
+    const long v = std::strtol(t.c_str(), nullptr, 10);
+    return v < 0 ? kGiSettleFramesDefault : static_cast<i32>(std::min<long>(v, 1000));
+  }();
+  return frames;
+}
+
+// The title's GI tier dips for a few frames whenever one of its ray-tracing passes falls out of
+// budget. Acting on the raw value flipped the SR between full-res direct and half-res upscaled, and
+// every flip makes the title rebuild its FidelityFX context and NGX recreate the upscaler: four
+// 1.8 to 2.3 second holes in the presents in three minutes of the play.log of 2026-12-18, each at
+// the same 2288x960 -> 3440x1440 parameters it had already used. So a new tier is acted on only
+// once it has held for LARP_RT_ULTRA_GI_SETTLE of the title's SR frame updates (default 45; 0 acts
+// on the raw value as before). The picture during the dips keeps the settled mode, which is what it
+// was rendered with a moment earlier and what it returns to as soon as the dip ends.
+
+// The tier in force. -1 until the first read, which installs the raw value.
+i32 active_gi_tier() noexcept { return std::max(g_gi_stable.load(std::memory_order_acquire), 0); }
+
+// Adopts `raw` at once: a deliberate state change (install, the title's own SR reset, a switch
+// moved), where waiting for the tier to settle would leave the SR in the wrong mode.
+i32 adopt_gi_tier(i32 raw) noexcept {
+  g_gi_stable.store(raw, std::memory_order_release);
+  g_gi_cand.store(raw, std::memory_order_release);
+  g_gi_run.store(0, std::memory_order_release);
+  return raw;
+}
+
+// The tier to act on this frame, plus a line saying so when the raw value disagrees with it.
+i32 settle_gi_tier(i32 raw) noexcept {
+  const i32 stable = g_gi_stable.load(std::memory_order_acquire);
+  if (stable < 0 || raw == stable) return adopt_gi_tier(raw);
+  const i32 run = raw == g_gi_cand.load(std::memory_order_relaxed)
+                      ? g_gi_run.load(std::memory_order_relaxed) + 1
+                      : 1;
+  g_gi_cand.store(raw, std::memory_order_release);
+  g_gi_run.store(run, std::memory_order_release);
+  const i32 need = gi_settle_frames();
+  if (need == 0 || run >= need) return adopt_gi_tier(raw);
+  static std::atomic<i32> said_flicker{-1};
+  if (said_flicker.exchange(raw, std::memory_order_relaxed) != raw)
+    LARP_LOG(Debug, kModule, "active GI tier flickering; the SR mode is held", log_arg("raw_gi", raw),
+             log_arg("holding_gi", stable), log_arg("frames_held", run), log_arg("frames_needed", need));
+  return stable;
 }
 
 Mode parse_mode_env() {
@@ -261,7 +320,7 @@ void write_rel(uptr base, usize off, const T& val) noexcept {
   return std::fabs(v[1] - v[0]) < 1e-4f && v[0] > 0.5f;
 }
 
-bool patch_q3_nan_and_direct_mode(uptr base) noexcept {
+bool patch_q3_nan_and_direct_mode(uptr base, bool settle_gi = false) noexcept {
   for (const usize off : rva::kQ3RoughTable) {
     const auto cur = read_rel<std::array<f32, 4>>(base, off);
     if (std::fabs(cur[1] - cur[0]) < 1e-4f) write_rel(base, off, kQ3SafeRough);
@@ -281,7 +340,8 @@ bool patch_q3_nan_and_direct_mode(uptr base) noexcept {
     if (is_degenerate_remap(cur)) write_rel(base, off, kQ3SafeRemapQ2);
   }
   // Sync byte_146B4DF58: 0 = full-res direct SR (Q3), 1 = half-res 2x upscaler (Q0..Q2).
-  const i32 active_gi = read_rel<i32>(base, rva::kSrActiveGiTier);
+  const i32 raw_gi = read_rel<i32>(base, rva::kSrActiveGiTier);
+  const i32 active_gi = settle_gi ? settle_gi_tier(raw_gi) : adopt_gi_tier(raw_gi);
   const SrResMode res_mode = sr_res_mode();
   const u8 want_upscale =
       res_mode == SrResMode::Half ? 1u : (res_mode == SrResMode::Full ? 0u : (active_gi == 3 ? 0u : 1u));
@@ -293,10 +353,11 @@ bool patch_q3_nan_and_direct_mode(uptr base) noexcept {
   if (prev_gi == 3 && active_gi < 3) {
     write_rel<i32>(base, rva::kRtgiProbeClamp, 32);
     LARP_LOG(Info, kModule, "active GI dropped below Ultra: resetting RTGI probe clamp to stock 32",
-             log_arg("prev_gi", prev_gi), log_arg("active_gi", active_gi), log_arg("upscale", want_upscale));
+             log_arg("prev_gi", prev_gi), log_arg("active_gi", active_gi), log_arg("upscale", want_upscale),
+             log_arg("raw_gi", raw_gi));
   } else if (prev_gi >= 0 && prev_gi != active_gi) {
     LARP_LOG(Info, kModule, "active GI tier changed", log_arg("prev_gi", prev_gi), log_arg("active_gi", active_gi),
-             log_arg("upscale", want_upscale));
+             log_arg("upscale", want_upscale), log_arg("raw_gi", raw_gi));
   }
   static std::atomic<i32> logged_upscale{-1};
   const i32 state_key = (static_cast<i32>(res_mode) << 4) | static_cast<i32>(want_upscale);
@@ -318,6 +379,8 @@ void patch_q3_table(uptr base, Mode m, ProbeMode probes, bool reset_sticky_clamp
 
   const bool raw_half_res =
       m == Mode::RawBypass && (sr_res_mode() == SrResMode::Half || read_rel<u8>(base, rva::kSrUpscaleMode) != 0u);
+  // The clamp below compares against the tier in force, not the raw per-frame value, so a flicker
+  // cannot drop the probe spacing while the SR is being kept in its settled mode.
   const i32 cap = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : (raw_half_res ? 8 : 1));
   const i32 steps = m == Mode::Off ? 16 : (m == Mode::Crisp ? 2 : (raw_half_res ? 4 : 0));
   write_rel<i32>(base, rva::kQ3SrCaps[0], cap);
@@ -325,7 +388,7 @@ void patch_q3_table(uptr base, Mode m, ProbeMode probes, bool reset_sticky_clamp
   write_rel<i32>(base, rva::kQ3SrCaps[2], steps);
 
   if (reset_sticky_clamp) {
-    const i32 active_gi = read_rel<i32>(base, rva::kSrActiveGiTier);
+    const i32 active_gi = active_gi_tier();
     const i32 target_clamp = (m != Mode::Off && active_gi == 3) ? pp.spacing : 32;
     write_rel<i32>(base, rva::kRtgiProbeClamp, target_clamp);
   }
@@ -410,7 +473,7 @@ void apply_sr_tuning(uptr base, Mode m, bool in_reset) noexcept {
 
 void apply_all(uptr base, Mode m, ProbeMode probes, bool in_reset) noexcept {
   patch_q3_nan_and_direct_mode(base);
-  const i32 active_gi = read_rel<i32>(base, rva::kSrActiveGiTier);
+  const i32 active_gi = active_gi_tier();
   const bool q3_rtgi_active = m != Mode::Off && active_gi == 3;
   patch_q3_table(base, m, probes, false);
   patch_q2_hybrid(base, q3_rtgi_active);
@@ -457,7 +520,9 @@ u64 __fastcall hook_sr_frame_update(u64 a1, u64 a2, u64 a3, u64 a4) {
     if (m != Mode::Off) {
       g_was_active_mode.store(true, std::memory_order_release);
       std::lock_guard lock(g_mu);
-      const bool gi_changed = patch_q3_nan_and_direct_mode(base);
+      // Settle: only a tier that has held for a while moves the SR mode. A flip of that mode makes
+      // the title rebuild its FidelityFX context, which costs a second and more of presents.
+      const bool gi_changed = patch_q3_nan_and_direct_mode(base, /*settle_gi=*/true);
       if (gi_changed) {
         apply_all(base, m, probe_mode(), false);
       } else {
@@ -488,7 +553,7 @@ u64 __fastcall hook_sr_init_reset(u64 a1, u64 a2, u64 a3, u64 a4) {
     std::lock_guard lock(g_mu);
     patch_q3_nan_and_direct_mode(base);
     patch_q3_table(base, m, p, true);
-    patch_q2_hybrid(base, read_rel<i32>(base, rva::kSrActiveGiTier) == 3);
+    patch_q2_hybrid(base, active_gi_tier() == 3);
   }
 
   const uptr orig = g_orig_sr_init_reset.load(std::memory_order_acquire);

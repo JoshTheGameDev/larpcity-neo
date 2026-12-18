@@ -138,6 +138,9 @@ constexpr auto kNeoRuntimeNames = std::to_array<std::string_view>({
     "LARP_EMIT_RULES_LOG",
     // When the title's shadow denoise stage gets its code patch: title CPU code, not a pipeline description.
     "LARP_RR_SHADOW_PATCH_EARLY",
+    // How long the title's GI tier must hold before the SR's mode follows it: the timing of a mode flip in
+    // title CPU code, not a pipeline description.
+    "LARP_RT_ULTRA_GI_SETTLE",
     // Dropping compute dispatches at command-list recording time changes no pipeline description.
     "LARP_SKIP_COMPUTE",
     // The reverb multiply-add path changes audio math, not a PSO description.

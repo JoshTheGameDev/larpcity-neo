@@ -1362,10 +1362,14 @@ void line(f64 frames) {
                                             : " no interface buffer on most frames;";
     if (shown == 0) trouble += " nothing generated on tagged frames;";
   }
-  const std::string text = std::format("  Streamline frame generation: {} presents ({:.2f} per title frame), {} "
+  // Presents are counted on the same stream the meter counts frames on, so the ratio is of presents to
+  // those frames (1.00 when the title presents once per frame). What frame generation multiplies is the
+  // "frames shown by DLSS-G" count beside it: at 2x that is two shown to each present.
+  const std::string text = std::format("  Streamline frame generation: {} presents ({:.2f} per frame), {} "
                                        "tagged ({} hudless, {} interface), {} without inputs, {} without camera, "
-                                       "{} frames shown by DLSS-G, status {:#x}{}",
+                                       "{} frames shown by DLSS-G ({:.2f} to each present), status {:#x}{}",
                                        presents, per, tagged, hudless, ui, untagged, no_camera, shown,
+                                       static_cast<f64>(shown) / static_cast<f64>(std::max<u64>(presents, 1)),
                                        g_fg_status.load(std::memory_order_relaxed),
                                        trouble.empty() ? "" : ", TROUBLE:" + trouble);
   // Quiet while all is well; a line of its own at the default level the moment it is not, so a session

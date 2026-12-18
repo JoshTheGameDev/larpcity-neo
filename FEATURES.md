@@ -180,11 +180,30 @@ LARP_PANEL_CORNER=top-right
 
 `LARP_RR`, `LARP_RR_PRESET`, `LARP_RR_SKIP_HOLEFILL`, `LARP_RR_SHADOW_PATCH_EARLY`, `LARP_RR_DIAG`,
 `LARP_RT_ULTRA`, `LARP_RT_ULTRA_PROBES`, `LARP_RT_ULTRA_DIST_SCALE`, `LARP_RT_ULTRA_RTGI_BATCH`,
+`LARP_RT_SR_RES`, `LARP_RT_ULTRA_GI_SETTLE`,
 `LARP_SHADER_REPLACE_EXCLUDE`, `LARP_EMIT_FORM_LOG`, `LARP_EMIT_RULES_LOG`, `LARP_SKIP_COMPUTE`,
 `LARP_UI_TEX_DIAG`, `LARP_OPT_COPY_COALESCE_GAP`, `LARP_ASYNC_COPY_BATCH`, `LARP_ASYNC_TEX_COPY_BATCH`,
 `LARP_NATIVE_DEPTH_UAV`, `LARP_GPU_COPY_DESCRIPTORS`, `LARP_RT_TLAS_FAST_BUILD`, `LARP_FENCE_BARRIERS`,
 `LARP_AGILITY_EXPERIMENTAL`, `LARP_OVERLAY_GATE`, `LARP_OVERLAY_FG`, `LARP_OVERLAY_DIAG`,
 `LARP_OVERLAY_HOLD_MS`, `LARP_OVERLAY_WINDOW`, `LARP_SLFG_LINE`. See [T15-MERGE.md](T15-MERGE.md) for what the Test 15 merge kept, changed and why.
+
+### The GI tier's flicker and the multi-second stalls it caused
+
+With RT Ultra in `raw` mode and `LARP_RT_SR_RES` left on its default (`auto`), the SR mode follows the
+title's own GI tier: full-res direct at Ultra, half-res upscaled below it. That tier is the title's
+load-shedding estimate and it dips for a few frames whenever a ray-tracing pass falls out of budget.
+In the session of 2026-12-18 each dip made the title throw away its FidelityFX context and NGX build
+the upscaler again - four times in three minutes, at the same 2288x960 to 3440x1440 parameters it had
+already used - and each rebuild opened a 1.8 to 2.3 second hole in the presents, showing as a 0.4 to
+0.5 fps one-percent low. The GI tier is now acted on only once it has held long enough to be real.
+
+| Switch | Default | Effect |
+| --- | --- | --- |
+| `LARP_RT_ULTRA_GI_SETTLE` | `45` | Frames of the title's SR updates a new GI tier must hold before the SR's mode follows it. `0` restores the old instant response, stalls included. A settled dip leaves the picture in the mode it was already rendering with, which is what it returns to when the dip ends. |
+
+The ray-tracing settings (`global_illumination_quality`, `reflection_quality`) still take effect the
+moment the title applies them: those go through `set_sr_res_mode` and `set_mode`, which adopt the
+tier at once rather than waiting for it to settle.
 
 ### The mod menu's overlay window
 

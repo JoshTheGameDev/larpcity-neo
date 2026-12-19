@@ -188,3 +188,47 @@ correlation is wrong and the bisect ladder in section 6 stands.
   large cannot be made. The warning is the probe's own noise.
 * **CPU cores.** 8-13 of 32 busy in play; the record path is single-threaded per list, but the card is
   the wall now, so more recording threads would not raise the frame rate.
+
+## 8. Session of 2026-12-19 (c8e8ef1): the dead FG caught in the act, and the gap switch wired
+
+The newest `play.log` (the 17:03 run, 2022 lines) ends its frame generation like this:
+
+```
+17:08:01  Streamline: DLSS Frame Generation switched on=false times=1 code=39 result=warning: out of VRAM
+17:08:06  Streamline frame generation: 276 presents (1.00 per frame), 3 tagged, 273 without inputs
+```
+
+That is the silent death in the act: the driver answers `slDLSSGSetOptions` with **39 (`warning:
+out of VRAM`)**, generation keeps reporting itself on for seconds, then every present goes without
+its inputs. Code 39 was only visible on the switch path; nothing asked the driver what the generated
+frames want before asking for them. Fixed in `c8e8ef1`: the capability probe now sets
+`eRequestVRAMEstimate` and says the figure once (`the card memory it expects mb=... times=...`), and
+a 39 from any step says what it means. The estimate rides the probe's own options only - the options
+that reach `slDLSSGSetOptions` keep the flags they had, which the goldens check.
+
+The same session also proves the coalescing verdict: the card-times report still counted 7.0 sends
+of 177.8 copies a frame in small_heap_send with `LARP_OPT_COPY_COALESCE_GAP=256` set in the switch
+file - because `drain` zeroed the gap on every bounded drain and the feeder always drains bounded
+(`kFeedMost` = 4096).
+`LARP_OPT_COALESCE_GAP_ON_FEED` (off by default, whole-range checks unchanged) lifts that clamp for
+an A/B: legs `gap_on_feed.txt` (256) and `gap_on_feed_4096.txt`, baseline `clean_baseline.txt`.
+
+Also settled, by reading rather than measuring:
+
+* **The NVIDIA shader heap is already right.** The log's third line: `nvidia shader heap: 2048 MiB,
+  from the driver profile`, and `larp nv-profile --exe LarpNeo.exe` reads the `Victory` profile
+  holding `bin/larp.exe` at 2048 MiB (0x80000000). The root `LarpNeo.exe` matches no profile and
+  needs none: it is the launcher, it imports no D3D12/DXGI, and the layer is the process that makes
+  the device. NVPI-R's `Reference.xml` carries the same setting (`0x001ABC0F`, "VA space reserved
+  for the shader heap", DX12 default 512 MB, DXR needing more), so the driver's own default is what
+  the 98707-PSO boot outgrows - the 2048 MiB profile is the cure and it is already applied.
+* **NVPI-R has no DLSS preset knobs.** Its DLSS entries are opaque reserved keys; model choice
+  lives in the NVIDIA App override or, as here, in the layer's own `LARP_DLSS_PRESET` /
+  `LARP_RR_PRESET`, which beat it anyway. Nothing to set there.
+* `LARP_FAST_LEGACY_MUL` (merged from upstream) is keyed in the pipeline identity (`emit.h
+  kSwitches`), so its leg `fast_mul_on.txt` runs cold once, then warm - the warm number is the one.
+
+The live install at `G:\Recomps\LarpNeo` moved from `cpp-464d5d4` to `cpp-c8e8ef1` on 2026-12-19
+(bin\larp.exe + bin\larp.pdb + LarpNeo.exe; old copies kept as `larp_cpp-464d5d4_bak_*.exe` and
+`LarpNeo_cpp-464d5d4_bak_*.exe`). 2221 unit tests pass; ctest shows the same 12 pre-existing
+refdiff divergences, verified identical to the pre-change list.

@@ -182,7 +182,7 @@ LARP_PANEL_CORNER=top-right
 `LARP_RT_ULTRA`, `LARP_RT_ULTRA_PROBES`, `LARP_RT_ULTRA_DIST_SCALE`, `LARP_RT_ULTRA_RTGI_BATCH`,
 `LARP_RT_SR_RES`, `LARP_RT_ULTRA_GI_SETTLE`,
 `LARP_SHADER_REPLACE_EXCLUDE`, `LARP_EMIT_FORM_LOG`, `LARP_EMIT_RULES_LOG`, `LARP_SKIP_COMPUTE`,
-`LARP_UI_TEX_DIAG`, `LARP_OPT_COPY_COALESCE_GAP`, `LARP_ASYNC_COPY_BATCH`, `LARP_ASYNC_TEX_COPY_BATCH`,
+`LARP_UI_TEX_DIAG`, `LARP_OPT_COPY_COALESCE_GAP`, `LARP_OPT_COALESCE_GAP_ON_FEED`, `LARP_ASYNC_COPY_BATCH`, `LARP_ASYNC_TEX_COPY_BATCH`,
 `LARP_NATIVE_DEPTH_UAV`, `LARP_GPU_COPY_DESCRIPTORS`, `LARP_RT_TLAS_FAST_BUILD`, `LARP_FENCE_BARRIERS`,
 `LARP_AGILITY_EXPERIMENTAL`, `LARP_OVERLAY_GATE`, `LARP_OVERLAY_FG`, `LARP_OVERLAY_DIAG`,
 `LARP_OVERLAY_HOLD_MS`, `LARP_OVERLAY_WINDOW`, `LARP_SLFG_LINE`. See [T15-MERGE.md](T15-MERGE.md) for what the Test 15 merge kept, changed and why.
@@ -227,6 +227,17 @@ saying so, which shows as flicker in the generated frames. Both return when the 
 tagged on, how many carried a hudless colour and an interface buffer, how many had no camera, and
 how many frames DLSS-G actually showed. The line prints itself whenever a window looks wrong even
 without the switch. See [design/FG-FLICKER-AND-OVERLAY-T15.md](design/FG-FLICKER-AND-OVERLAY-T15.md).
+
+The layer also asks Streamline what memory its generated frames will hold and says it once, with
+the first capability line: `the card memory it expects mb=… times=…`. Streamline can answer with
+code 39 (`warning: out of VRAM`) when the card is too full for what was asked, and that answer is
+still an `on`: generation runs from a smaller working set and can stop mid-play while the layer
+keeps reporting it running. The switch line already prints 39 by name (`code=39 result=warning:
+out of VRAM`); when the capability probe answers 39 the log adds its own line there, naming the
+lower multiplier or the smaller kept set as the way to stop it. Compare the figure with the budget
+the memory lines report before raising a multiplier: NVIDIA's own run-time table puts frame
+generation at about 489 MB of card memory at 1440p and 725 MB at 4K, on top of everything else,
+and says the footprint barely changes between 2x and 6x.
 
 ### Display and overlay switches
 

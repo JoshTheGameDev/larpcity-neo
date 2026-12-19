@@ -1,0 +1,7 @@
+# Leg: gap bridging on the feeder's drain with a wide gap, the pair to gap_on_feed.txt (256, what
+# bin/neo-switches.txt sets). kMaxCoalesceGapBytes caps a merged block's dead bytes at 1 MiB, so
+# this cannot run away. Compare small_heap_send's ms and the copy counts against gap_on_feed.txt:
+# if 4096 wins clearly, the switch file's 256 is leaving merges on the table.
+LARP_OPT_COALESCE_GAP_ON_FEED=1
+LARP_OPT_COPY_COALESCE_GAP=4096
+LARP_CARD_TIMES=1

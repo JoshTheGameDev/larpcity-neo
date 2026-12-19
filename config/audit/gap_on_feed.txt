@@ -1,0 +1,15 @@
+# Leg: does the fed heap's gap bridging reach the copy feeder's own drain?
+# heapfeed_win.cpp:243 used to compute `effective_gap = (most == ~usize{0}) ? gap_limit : 0u`, so a
+# drain through take_for_send(number, most) - the feeder's path, feed_copies' most = kFeedMost =
+# 4096 - could not bridge gaps at all. bin/neo-switches.txt sets LARP_OPT_COPY_COALESCE_GAP=256 and
+# the 2026-12-18 17:03 session still spent 3.87 ms in small_heap_send (69% of the named stages) with
+# ~1050 copies a frame landing within 64 bytes of the one before it: the switch was inert there.
+# LARP_OPT_COALESCE_GAP_ON_FEED (added in c8e8ef1, off by default) lets the gap apply on that drain.
+# Baseline for this leg is clean_baseline.txt; compare also against feeder_off.txt and gap_wide.txt.
+# Read in the report: copies/frame, copy MB/frame, the 'within 64 bytes' counts falling and the
+# 'at it'/'within 4096' blocks rising, small_heap_send's ms, and card busy % staying put.
+# Safety unchanged either way: can_bridge_gap (heapfeed_win.cpp:214) bridges a gap only when it
+# lies whole outside the card buffer's own bytes, outside the regions the GPU owns and outside what
+# the copy queue is still writing, and the gap's bytes come from title memory through take().
+LARP_OPT_COALESCE_GAP_ON_FEED=1
+LARP_CARD_TIMES=1

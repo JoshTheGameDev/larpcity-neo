@@ -1,0 +1,10 @@
+# Leg: LARP_FAST_LEGACY_MUL on - the merged upstream translator change (emit.cpp:329,
+# lower_values_a.cpp:710). The console's legacy v_mul/v_mac/v_mad carry zero-result tests; on NVIDIA
+# plain fmul/fma differ from the console only in signed-zero of a zero product, so the fast path
+# drops the fix-up the translator inserts for them. Legacy mul/mac/mad are ~13% of console
+# instructions, so this is shader-record CPU and possibly shader work both.
+# It IS keyed in the pipeline identity (emit.h kSwitches), so this run rebuilds the pipeline blobs:
+# run it once cold (expect the long warmup) and again warm; the warm pass is the number to compare
+# against clean_baseline.txt. Visual check: signed-zero edges only (reflections/atan at exact zero);
+# anything else is a translator bug, not a trade-off.
+LARP_FAST_LEGACY_MUL=1
